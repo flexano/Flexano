@@ -63,6 +63,7 @@ def welt(monkeypatch):
             a = await a()
         return providers.Reply(text=a if isinstance(a, str) else json.dumps(a), tool_calls=[], thinking="", model=ref, usage={}, stop="")
     monkeypatch.setattr(providers, "chat", chat)
+    monkeypatch.setattr(live, "confirmed", lambda el, target: True)  # diese Regel hat eigene Tests (test_live_stufen.py)
     events = []
 
     async def still(*a, **k):

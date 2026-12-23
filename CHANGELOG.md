@@ -25,6 +25,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   selbst – sofort, ohne KI und ohne Limit. Alles andere bekommt zuerst ein Textmodell: Es sieht kein Bild, sondern eine kurze Liste der
   sichtbaren, passenden Knöpfe und Felder, und nennt nur die Nummer. Die genaue Stelle kommt vom System. Erst wenn das nicht reicht,
   sieht das Bild-Modell den Bildschirm. Den Verbrauch zeigt Flexano bei jedem Schritt (Knopfliste unter Windows noch ungetestet). Oben rechts im Bild steht, welche Stufe gerade arbeitet. Die Schutzregeln gelten in jeder Stufe
+- **Kein Klick auf Verdacht:** Bild-Modelle zielen ungenau. Ein Klick aus dem Bild geht nur, wenn das System an der Stelle genau das gesuchte
+  Element bestätigt. Sonst zeigt dir Flexano die Stelle und klickt erst nach „Erlauben“ – und nur, wenn dort dann noch dasselbe liegt
 - **Gesperrte Programme:** Aus ihnen geht nichts an einen KI-Anbieter – im Bild sind sie schwarz, auch bei Bildschirmfotos aus dem Chat.
   Passwort-Manager sind immer gesperrt, weitere Programme trägst du auf der Seite „Live-Steuerung“ ein
 - **Anhalten:** Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht Flexano sofort Pause

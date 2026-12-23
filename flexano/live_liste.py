@@ -60,6 +60,11 @@ def _near(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= 4 and a[:n] == b[:n]
 
 
+def same_word(a: str, b: str) -> bool:
+    """Dasselbe Wort bis auf die Endung – strenger als _near, denn hiervon hängt ab, ob ohne Rückfrage geklickt wird."""
+    return a == b or (min(len(a), len(b)) >= 5 and abs(len(a) - len(b)) <= 2 and (a.startswith(b) or b.startswith(a)))
+
+
 def clean(name: str) -> str:
     return re.sub(r"[\s\x00-\x1f\x7f​-‏‪-‮⁦-⁩]+", " ", name or "").strip()
 

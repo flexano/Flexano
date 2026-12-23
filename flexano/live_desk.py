@@ -35,6 +35,8 @@ class Element:
     password: bool = False
     known: bool = False
     wm_class: str = ""   # Linux: Fensterklasse (z. B. „gnome-terminal-server gnome-terminal“, bei Flexano „flexano flexano“)
+    control: str = ""    # Name des Bedienelements an dieser Stelle (Knopf, Link, Feld …)
+    role: str = ""       # seine Art – leer: Dort liegt nichts, was sich bedienen lässt
 
 
 # ================================================================== Windows
@@ -145,6 +147,14 @@ if WIN:
         name, pw = _describe(el)
         return {"name": name[:300], "role": "password text" if pw else _UIA_KINDS[kind.value], "password": pw,
                 "states": (["focused"] if foc.value else []) + ([] if on.value else ["disabled"]), "rect": (r.left, r.top, r.right - r.left, r.bottom - r.top)}
+
+    def _uia_role_at(x: int, y: int) -> str:
+        p, el, kind = _uia(), ctypes.c_void_p(), ctypes.c_int()
+        if _com(p, 7, W.POINT, ctypes.POINTER(ctypes.c_void_p))(p, W.POINT(x, y), ctypes.byref(el)) or not el.value:
+            return ""
+        _com(el, 21, ctypes.POINTER(ctypes.c_int))(el, ctypes.byref(kind))
+        _com(el, 2)(el)
+        return _UIA_KINDS.get(kind.value, "")
 
     def _uia_list(h) -> dict:
         p, root, cond, arr, n = _uia(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
@@ -300,7 +310,8 @@ class Desk:
 
     def _linux(self, w, got) -> Element:
         got = got or {}
-        return Element(got.get("name", ""), w.title, w.program, bool(got.get("password")), bool(got), w.wm_class)
+        return Element(got.get("name", ""), w.title, w.program, bool(got.get("password")), bool(got),
+                       w.wm_class, got.get("control", ""), got.get("control_role", ""))
 
     def element(self, x: int, y: int) -> Element:
         if osapi.IS_LINUX:
@@ -313,7 +324,8 @@ class Desk:
             return Element()
         h = U.GetAncestor(U.WindowFromPoint(W.POINT(x, y)), 2)
         got = _ask(_uia_at, x, y)
-        return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None)
+        role = (_ask(_uia_role_at, x, y) or "") if got else ""
+        return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None, control=got[0] if role else "", role=role)
 
     def focus(self) -> Element:
         """Fenster und Feld, in das gerade getippt würde."""

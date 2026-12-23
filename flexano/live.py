@@ -87,6 +87,30 @@ def filler(text: str) -> bool:
 NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
 
 
+# Wörter, mit denen Modelle ein Ziel umschreiben – zum Vergleich mit dem echten Namen zählen sie nicht
+AROUND = set("knopf button schaltfläche taste feld eingabefeld textfeld suchfeld field input icon symbol menü menu menüpunkt eintrag reiter tab link schalter kästchen "
+             "der die das den dem im in am auf oben unten links rechts mitte the of to top bottom left right".split())
+
+TURNS = set("nicht nie kein keine keinen ohne nein alle alles not no don never without all".split())
+
+
+def confirmed(el: Element, target: str) -> bool:
+    """Bestätigt das System, dass an dieser Stelle genau das liegt, was das Bild-Modell anklicken will? Im Zweifel nein."""
+    if not el.known or el.role not in live_liste.KINDS or not live_liste.clean(el.control):
+        return False
+    want = [w for w in live_apps.norm(target).split() if w not in AROUND] or live_apps.norm(target).split()
+    name = live_apps.norm(el.control).split()
+    have = [w for w in name if w not in AROUND] or name
+    if not want or not have:  # „+“ oder „=“: Zeichen für Zeichen
+        return bool(target.strip()) and target.strip() == el.control.strip()
+    if TURNS & set(want) != TURNS & set(have):  # „Änderungen speichern“ ist nicht „Änderungen nicht speichern“
+        return False
+    same = live_liste.same_word
+    if not all(any(same(w, h) for h in have) for w in want):
+        return False
+    return len(want) >= 2 or all(any(same(h, w) for w in want) for h in have)  # ein Wort allein muss der ganze Name sein
+
+
 def own(el: Element) -> bool:
     """Ist das Flexanos eigenes Fenster (Dashboard, auch als Browser-Tab)?"""
     if el.wm_class:  # Linux: die Fensterklasse ist eindeutig, der Titel kann alles Mögliche sein
@@ -219,7 +243,7 @@ Koordinaten x und y: {coords} (0,0 = oben links). Ziele immer auf die Mitte.
 Beispiel: {{"say":"Klick hier auf Einstellungen.","show":[{{"x":100,"y":200,"text":"Hier klicken"}}],"done":false,"ask":""}}"""
     return common + f""""do": 1 bis {MAX_BATCH} Schritte, die du OHNE neues Bild sicher hintereinander machen kannst. Arbeite zügig: Was schon sichtbar ist, gleich zusammen erledigen. Ändert ein Schritt die Ansicht (Menü, neue Seite), hör danach auf und warte auf das neue Bild.
 Möglich:
-{{{{"a":"click","x":…,"y":…,"target":"Beschriftung des Knopfs"}}}} (auch "double", "right")
+{{{{"a":"click","x":…,"y":…,"target":"Beschriftung genau so, wie sie dort steht"}}}} (auch "double", "right")
 {{{{"a":"drag","x":…,"y":…,"x2":…,"y2":…,"target":"…"}}}}
 {{{{"a":"type","text":"…","target":"Name des Felds"}}}} (vorher ins Feld klicken)
 {{{{"a":"open","app":"Name wie im Startmenü"}}}} (Programm öffnen; danach kommt ein neues Bild)
@@ -862,10 +886,15 @@ class Live:
                     return "NICHT gemacht: Dort liegt ein gesperrtes Programm, das bedienst du nicht."
                 if own(e):
                     return "NICHT gemacht: Das ist das Flexano-Fenster, das darfst du nicht bedienen."
-                el = Element(f"{el.name} {e.name}".strip(), e.window, e.program, e.password or el.password, e.known, e.wm_class)
+                el = Element(f"{el.name} {e.name} {e.control if e.control != e.name else ''}".strip(), e.window, e.program, e.password or el.password, e.known, e.wm_class)
             if kind != "scroll":
                 why = self._risk(a, el, target) if kind != "right" else ""
-                if why and not await self._allow(why, el.name or target, (x, y)):
+                # Stufe 3: Das Bild-Modell zielt ungenau. Ohne Bestätigung vom System klickt Flexano erst, wenn der Nutzer die Stelle gesehen hat.
+                sure = listed is not None or (kind != "drag" and confirmed(e, target))
+                if not sure:
+                    if not await self._allow_spot(kind, target, spots, why, el):
+                        return f"NICHT gemacht, der Nutzer hat es nicht erlaubt: „{target}“ an dieser Stelle anklicken"
+                elif why and not await self._allow(why, el.name or target, (x, y)):
                     return f"NICHT gemacht, der Nutzer hat es nicht erlaubt: {why}"
             self._check()
             store.log(f"Live: {kind} bei ({x}, {y}) – {target[:60]}")
@@ -970,6 +999,56 @@ class Live:
             return f"„{(el.name or target or '?')[:80]}“ anklicken{where}"
         return ""
 
+    async def _allow_spot(self, kind: str, target: str, spots: list, why: str, el: Element) -> bool:
+        """Dem Nutzer die Stelle im Bild zeigen und erst nach „Erlauben“ klicken – und nur, wenn dort dann noch dasselbe liegt."""
+        what = {"drag": _t("ziehen"), "right": _t("rechts klicken"), "double": _t("doppelt klicken")}.get(kind, _t("klicken"))
+        there = live_liste.clean(el.name)[:60]
+        text = _t("Soll ich hier {was}? Gesucht: „{ziel}“.", was=what, ziel=target or "?") + " " + (
+            _t("Laut System liegt dort: „{name}“.", name=there) if there else _t("Das System kann die Stelle nicht bestätigen.")) + (f" {_t('Achtung')}: {why}" if why else "")
+
+        async def look():
+            try:
+                return await asyncio.to_thread(live_privat.capture, self.desk)
+            except live_privat.Unknown:
+                raise Halt from None
+        before = await look()
+        pic = await asyncio.to_thread(self._spot_picture, before, spots)
+        if not await self._allow(text, target, spots[0], key=f"{text} {spots}", img=pic):
+            return False
+        for _ in range(8):  # das Flexano-Fenster braucht einen Moment, bis es wieder weg ist
+            self._check()
+            now, e = await look(), await asyncio.to_thread(self.desk.element, *spots[0])
+            if not own(e) and all(difference(self._around(before, s), self._around(now, s)) < 0.08 for s in spots):
+                return True
+            await asyncio.sleep(0.25)
+        self.history.append("(Der Nutzer hat erlaubt, aber an der Stelle liegt inzwischen etwas anderes. Sieh neu hin.)")
+        raise Halt
+
+    def _around(self, img, spot, side: int = 120):
+        left, top, w, h = self.desk.area
+        return crop_around(img, (spot[0] - left) * img.width / w, (spot[1] - top) * img.height / h, max(16, round(side * img.width / w)))[0]
+
+    def _spot_picture(self, img, spots: list) -> str:
+        """Ausschnitt mit Kreis und Fadenkreuz genau dort, wo geklickt würde."""
+        from PIL import ImageDraw
+        left, top, w, h = self.desk.area
+        sx, sy = img.width / w, img.height / h
+        pts = [((x - left) * sx, (y - top) * sy) for x, y in spots]
+        cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        spread = max(max(abs(p[0] - cx), abs(p[1] - cy)) for p in pts)
+        cut, cl, ct = crop_around(img, cx, cy, round(max(420 * sx, 2.4 * spread + 80 * sx)))
+        cut = cut.convert("RGB").resize((560, 560))
+        f, d = 560 / max(1, min(round(max(420 * sx, 2.4 * spread + 80 * sx)), img.width, img.height)), ImageDraw.Draw(cut)
+        for px, py in pts:
+            x, y = (px - cl) * f, (py - ct) * f
+            for r, color, wide in ((27, "white", 9), (27, "#e5484d", 5)):
+                d.ellipse((x - r, y - r, x + r, y + r), outline=color, width=wide)
+            d.line((x - 7, y, x + 7, y), fill="#e5484d", width=2)
+            d.line((x, y - 7, x, y + 7), fill="#e5484d", width=2)
+        if len(pts) > 1:
+            d.line([((px - cl) * f, (py - ct) * f) for px, py in pts], fill="#e5484d", width=3)
+        return jpeg(cut, 80)
+
     def _risk_keys(self, kind: str, text: str, a: dict, el: Element) -> str:
         where = f" in „{el.window[:60]}“" if el.window else ""
         keys = [k for k in re.split(r"[+\s]+", text.lower()) if k] if kind == "key" else []
@@ -994,18 +1073,20 @@ class Live:
             return f"{'Taste ' if kind == 'key' else 'Tippen: '}{text[:120]}{where}"
         return ""
 
-    async def _allow(self, why: str, label: str, spot) -> bool:
+    async def _allow(self, why: str, label: str, spot, key: str = "", img: str = "") -> bool:
+        """key: woran eine schon gegebene Antwort wiedererkannt wird (sonst der Text) · img: Bild der Stelle für die Rückfrage"""
+        key = key or why
         if (settings.get("access.level") == "ohne_loeschen") and re.search(r"lösch|delete|entfern|remove|papierkorb|trash|leeren|erase|entf", f"{why} {label}", re.I):
             await self.note("flexano", f"Das lasse ich: „Nichts löschen“ ist eingestellt. ({why})")
             return False
-        if self.granted and self.granted[0] == why and time.time() - self.granted[1] < 60:
+        if self.granted and self.granted[0] == key and time.time() - self.granted[1] < 60:
             self.granted = None
             return True
-        if why in self.refused:  # nicht zweimal dasselbe fragen
+        if key in self.refused:  # nicht zweimal dasselbe fragen
             await self.stop(_t("Das hast du abgelehnt, deshalb höre ich hier auf. Sag mir, wie es stattdessen gehen soll."))
             raise Halt
         before = self.desk.window()
-        self.question = {"kind": "erlauben", "text": why}
+        self.question = {"kind": "erlauben", "text": why, **({"img": img} if img else {})}
         self.state, self.reply = "frage", asyncio.get_running_loop().create_future()
         self.desk.expected = None
         self.desk.show(_t("Flexano fragt dich etwas · Esc = Stopp"), [{"x": spot[0], "y": spot[1], "text": why}] if spot else [])
@@ -1025,7 +1106,7 @@ class Live:
             self.desk.minimize(self.home)
         if not ok:
             self.denied = True
-            self.refused.add(why)
+            self.refused.add(key)
             if self.stage != 1:
                 await self.note("flexano", _t("Okay, das mache ich nicht."))
             if self.fresh:
@@ -1035,7 +1116,7 @@ class Live:
             self.desk.to_front(before)
             await asyncio.sleep(0.3)
             if self.desk.window() != before:
-                self.granted = (why, time.time())
+                self.granted = (key, time.time())
                 self.history.append(f"(Der Nutzer hat erlaubt: {why}. Mach genau das.)")
                 raise Halt
         await self.tell()

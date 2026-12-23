@@ -398,3 +398,106 @@ def test_fertig_zaehlt_nicht_wenn_ein_schritt_misslang(liste):
     answers += [{"do": [{"a": "click", "n": 99}], "done": True}, {"do": [{"a": "click", "n": 2}], "done": True}]
     go(lv)
     assert len(seen) == 2 and len(desk.acts) == 1
+
+
+# ================================================================== Stufe 3: nur klicken, was das System bestätigt
+from tests.test_live import click  # noqa: E402
+
+ECHT = live.confirmed
+
+
+def ctl(name, role="push button", **k):
+    return Element(name, "Fenster", "x", False, True, "x", control=name, role=role, **k)
+
+
+@pytest.mark.parametrize("el, ziel, ok", [
+    (ctl("Speichern"), "Speichern", True), (ctl("Speichern"), "Knopf „Speichern“ oben rechts", True), (ctl("7"), "7", True), (ctl("+"), "+", True),
+    (ctl("Mehr anzeigen und verwalten", "link"), "mehr anzeigen", True), (ctl("Einstellung"), "Einstellungen", True),
+    (ctl("Abbrechen"), "Speichern", False), (ctl("Speichern unter"), "Speichern", False), (ctl("Speichern"), "Speichern unter", False),
+    (ctl("Änderungen nicht speichern"), "Änderungen speichern", False), (ctl("8"), "7", False), (ctl("−"), "+", False), (ctl(""), "Speichern", False),
+    (ctl("Speichern"), "", False), (ctl("Speichern", "panel"), "Speichern", False), (ctl("Speichern", ""), "Speichern", False),
+    (Element("Speichern", "Fenster", "x", False, True), "Speichern", False), (Element(), "Speichern", False)])
+def test_bestaetigt(el, ziel, ok):
+    assert ECHT(el, ziel) is ok
+
+
+@pytest.fixture
+def bild(welt, monkeypatch):
+    monkeypatch.setattr(live, "confirmed", ECHT)
+    return welt
+
+
+def test_stufe3_bestaetigt_klickt_sofort(bild):
+    desk, lv, answers, seen = bild
+    desk.at = ctl("Datei")
+    answers += [{"do": [click("Datei")], "done": True}]
+    assert go(lv) == [] and len(desk.acts) == 1
+
+
+@pytest.mark.parametrize("art", ["click", "double", "right", "drag"])
+@pytest.mark.parametrize("erlaubt", [True, False])
+def test_stufe3_unbestaetigt_zeigt_die_stelle(bild, art, erlaubt):
+    from PIL import Image
+    desk, lv, answers, seen = bild
+    desk.at = Element("", "Claude", "claude-desktop", False, False, "claude")
+    desk.capture = lambda: Image.new("RGB", (400, 200), (90, 90, 90))
+    answers += [{"do": [click("Datei", a=art, x2=600, y2=250)]}, {"done": True}]
+    bilder = []
+    cast = lv.broadcast
+
+    async def spy(ev):
+        if (ev.get("question") or {}).get("img"):
+            bilder.append(ev["question"]["img"])
+        await cast(ev)
+    lv.broadcast = spy
+    asked = go(lv, answer=erlaubt)
+    assert len(asked) == 1 and "Datei" in asked[0] and bilder and bool(desk.acts) is erlaubt
+
+
+def test_stufe3_falscher_knopf_wird_genannt_und_heikles_bleibt_heikel(bild):
+    from PIL import Image
+    desk, lv, answers, seen = bild
+    desk.capture = lambda: Image.new("RGB", (400, 200), (90, 90, 90))
+    desk.at = ctl("Alles löschen")
+    answers += [{"do": [click("Datei")]}, {"done": True}]
+    asked = go(lv, answer=False)
+    assert len(asked) == 1 and "Alles löschen" in asked[0] and "Achtung" in asked[0] and desk.acts == []
+
+
+def test_stufe3_nach_erlauben_nur_wenn_dort_noch_dasselbe_ist(bild):
+    from PIL import Image
+    desk, lv, answers, seen = bild
+    desk.at = Element("", "Claude", "claude-desktop", False, False, "claude")
+    farbe = [90]
+    desk.capture = lambda: Image.new("RGB", (400, 200), (farbe[0],) * 3)
+    answers += [{"do": [click("Datei")]}, {"done": True}]
+
+    async def run():
+        await lv.start("Räum das hier auf")
+        await until(lambda: lv.state == "frage")
+        farbe[0] = 200
+        await lv.answer(True)
+        await until(lambda: ended(lv))
+    asyncio.run(run())
+    assert desk.acts == [] and "etwas anderes" in texts(seen)[1]
+
+
+def test_stufe3_gesprochenes_ja_reicht_nicht(bild, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from flexano import extras, server
+    desk, lv, answers, seen = bild
+    monkeypatch.setattr(live, "LIVE", lv)
+    monkeypatch.setattr(extras, "enabled", lambda n: True)
+    desk.at = Element("", "Claude", "claude-desktop", False, False, "claude")
+    answers += [{"do": [click("Datei")]}]
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+
+    async def run():
+        await lv.start("Räum das hier auf")
+        await until(lambda: lv.state == "frage")
+        r = await asyncio.to_thread(lambda: c.post("/api/live/voice", json={"text": "Ja"}).json())
+        assert r["button"] and lv.state == "frage"
+        await lv.stop()
+    asyncio.run(run())
+    assert desk.acts == []

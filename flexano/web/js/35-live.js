@@ -1,6 +1,7 @@
 // Flexano Dashboard – Teil: Live-Steuerung (Bildschirm sehen und bedienen, live.py)
 // ================================================================ LIVE-STEUERUNG
 let LV = { state: "aus", mode: "machen", log: [], question: null }, LVMODE = "machen", LVSPOKEN = 0, LVMICS = null, LVMODELS = [], LVPROBLEM = "";
+let LVASKED = "";  // schon ins Bild geholte Rückfrage
 let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
@@ -51,8 +52,10 @@ function lvDraw() {
   const q = LV.question;
   $("lvAsk").innerHTML = LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
     + `<div class="row"><button class="btn pri sm" onclick="lvPendGo()">${t("Jetzt starten")}</button><button class="btn sm" onclick="lvPendCancel()">${t("Abbrechen")}</button></div></div>`
-    : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
+    : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}${q.img ? `<img class="lvspot" src="data:image/jpeg;base64,${q.img}" alt="${esc(t("Ausschnitt vom Bildschirm, die Stelle ist rot eingekreist"))}">` : ""}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
     : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`;
+  if (q && q.text !== LVASKED) setTimeout(() => $("lvAsk").scrollIntoView({ block: "center", behavior: "smooth" }), 80);  // auf dem Handy liegt die Frage sonst außerhalb
+  LVASKED = q ? q.text : "";
   const u = LV.used || {}, sum = (u.in || 0) + (u.out || 0);
   $("lvInfo").textContent = [u.calls ? t("Dieser Auftrag: {a} Anfragen, {n} Tokens.", { a: u.calls, n: sum.toLocaleString(LOC) }) : "",
     LVTEXT.length ? t("Namen sichtbarer Knöpfe gehen an: {modell}.", { modell: prettyModel(LVTEXT[0]) }) : "",

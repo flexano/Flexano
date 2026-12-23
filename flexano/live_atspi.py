@@ -142,6 +142,18 @@ def at(x: int, y: int, pid: int, title: str) -> dict:
         if deepest is None:
             continue
         d = _describe(deepest)
+        cur = deepest  # das Bedienelement an dieser Stelle: oft liegt innen nur eine Beschriftung oder ein Symbol
+        for _ in range(6):
+            if cur is None or cur == f:
+                break
+            if _role(cur) in CONTROLS:
+                c = _item(cur)
+                d.update(control=c["name"], control_role=c["role"])
+                break
+            try:
+                cur = cur.get_parent()
+            except Exception:
+                break
         if not d["name"]:  # Name steckt oft eine Ebene höher (Knopf um ein Symbol herum)
             try:
                 parent = deepest.get_parent()
