@@ -224,7 +224,7 @@ class Desk:
             d = _x()
             try:
                 code = d.keysym_to_keycode(XK.XK_Escape)
-                return bool(d.query_keymap()[code // 8] & (1 << (code % 8)))
+                return bool(d.query_keymap()[code // 8] & (1 << (code % 8))) and not self.own_esc
             finally:
                 d.close()
         except Exception:
@@ -271,6 +271,24 @@ class Desk:
             from . import live_linux
             return live_linux.active().id or None
         return U.GetForegroundWindow() if WIN else None
+
+    def windows(self) -> list:
+        """Alle sichtbaren (nicht minimierten) Fenster als [(Win, (x, y, Breite, Höhe))], das oberste zuerst. Fehler, wenn das System es nicht sagt."""
+        from .live_linux import Win
+        if osapi.IS_LINUX:
+            from . import live_linux
+            return live_linux.windows()
+        if not WIN:
+            raise OSError("hier nicht möglich")
+        out = []  # UNGETESTET auf echtem Windows
+
+        def each(h, _):
+            r = W.RECT()
+            if U.IsWindowVisible(W.HWND(h)) and not U.IsIconic(W.HWND(h)) and U.GetWindowRect(W.HWND(h), ctypes.byref(r)) and r.right > r.left and _title(h):
+                out.append((Win(h, _title(h), _program(h)), (r.left, r.top, r.right - r.left, r.bottom - r.top)))
+            return True
+        U.EnumWindows(ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(each), 0)
+        return out
 
     def to_front(self, h) -> None:
         if osapi.IS_LINUX and h:

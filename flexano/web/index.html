@@ -371,6 +371,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .lvscreen img{width:100%;height:100%;object-fit:contain;display:block}.lvscreen img.hide{display:none}
 .lvempty{padding:24px;max-width:520px;text-align:center;color:var(--muted);line-height:1.55}.lvempty b{display:block;color:var(--text);font-size:16px;margin-bottom:6px}.lvempty .row{justify-content:center;margin-top:14px;gap:8px}
 .lvstate{position:absolute;left:12px;top:12px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:12px;font-weight:600}.lvstate:empty{display:none}
+.lvstage{position:absolute;right:12px;top:12px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:12px;font-weight:600}.lvstage:empty{display:none}
 .lvside{display:flex;flex-direction:column;gap:10px;min-height:0;position:relative}
 .lvlog{flex:1 1 0;min-height:160px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
 .lvlog div{padding:7px 11px;border-radius:12px;background:var(--panel2);max-width:92%;align-self:flex-start;overflow-wrap:anywhere}.lvlog .du{align-self:flex-end;background:color-mix(in srgb,var(--accent) 18%,var(--panel))}.lvlog .frage{border:1px solid var(--warn)}
@@ -1888,7 +1889,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <button class="btn hide" id="lvPause" onclick="lvPause()"></button>
     <button class="btn bad hide" id="lvStop" onclick="lvStop()"><svg class="ic sm"><use href="#i-square"/></svg> Stopp</button></div>
   <div class="lvgrid">
-    <div class="lvscreen" id="lvScreen"><img id="lvImg" alt="" class="hide"><div class="lvempty" id="lvEmpty"></div><span class="lvstate" id="lvState"></span></div>
+    <div class="lvscreen" id="lvScreen"><img id="lvImg" alt="" class="hide"><div class="lvempty" id="lvEmpty"></div><span class="lvstate" id="lvState"></span><span class="lvstage s0" id="lvStage" role="status"></span></div>
     <div class="lvside"><div class="lvlog" id="lvLog" aria-live="polite"></div><div id="lvAsk"></div></div>
   </div>
   <div class="lvbar"><button class="btn" id="lvMic" onclick="lvMic()" title="Mikrofon an/aus" aria-label="Mikrofon an/aus"><svg class="ic"><use href="#i-mic"/></svg></button>

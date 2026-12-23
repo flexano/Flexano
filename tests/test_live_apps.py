@@ -57,7 +57,7 @@ def op(name, *more):
 def test_selbst_genanntes_programm_startet_ohne_frage(welt, menue):
     desk, lv, answers, seen = welt
     answers += [op("Taschenrechner", {"a": "type", "text": "5+3"}), {"done": True}]
-    assert not run(lv, desk, "Öffne den Taschenrechner und rechne 5 + 3", menue)
+    assert not run(lv, desk, "Nimm den Taschenrechner für 5 + 3", menue)
     assert menue == ["Taschenrechner"] and not desk.acts  # nichts blind hinterhertippen, erst neu ansehen
     assert "Programm geöffnet: Taschenrechner" in seen[1][1]["content"]
 
@@ -106,7 +106,7 @@ async def _say_once(lv, text):
 
 def test_mehrere_programme_fragt_nach(welt, menue):
     desk, lv, answers, _ = welt
-    answers += [op("Browser"), op("Firefox Web Browser"), {"done": True}]
+    answers += [op("Firefox Web Browser"), {"done": True}]  # die Rückfrage stellt schon Stufe 1
     asked = run(lv, desk, "Öffne den Browser", menue, "Den zweiten")
     assert len(asked) == 1 and asked[0]["kind"] == "frage" and "Google Chrome, Firefox Web Browser" in asked[0]["text"]
     assert menue == ["Firefox Web Browser"]
@@ -123,7 +123,7 @@ def test_befehle_und_unbekanntes_starten_nichts(welt, menue):
 def test_startmenue_nicht_per_taste(welt, menue):
     desk, lv, answers, seen = welt
     answers += [{"do": [{"a": "key", "keys": k} for k in ("super", "win", "ctrl+esc")]}, {"done": True}]
-    run(lv, desk, "Öffne das Terminal", menue)
+    run(lv, desk, "Such das Terminal", menue)
     assert not desk.acts and '"a":"open"' in seen[1][1]["content"]
     for keys in ("alt+f2", "ctrl+alt+t", "super+s"):
         assert lv._risk_keys("key", keys, {}, Element()), keys

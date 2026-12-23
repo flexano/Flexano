@@ -18,13 +18,14 @@ import io
 import re
 import time
 
-from . import live_apps, store
+from . import live_apps, live_fest, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
 from .live_desk import Desk, Element, TakenOver
 from .tools import S, TOOLS, tool
 
+STAGES = {1: "Stufe 1 · ohne KI", 2: "Stufe 2 · Knopfliste", 3: "Stufe 3 · Bild"}
 MODES = ("machen", "zeigen")
 MAX_BATCH = 8
 
@@ -238,6 +239,9 @@ class Live:
         self.said: list[str] = []     # Ansagen des Nutzers, die letzte zählt am meisten
         self.history: list[str] = []
         self.preview, self.steps, self.started, self.model = "", 0, 0.0, ""
+        self.stage = 0       # welche Stufe gerade arbeitet (1 = feste Befehle, 2 = Knopfliste, 3 = Bild)
+        self.turn = 0        # zählt die Ansagen
+        self.denied = False  # der Nutzer hat gerade „Nein“ gesagt
         self.offered: set[str] = set()  # Programme, die gerade zur Auswahl standen (Rückfrage „Welches Programm?“)
         self.wait_s = 0.0  # Limit beim Anbieter: so lange warten, bevor es weitergeht
         self.shot = None  # letztes Bildschirmfoto in voller Größe (nur im Speicher, solange es läuft)
@@ -251,7 +255,7 @@ class Live:
     # ---------------------------------------------------------------- nach außen
     def public(self, img=False) -> dict:
         return {"state": self.state, "mode": self.mode, "info": self.info, "question": self.question, "log": self.log[-40:], "steps": self.steps,
-                "model": self.model, "seconds": round(time.time() - self.started) if self.started else 0, **({"img": self.preview} if img else {})}
+                "model": self.model, "stage": self.stage, "stage_name": _t(STAGES[self.stage]) if self.stage else "", "seconds": round(time.time() - self.started) if self.started else 0, **({"img": self.preview} if img else {})}
 
     async def tell(self, img=False):
         if self.broadcast:
@@ -262,14 +266,14 @@ class Live:
         del self.log[:-80]
         await self.tell(img)
 
-    def allowed(self) -> str:
+    def allowed(self, text: str = "") -> str:
         """Leerer Text = darf starten, sonst der Grund dagegen."""
         lvl = settings.get("access.level") or "nachfragen"
         if lvl == "aus":
             return _t("Der PC-Zugriff ist ausgeschaltet (Einstellungen → Zugriff & Rechte).")
         if lvl == "nur_lesen" and self.mode == "machen":
             return _t("Im Nur-Lesen-Modus kann ich nur zeigen, nicht selbst klicken. Wähle „Zeig es mir“ oder ändere die Zugriffsstufe.")
-        if not models():
+        if not models() and not (self.mode == "machen" and text and live_fest.parse(text)):
             return _t("Es fehlt ein KI-Modell, das Bilder versteht (Einstellungen → Modelle & API-Keys).")
         return ""
 
@@ -278,13 +282,13 @@ class Live:
             await self.say(text)
             return ""
         self.mode = mode if mode in MODES else "machen"
-        why = self.allowed()
+        why = self.allowed(text)
         if why:
             return why
         self.log, self.history, self.said = [], [], [text.strip()]
         self.steps, self.started, self.question, self.granted, self.preview = 0, time.time(), None, None, ""
         self.halt = self.fresh = False
-        self.offered = set()
+        self.offered, self.stage, self.denied = set(), 0, False
         self.desk.expected = None
         self.wake.clear()
         self.state = "laeuft"
@@ -309,6 +313,7 @@ class Live:
             return await self.resume()
         self.said.append(text)
         del self.said[:-12]
+        self.turn += 1
         self.fresh = True
         await self.note("du", text)
         if self.reply and not self.reply.done():
@@ -350,6 +355,7 @@ class Live:
         for t in (self.thinking, self.task, self.watcher):
             if t and t is not asyncio.current_task():
                 t.cancel()
+        self.stage = 0
         self.preview, self.shot = "", None   # kein Bild behalten
         self.desk.expected = None
         await asyncio.to_thread(self.desk.hide)
@@ -393,7 +399,7 @@ class Live:
                     self.home = self.desk.window()
                     self.desk.minimize(self.home)
                     await asyncio.sleep(0.35)
-            fails, last, waited = 0, None, 0.0
+            fails, last, waited, heard, unfinished = 0, None, 0.0, -1, False
             while self.state != "aus":
                 if self.state == "pause":
                     self.wake.clear()
@@ -402,7 +408,22 @@ class Live:
                 if self.steps >= int(settings.get("live.max_steps", 80) or 80):
                     return await self.stop(_t("Ich habe viele Schritte gebraucht und höre lieber auf. Sag mir, wie es weitergehen soll."))
                 self.fresh = False
-                self.desk.show(_t("Flexano steuert · Esc = Stopp") if self.mode == "machen" else _t("Flexano zeigt es dir · Esc = Stopp"))
+                self.desk.show(self._banner())
+                if self.mode == "machen" and heard != self.turn:  # neue Ansage: erst sehen, ob Flexano sie ohne KI versteht
+                    heard = self.turn
+                    got = await self._fixed(self.said[-1])
+                    if got is None:
+                        if self.state == "aus":
+                            return
+                        continue  # unterbrochen (Pause, neue Ansage)
+                    if got and not unfinished:
+                        return await self.stop(_t("Okay, das mache ich nicht.") if self.denied else _t("Fertig."))
+                    unfinished = unfinished or not got
+                    if self.fresh or self.halt:
+                        continue
+                if not models():
+                    return await self.stop(self.allowed())
+                await self._stage(3)
                 img = await self._settled()
                 if last is not None and self.history and difference(last, img) < 0.002:
                     self.history.append("(Danach hat sich nichts oder nur etwas Kleines geändert, z. B. ein paar Zeichen – sieh genau hin, bevor du etwas wiederholst.)")
@@ -448,6 +469,53 @@ class Live:
         except Exception as e:
             swallowed()
             await self.stop(_t("Es ging nicht weiter: {fehler}", fehler=str(e)[:200]))
+
+    def _banner(self) -> str:
+        what = _t("Flexano steuert · Esc = Stopp") if self.mode == "machen" else _t("Flexano zeigt es dir · Esc = Stopp")
+        return f"{what} · {_t(STAGES[self.stage])}" if self.stage else what
+
+    async def _stage(self, n: int):
+        if self.stage != n:
+            self.stage = n
+            self.desk.show(self._banner())
+            store.log(f"Live: {STAGES[n]}")
+            await self.tell()
+
+    async def _fixed(self, text: str) -> bool | None:
+        """Stufe 1: Ansage ohne KI ausführen. True = erledigt (oder vom Nutzer abgelehnt), False = nächste Stufe, None = unterbrochen."""
+        def look():
+            wins = []
+            try:
+                wins = [w for w, _ in self.desk.windows()]
+            except Exception:
+                pass  # nur für „Wechsle zu …“ nötig
+            return live_fest.parse(text, wins, self.desk.focus().program)
+        steps = await asyncio.to_thread(look)
+        if not steps:
+            return False
+        await self._stage(1)
+        self.denied = False
+        try:
+            for a in steps:
+                self._check()
+                if a["a"] == "say":
+                    self.history.append(f"- {a['text']}")
+                    await self.note("flexano", a["text"])
+                    continue
+                before = len(self.history)
+                await self._do({"do": [a]}, None)
+                line = self.history[-1] if len(self.history) > before else ""
+                if self.denied:
+                    return True
+                if line.startswith(("- NICHT", "- Ging nicht")):
+                    return False
+                await self.note("flexano", line[2:])
+                if a["a"] == "open":
+                    await asyncio.sleep(0.4)  # Fenster ist da, das Eingabefeld manchmal einen Moment später
+        except Halt:
+            return None
+        self.history.append(f"(Diese Ansage ist erledigt: {text[:100]})")
+        return True
 
     async def _settled(self):
         """Bild holen, sobald sich nichts mehr groß bewegt – höchstens 0,8 Sekunden warten."""
@@ -579,7 +647,7 @@ class Live:
             done, _ = await asyncio.wait({task}, timeout=0.25)
             if done:
                 if told:
-                    self.desk.show(_t("Flexano steuert · Esc = Stopp") if self.mode == "machen" else _t("Flexano zeigt es dir · Esc = Stopp"))
+                    self.desk.show(self._banner())
                 return task.result()
             if modellwechsel.searching():
                 if not told:
@@ -621,6 +689,10 @@ class Live:
             return "gewartet"
         if kind == "open":
             return await self._open(str(a.get("app") or a.get("target") or "").strip()[:80])
+        if kind == "window":
+            return await self._window(a)
+        if kind == "scroll" and "x" not in a:  # Stufe 1 und 2 zielen nicht: über der Mitte des vorderen Fensters drehen
+            a, conv = {**a, **await asyncio.to_thread(self._middle)}, lambda x, y: (int(x), int(y))
         if kind in ("click", "double", "right", "drag", "scroll"):
             x, y = conv(a["x"], a["y"])
             if kind != "scroll":
@@ -672,6 +744,24 @@ class Live:
                 await asyncio.to_thread(self.desk.type, text[i:i + 40])
             return f"getippt: {text[:80]}"
         raise ValueError(f"unbekannter Schritt „{kind}“")
+
+    def _middle(self) -> dict:
+        front = self.desk.window()
+        for w, (x, y, b, h) in self.desk.windows():
+            if w.id == front:
+                return {"x": x + b // 2, "y": y + h // 2}
+        raise ValueError("Kein Fenster zum Scrollen")
+
+    async def _window(self, a: dict) -> str:
+        """Fenster nach vorne holen oder minimieren (nur Stufe 1)."""
+        wins = [w for w, _ in await asyncio.to_thread(self.desk.windows)]
+        w = next((w for w in wins if w.id == (a.get("id") or self.desk.window())), None)
+        if w is None or own(Element("", w.title, w.program, False, True, w.wm_class)):
+            return "NICHT gemacht: Das Fenster ist nicht (mehr) da."
+        self._check()
+        await asyncio.to_thread(self.desk.to_front if a.get("do") == "front" else self.desk.minimize, w.id)
+        await asyncio.sleep(0.3)
+        return ("Fenster nach vorne geholt: " if a.get("do") == "front" else "Fenster minimiert: ") + (a.get("name") or w.program or "vorderes Fenster")
 
     async def _open(self, query: str) -> str:
         """Programm aus dem Startmenü öffnen. Alle Regeln stehen in live_apps.py."""
@@ -771,7 +861,9 @@ class Live:
         if self.home:
             self.desk.minimize(self.home)
         if not ok:
-            await self.note("flexano", _t("Okay, das mache ich nicht."))
+            self.denied = True
+            if self.stage != 1:
+                await self.note("flexano", _t("Okay, das mache ich nicht."))
             if self.fresh:
                 raise Halt
             return False

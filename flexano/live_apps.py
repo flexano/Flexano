@@ -168,16 +168,18 @@ def apps(refresh: bool = False) -> list[App]:
     return _CACHE["apps"]
 
 
-def find(query: str, pool: list[App] | None = None) -> list[App]:
-    """Passende Programme: genauer Name vor Wortanfang (auch im Oberbegriff: „Browser“) vor Wortteil. Mehrere Treffer heißt: nachfragen."""
+def find(query: str, pool: list[App] | None = None, strict: bool = False) -> list[App]:
+    """strict: nur ganze Wörter („Datei“ findet dann nicht „Dateien“, „die Datei“ meint ja kein Programm).
+    Passende Programme: genauer Name vor Wortanfang (auch im Oberbegriff: „Browser“) vor Wortteil. Mehrere Treffer heißt: nachfragen."""
     q, pool = norm(query), apps() if pool is None else pool
     if len(q) < 2:
         return []
     words = q.split()
 
     def starts(a: App) -> bool:
-        return any(all(any(w.startswith(x) for w in norm(n).split()) for x in words) for n in (*a.names, *a.generic))
-    for test in (lambda a: q in map(norm, a.names), starts, lambda a: len(q) >= 4 and any(q in norm(n) for n in a.names)):
+        return any(all(any(w == x if strict else w.startswith(x) for w in norm(n).split()) for x in words) for n in (*a.names, *a.generic))
+    tests = [lambda a: q in map(norm, a.names), starts] + ([] if strict else [lambda a: len(q) >= 4 and any(q in norm(n) for n in a.names)])
+    for test in tests:
         hits = [a for a in pool if test(a)]
         if hits:
             return hits

@@ -97,11 +97,11 @@ def test_macht_mehrere_schritte_auf_einmal(welt):
     answers += [{"say": "Los", "do": [click(), {"a": "type", "text": "Hallo", "target": "Text"}, {"a": "key", "keys": "ctrl+s"}]}, {"say": "Fertig", "done": True}]
 
     async def go():
-        assert await lv.start("Schreib Hallo") == ""
+        assert await lv.start("Schreib Hallo in die Datei") == ""
         await until(lambda: ended(lv))
     asyncio.run(go())
     assert desk.acts == [("click", 1000, 500, "left", False), ("type", "Hallo"), ("key", "ctrl+s")]
-    assert lv.steps == 3 and len(seen) == 2 and seen[0][1]["images"] and "Schreib Hallo" in seen[0][1]["content"]
+    assert lv.steps == 3 and len(seen) == 2 and seen[0][1]["images"] and "Schreib Hallo in die Datei" in seen[0][1]["content"]
     assert lv.preview == "" and desk.shown[-1] is None  # kein Bild behalten, Rahmen weg
 
 

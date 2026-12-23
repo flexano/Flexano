@@ -21,6 +21,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 **Neu: Live-Steuerung** (Extra-Funktion, erst einschalten)
 - **Mach es für mich:** Sag oder schreib, was du willst. Flexano sieht den Bildschirm, klickt und tippt selbst, und du kannst
   jederzeit dazwischenreden. **Zeig es mir:** Flexano markiert, wo du klicken musst, und wartet auf dich
+- **In Stufen:** Klare Befehle wie „Öffne den Taschenrechner und rechne 5 + 3“, „Speichern“ oder „Scroll nach unten“ versteht Flexano
+  selbst – sofort, ohne KI und ohne Limit. Oben rechts im Bild steht, welche Stufe gerade arbeitet. Die Schutzregeln gelten in jeder Stufe
 - **Anhalten:** Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht Flexano sofort Pause
 - **Fragt vorher:** vor Senden, Kaufen, Löschen, Installieren, Zustimmen und Eingaben ins Terminal. Unter Windows und Linux (X11) zählt
   dafür der echte Name des Knopfs, nicht nur, was die KI behauptet. Passwort-Felder füllt es nie aus, das eigene Dashboard bedient es nie

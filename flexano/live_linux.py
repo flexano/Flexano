@@ -147,6 +147,34 @@ def at(x: int, y: int) -> Win:
         d.close()
 
 
+def windows() -> list[tuple[Win, tuple[int, int, int, int]]]:
+    """Alle nicht minimierten Fenster dieser Arbeitsfläche mit ihrer Fläche (x, y, Breite, Höhe), das oberste zuerst.
+    Wirft einen Fehler, wenn das nicht geht (Wayland): Wer hier fragt, will es sicher wissen."""
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        raise OSError("unter Wayland nicht möglich")
+    d = _display()
+    try:
+        root = d.screen().root
+        stack = _prop(d, root, "_NET_CLIENT_LIST_STACKING")
+        if stack is None:
+            raise OSError("Fensterverwaltung meldet keine Fenster")
+        current, out = _prop(d, root, "_NET_CURRENT_DESKTOP"), []
+        for wid in reversed(list(stack)):
+            win = d.create_resource_object("window", int(wid))
+            try:
+                if win.get_attributes().map_state != 2 or _hidden(d, win):
+                    continue
+                desk = _prop(d, win, "_NET_WM_DESKTOP")
+                if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
+                    continue
+                out.append((_describe(d, int(wid)), _frame_rect(d, win, root)))
+            except Exception:
+                continue  # gerade geschlossen
+        return out
+    finally:
+        d.close()
+
+
 SHELLS = {"cinnamon", "gnome-shell", "plasmashell", "xfce4-panel", "mate-panel", "lxpanel", "lxqt-panel", "budgie-panel", "wf-panel"}
 
 

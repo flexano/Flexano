@@ -23,6 +23,7 @@ function lvDraw() {
   const on = LV.state !== "aus", mode = on ? LV.mode : LVMODE;
   $("lvMode").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.v === mode); b.disabled = on; });
   $("lvScreen").classList.toggle("on", LV.state === "laeuft"); $("lvState").textContent = LVSTATE[LV.state] || "";
+  $("lvStage").textContent = on ? LV.stage_name || "" : ""; $("lvStage").className = "lvstage s" + (on && LV.stage_name ? LV.stage : 0);
   $("lvStop").classList.toggle("hide", !on); $("lvPause").classList.toggle("hide", !on || LV.state === "frage");
   $("lvPause").innerHTML = LV.state === "pause" ? ic("play", "ic sm") + " " + t("Weiter") : ic("pause", "ic sm") + " " + t("Pause");
   $("lvGo").textContent = on ? t("Sagen") : t("Los");
@@ -74,7 +75,7 @@ function lvPendDue() {  // Zeit um – aber nicht, solange du noch redest oder d
 function lvPendCancel() { if (!LVPEND) return; clearTimeout(LVPEND.timer); LVPEND = null; lvDraw(); }
 async function lvPendGo() { const p = LVPEND; if (!p) return; clearTimeout(p.timer); LVPEND = null; lvDraw(); if (LV.state === "aus") await lvBegin(p.text); else await lvTell(p.text, true); }
 async function lvBegin(text) {
-  if (!LVMODELS.length) return lvDraw();
+  if (!LVMODELS.length && LVMODE === "zeigen") return lvDraw();  // feste Befehle gehen auch ohne Modell, den Rest lehnt der Server mit Grund ab
   if (!await lvConsent()) return;
   LVSPOKEN = Date.now() / 1000;
   await api("POST", "/api/live/start", { text, mode: LVMODE });
