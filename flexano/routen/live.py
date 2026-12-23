@@ -42,9 +42,15 @@ async def live_say(body: dict):
 async def live_voice(body: dict):
     """Gesprochene Ansage – kommt vom Mikrofon und ist deshalb auch während Flexanos eigener Klicks erlaubt. Ein „Ja“ zählt hier nicht:
     Freigaben gibt es nur per Knopf, sonst könnte ein Video im Hintergrund etwas erlauben."""
-    s, text = live.get(), str(body.get("text") or "")[:2000]
+    s, text = live.get(), str(body.get("text") or "")[:2000].strip()
     if s.state == "frage" and (s.question or {}).get("kind") == "erlauben" and live.YES.match(text):
         return {**s.public(), "button": True}
+    if s.state == "aus":
+        # Nichts läuft: Gesprochenes startet nie direkt. Füllsel fallen weg, sonst zeigt das Dashboard den Text kurz an
+        # (zum Abbrechen) und startet erst danach über /api/live/start.
+        return {**s.public(), "ignored": True} if live.filler(text) else {**s.public(), "confirm": text}
+    if live.filler(text) and not (s.state == "frage" and (s.question or {}).get("kind") == "frage"):
+        return {**s.public(), "ignored": True}  # „ja, ja“ unterbricht die Arbeit nicht – eine Antwort auf eine Rückfrage schon
     await s.say(text)
     return s.public()
 

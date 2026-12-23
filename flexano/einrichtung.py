@@ -37,7 +37,8 @@ SKIP = re.compile(r"embed|whisper|tts|speech|transcri|guard|rerank|moderat|image
 PREFER = ["nemotron-3-ultra", "gpt-oss-120b", "mistral-large", "qwen3", "llama-4", "deepseek-v", "gemini-3.5-flash", "kimi", "glm-",
           "claude-opus", "claude-sonnet", "gpt-6", "gpt-5", "grok"]
 SMALL = re.compile(r"flash-lite|mini|small|lite|bolt|lightning|instant|(?<![\d.])[1-9]b\b|e[24]b|nano|haiku|fast|flash", re.I)
-VISION = re.compile(r"vision|-vl|vl-|gemini|llama-4|scout|maverick|pixtral|gpt-4o|gpt-5|gpt-6|claude|qwen.*vl|gemma-3", re.I)
+# Nur eine Vorauswahl: Ob ein Modell Bilder versteht, prüft modellwechsel.vision_test mit einem Testbild
+VISION = re.compile(r"vision|-vl|vl-|gemini|llama-4|scout|maverick|pixtral|gpt-4o|gpt-5|gpt-6|claude|qwen.*vl|qwen3\.[5-9]|gemma-3|gemma-4", re.I)
 LIST_CACHE = DATA / "modell_listen.json"
 
 
@@ -79,17 +80,30 @@ def _score(mid: str) -> float:
     return sc
 
 
-def pick(ids: list[str], kind: str = "main") -> list[str]:
+def remember_list(p: str, ids: list[str]) -> None:
+    """Frisch geholte Modellliste für einen Tag merken (wie models_of)."""
+    try:
+        cache = json.loads(LIST_CACHE.read_text())
+    except Exception:
+        cache = {}
+    cache[p] = {"ts": time.time(), "ids": ids}
+    try:
+        LIST_CACHE.write_text(json.dumps(cache))
+    except Exception:
+        swallowed()
+
+
+def pick(ids: list[str], kind: str = "main", n: int = 3) -> list[str]:
     chat = [i for i in ids if not SKIP.search(i)]
     if kind == "fast":
         chat = [i for i in chat if SMALL.search(i)] or chat
         def size(i):
             m = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)b\b", i.lower())
             return float(m[0]) if m else 20.0
-        return sorted(chat, key=lambda i: (size(i) - (15 if re.search(r"instant|bolt|lightning|flash|lite", i, re.I) else 0) - _score(i) / 20))[:3]
+        return sorted(chat, key=lambda i: (size(i) - (15 if re.search(r"instant|bolt|lightning|flash|lite", i, re.I) else 0) - _score(i) / 20))[:n]
     if kind == "vision":
         chat = [i for i in chat if VISION.search(i)]
-    return sorted(chat, key=_score, reverse=True)[:3]
+    return sorted(chat, key=_score, reverse=True)[:n]
 
 
 async def test_provider(p: str, verbose: bool = False) -> dict:
@@ -149,8 +163,13 @@ async def auto_assign(verbose: bool = False) -> list[str]:
     free = [p for p in keyed if provs[p].get("free")]
     paid = [p for p in keyed if not provs[p].get("free")]
 
-    async def first_ok(cands: list[str]) -> str:
+    async def first_ok(cands: list[str], kind: str = "main") -> str:
+        from .modellwechsel import vision_test
         for ref in cands:
+            if kind == "vision":  # nicht nach dem Namen gehen: Versteht es das Testbild?
+                if await vision_test(ref):
+                    return ref
+                continue
             r = await providers.test(ref)
             if r.get("ok"):
                 return ref
@@ -168,10 +187,13 @@ async def auto_assign(verbose: bool = False) -> list[str]:
                 ids = await models_of(p)
             except Exception:
                 continue
-            cands = [f"{p}:{m}" for m in pick(ids, kind)]
+            names = pick(ids, kind)
+            if kind == "vision":  # Name allein reicht nicht (neue Modelle heißen nicht immer „vision“ oder „vl“)
+                names = (names[:2] + [m for m in pick(ids, "main", 4) if m not in names])[:4]
+            cands = [f"{p}:{m}" for m in names]
             if want_other_family:
                 cands = [c for c in cands if want_other_family not in c.lower()] or cands
-            ref = await first_ok(cands[:2])
+            ref = await first_ok(cands[:4] if kind == "vision" else cands[:2], kind)
             if ref:
                 settings.set(f"models.{role}", (cur + [ref]) if have else [ref] + cur)
                 done.append(f"{label}: {ref}")

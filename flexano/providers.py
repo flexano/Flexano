@@ -35,6 +35,7 @@ class Reply:
     model: str = ""
     usage: dict = field(default_factory=dict)
     stop: str = ""
+    switched: str = ""  # „Modell gewechselt: alt → neu“, wenn das gewünschte Modell nicht mehr existiert
 
 
 def split_ref(ref: str) -> tuple[str, str]:
@@ -330,6 +331,27 @@ async def _anthropic_chat(conf, model, messages, tools, max_tokens) -> Reply:
 # ------------------------------------------------------------------ Öffentliche Funktionen
 async def chat(ref: str, messages: list, tools: list | None = None, temperature: float | None = None,
                max_tokens: int | None = None) -> Reply:
+    """Ein Aufruf. Meldet der Anbieter, dass es das Modell nicht gibt, sucht modellwechsel.py Ersatz und macht damit weiter."""
+    from . import modellwechsel as mw
+    asked = ref
+    ref = mw.current(ref)
+    try:
+        rep = await _chat_once(ref, messages, tools, temperature, max_tokens)
+    except ProviderError as e:
+        if mw.BUSY.get() or e.tools_unsupported or not mw.is_gone(str(e)):
+            raise
+
+        async def call(other: str) -> Reply:
+            return await _chat_once(other, messages, tools, temperature, max_tokens)
+        call.vision = any(isinstance(m, dict) and m.get("images") for m in messages)
+        rep, new = await mw.recover(ref, e, call)
+        rep.switched = f"Modell gewechselt: {mw.short(asked)} → {mw.short(new)}"
+        rep.model = new
+    return rep
+
+
+async def _chat_once(ref: str, messages: list, tools: list | None = None, temperature: float | None = None,
+                     max_tokens: int | None = None) -> Reply:
     pname, model = split_ref(ref)
     conf = provider_conf(pname)
     max_tokens = max_tokens or settings.get("models.max_tokens", 8192)

@@ -187,7 +187,7 @@ DEFAULTS: dict = {
         "free_checker": ["groq:openai/gpt-oss-120b", "nvidia:mistralai/mistral-large-4-1t-a52b", "gemini:gemini-3.5-flash",
                          "nvidia:nvidia/nemotron-3-ultra-550b-a55b"],
         "premium": ["anthropic:claude-opus-5-5", "openai:gpt-6.1-sol"],
-        "vision": ["openrouter:nvidia/nemotron-3.5-super-vl:free", "gemini:gemini-3.5-flash", "groq:meta-llama/llama-4-scout-17b-16e-instruct"],
+        "vision": ["openrouter:nvidia/nemotron-3.5-super-vl:free", "gemini:gemini-3.5-flash", "groq:qwen/qwen3.8-27b"],
         # Modell je nach Art der Aufgabe (leer = normales Hauptmodell)
         "routes": {"code": [], "research": [], "chat": [], "pc": [], "creative": []},
         "speech_to_text": "groq:whisper-large-v3-turbo",
@@ -466,6 +466,51 @@ SECRET_NAMES = {
 _lock = threading.RLock()
 
 
+# Vom Anbieter abgeschaltete Modelle → Ersatz. Wird beim Start auf gespeicherte Einstellungen angewendet (also auch nach einem
+# Update); Wechsel, die Flexano selbst gefunden hat (modellwechsel.py), stehen zusätzlich in models.retired.
+RETIRED = {
+    "groq:meta-llama/llama-4-scout-17b-16e-instruct": "groq:qwen/qwen3.8-27b",  # bei Groq seit 17.07.2026 abgeschaltet
+}
+
+
+def retire_models(data: dict) -> bool:
+    """Abgeschaltete Modelle in allen Rollen ersetzen. True = etwas geändert."""
+    models = data.get("models") or {}
+    table = {**(models.get("retired") or {}), **RETIRED}
+    if not table:
+        return False
+
+    def new(ref):
+        seen = set()
+        while ref in table and ref not in seen:
+            seen.add(ref)
+            ref = table[ref]
+        return ref
+
+    def fix(v):
+        if isinstance(v, str):
+            return new(v)
+        if isinstance(v, list):
+            out = []
+            for r in v:
+                r = new(r) if isinstance(r, str) else r
+                if r not in out:
+                    out.append(r)
+            return out
+        return v
+    changed = False
+    holders = [(models, k) for k in ("free_main", "free_fast", "free_checker", "premium", "vision", "speech_to_text", "local")]
+    holders += [(models.get("routes") or {}, k) for k in (models.get("routes") or {})]
+    holders += [(data.get("live") or {}, "models")]
+    for d, k in holders:
+        if k in d:
+            v = fix(d[k])
+            if v != d[k]:
+                d[k] = v
+                changed = True
+    return changed
+
+
 def _deep_merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
@@ -548,6 +593,7 @@ class Settings:
         old = getattr(self, "_mt", (a, b))
         if a != old[0]:
             self.data = _deep_merge(DEFAULTS, _read_json(SETTINGS_FILE))
+            retire_models(self.data)  # z. B. eine zurückgespielte Sicherung mit alten Modellen
         if b != old[1]:
             self.secrets = _read_json(SECRETS_FILE)
         self._mt = (a, b)
@@ -568,6 +614,7 @@ class Settings:
                 enabled.append(t)
         self.data["tools"]["enabled"] = enabled
         self.data["_seen_tools"] = sorted(seen | set(DEFAULTS["tools"]["enabled"]))
+        retire_models(self.data)
         self.save()
 
     def get(self, path: str, default=None):

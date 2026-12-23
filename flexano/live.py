@@ -52,6 +52,20 @@ STOP = re.compile(r"^\W*(stopp?|halt|abbrechen|aufhören|hör auf|stop it|cancel
 PAUSE = re.compile(r"^\W*(pause|warte( mal| kurz)?|wait|moment)\W*$", re.I)
 GO_ON = re.compile(r"^\W*(weiter|mach weiter|weitermachen|go on|continue|resume)\W*$", re.I)
 YES = re.compile(r"^\W*(ja|ja bitte|erlauben|mach das|okay|ok|yes|allow)\W*$", re.I)
+# Nur Füllwörter – vom Mikrofon kommt das oft, ohne dass jemand etwas will (Nicken, Telefonat, Fernseher)
+FILLER = re.compile(r"^\W*((ja|jo|jap|jep|jaja|äh+|ähm+|öh+m?|hm+|mhm+|m+hm+|aha|okay|ok|o\.k\.|gut|genau|so|also|na|naja|ach|oh|ah|tja|hallo|hey|"
+                    r"danke|danke schön|bitte|super|toll|richtig|stimmt|klar|alles klar|cool|yes|yeah|yep|uh|uhm|um|right)\W*)+$", re.I)
+# Was die Spracherkennung bei Stille oder Rauschen gern erfindet
+GHOST = re.compile(r"untertitel|amara\.org|vielen dank für(s| das) zu(schauen|hören)|thanks? for watching|bis zum nächsten mal|"
+                   r"abonnier(t|en) (den|meinen) kanal", re.I)
+
+
+def filler(text: str) -> bool:
+    """Kein Auftrag, nur Füllsel oder Erkennungs-Geister."""
+    t = (text or "").strip()
+    return not t or bool(FILLER.match(t)) or (len(t) < 90 and bool(GHOST.search(t)))
+
+
 NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
 
 
@@ -91,6 +105,18 @@ def pixels(ref: str) -> bool:
 
 def shrink(img, width: int):
     return img if img.width <= width else img.resize((width, round(img.height * width / img.width)))
+
+
+def square(img):
+    """Bild unten bzw. rechts schwarz zu einem Quadrat auffüllen. Viele Modelle rechnen Tausendstel bei breiten Bildern in beiden
+    Richtungen mit der Breite um (y landet dann zu weit oben) – beim Quadrat ist das egal."""
+    from PIL import Image
+    side = max(img.width, img.height)
+    if img.width == img.height:
+        return img
+    out = Image.new("RGB", (side, side), (0, 0, 0))
+    out.paste(img, (0, 0))
+    return out
 
 
 def jpeg(img, quality: int) -> str:
@@ -352,7 +378,12 @@ class Live:
         from . import providers
         from .providers import ProviderError, extract_json_objects
         small = await asyncio.to_thread(shrink, img, int(settings.get("live.width", 1280) or 1280))
-        pic = {"mime": "image/jpeg", "data": await asyncio.to_thread(jpeg, small, 80)}
+        pics: dict = {}
+
+        async def picture(sq: bool) -> dict:
+            if sq not in pics:
+                pics[sq] = {"mime": "image/jpeg", "data": await asyncio.to_thread(lambda: jpeg(square(small) if sq else small, 80))}
+            return pics[sq]
         told = "\n".join(f"- {x}" for x in self.said[:-1])
         user = ((f"Frühere Ansagen:\n{told}\n" if told else "") + f"Aktuelle Ansage (zählt am meisten): {self.said[-1]}\n"
                 + ("Bisher gemacht:\n" + "\n".join(self.history[-14:]) if self.history else "Noch nichts gemacht."))
@@ -360,8 +391,10 @@ class Live:
         for ref in models()[:3]:
             px = pixels(ref)
             coords = (f"in Bildpunkten, das Bild ist {small.width} breit und {small.height} hoch" if px
-                      else "als Zahlen von 0 bis 1000, 1000 = ganz rechts bzw. ganz unten")
-            msgs = [{"role": "system", "content": prompt(self.mode).format(coords=coords)}, {"role": "user", "content": user, "images": [pic]}]
+                      else "als Zahlen von 0 bis 1000 für das ganze quadratische Bild, 1000 = ganz rechts bzw. ganz unten. "
+                           "Der schwarze Rand unten bzw. rechts gehört nicht zum Bildschirm")
+            msgs = [{"role": "system", "content": prompt(self.mode).format(coords=coords)},
+                    {"role": "user", "content": user, "images": [await picture(not px)]}]
             tok = providers.FAST_FAIL.set(True)  # nicht warten, gleich das nächste Modell
             try:
                 self.thinking = asyncio.create_task(providers.chat(ref, msgs, max_tokens=1500))
@@ -377,11 +410,16 @@ class Live:
                 continue
             finally:
                 self.thinking = None
+            if rep.switched:
+                await self.note("flexano", rep.switched)
+                ref = rep.model or ref
+                px = pixels(ref)
             self.model = ref
             found = [o for o in extract_json_objects(rep.text) if isinstance(o, dict)]
             if found:
                 left, top, w, h = self.desk.area
-                sx, sy = (small.width, small.height) if px else (1000, 1000)
+                side = max(small.width, small.height)
+                sx, sy = (small.width, small.height) if px else (1000 * small.width / side, 1000 * small.height / side)
 
                 def conv(x, y):
                     x, y = float(x) / sx, float(y) / sy

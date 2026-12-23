@@ -85,7 +85,7 @@ def ended(lv):
     return lv.state == "aus" and (lv.task is None or lv.task.done())
 
 
-def click(target="Datei", x=500, y=500, **k):
+def click(target="Datei", x=500, y=250, **k):  # Tausendstel des quadratisch aufgefüllten Bilds: 400×200 → Mitte bei y=250
     return {"a": "click", "x": x, "y": y, "target": target, **k}
 
 
@@ -100,6 +100,22 @@ def test_macht_mehrere_schritte_auf_einmal(welt):
     assert desk.acts == [("click", 1000, 500, "left", False), ("type", "Hallo"), ("key", "ctrl+s")]
     assert lv.steps == 3 and len(seen) == 2 and seen[0][1]["images"] and "Schreib Hallo" in seen[0][1]["content"]
     assert lv.preview == "" and desk.shown[-1] is None  # kein Bild behalten, Rahmen weg
+
+
+def test_tausendstel_auf_quadratischem_bild(welt):
+    """Breite Bildschirme gehen quadratisch aufgefüllt ans Modell; y=500 wäre dann im schwarzen Rand, also außerhalb."""
+    desk, lv, answers, seen = welt
+    answers += [{"do": [click(x=500, y=100), click(x=500, y=600)]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    import base64
+    import io
+    sent = Image.open(io.BytesIO(base64.b64decode(seen[0][1]["images"][0]["data"])))
+    assert sent.width == sent.height == 400 and "quadratisch" in seen[0][0]["content"]
+    assert desk.acts == [("click", 1000, 200, "left", False)]  # 100/1000 von 400 = 40 von 200 Bildpunkten → 200 von 1000
 
 
 def test_bildpunkte_oder_tausendstel(welt, monkeypatch):
@@ -376,3 +392,48 @@ def test_linux_ohne_atspi_bleibt_alles_unbekannt(monkeypatch):
     monkeypatch.setattr(live_linux, "_python_with_gi", lambda: None)
     ax = live_linux.Atspi()
     assert ax.ask(op="focus") is None and ax.broken and ax.ask(op="at", x=1, y=1) is None
+
+
+# ------------------------------------------------------------------ Mikrofon: Füllsel starten nichts, Gesprochenes erst nach kurzer Anzeige
+@pytest.mark.parametrize("text", ["Ja, ja, ja.", "Ähm", "hm, okay", "Okay. Gut.", "Mhm", "Untertitel der Amara.org-Community", "Vielen Dank fürs Zuschauen!", ""])
+def test_fuellsel_sind_kein_auftrag(text):
+    assert live.filler(text)
+
+
+@pytest.mark.parametrize("text", ["Mach den Dunkelmodus an", "Ja, öffne bitte die Einstellungen", "Stopp", "Nein", "weiter", "Gut, dann speicher die Datei"])
+def test_echte_ansagen_bleiben(text):
+    assert not live.filler(text)
+
+
+def test_mikrofon_startet_nie_direkt(welt, monkeypatch):
+    desk, lv, answers, _ = welt
+    monkeypatch.setattr(live, "LIVE", lv)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    r = c.post("/api/live/voice", json={"text": "Ja, ja, ja."}).json()
+    assert r["ignored"] and r["state"] == "aus" and not r.get("confirm")
+    r = c.post("/api/live/voice", json={"text": "Mach den Dunkelmodus an"}).json()
+    assert r["confirm"] == "Mach den Dunkelmodus an" and r["state"] == "aus" and not lv.log  # nur angezeigt, nicht gestartet
+
+
+def test_mikrofon_waehrend_der_arbeit(welt, monkeypatch):
+    desk, lv, answers, _ = welt
+    monkeypatch.setattr(live, "LIVE", lv)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    lv.state = "laeuft"
+    said = []
+
+    async def say(text):
+        said.append(text)
+    monkeypatch.setattr(lv, "say", say)
+    assert c.post("/api/live/voice", json={"text": "Ja, ja."}).json()["ignored"] and not said  # unterbricht nicht
+    c.post("/api/live/voice", json={"text": "Nein, das andere Fenster"})
+    assert said == ["Nein, das andere Fenster"]  # gilt sofort
+    lv.state, lv.question = "frage", {"kind": "frage", "text": "Soll ich die Datei überschreiben oder umbenennen?"}
+    c.post("/api/live/voice", json={"text": "Ja."})
+    assert said[-1] == "Ja."  # Antwort auf eine Rückfrage kommt an
+
+
+def test_dashboard_zeigt_gesprochenes_vor_dem_start():
+    from pathlib import Path
+    js = (Path(live.__file__).parent / "web" / "js" / "35-live.js").read_text("utf-8")
+    assert "lvPend(r.confirm)" in js and "lvPendCancel" in js and "LVWAIT" in js

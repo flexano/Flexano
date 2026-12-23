@@ -29,6 +29,17 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - Braucht ein Modell, das Bilder versteht. Wie schnell und treffsicher es ist, hängt vom Modell ab. Bilder werden nicht gespeichert,
   gehen aber laufend an den eingestellten Anbieter. Markierungen direkt auf dem Bildschirm gibt es unter Windows, sonst im Dashboard
 
+**Modelle wechseln von selbst**
+- Gibt es ein Modell beim Anbieter nicht mehr (z. B. Llama 4 Scout bei Groq seit 17.07.2026), nimmt Flexano sofort das nächste
+  eingetragene – oder holt die aktuelle Modellliste, testet Ersatz und arbeitet weiter. Gilt für alle Rollen. Du siehst nur kurz
+  „Modell gewechselt: alt → neu“. Aus den Einstellungen verschwindet das alte Modell erst, wenn der Ersatz funktioniert
+- Bei Limits und kurzen Störungen wird nichts umgestellt. Von einem kostenlosen Modell wechselt Flexano nie still zu einem
+  kostenpflichtigen, sondern sagt Bescheid
+- Bild-Modelle werden mit einem kleinen Testbild geprüft, nicht nur am Namen erkannt. Neues Bild-Modell bei Groq: Qwen 3.8 27B
+- Live-Steuerung: Bilder gehen quadratisch aufgefüllt ans Modell, damit Klicks auch bei breiten Bildschirmen in der Höhe stimmen
+- Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
+  und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
+
 **Schlanker**
 - **Extra-Funktionen mit Schalter** (Einstellungen → Extra-Funktionen): Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub,
   Team, Plan & Regeln, Browser und Anzeige stehen nur noch im Menü, wenn du sie einschaltest. Neue Installationen starten schlank

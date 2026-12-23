@@ -1,6 +1,8 @@
 // Flexano Dashboard – Teil: Live-Steuerung (Bildschirm sehen und bedienen, live.py)
 // ================================================================ LIVE-STEUERUNG
 let LV = { state: "aus", mode: "machen", log: [], question: null }, LVMODE = "machen", LVSPOKEN = 0, LVMICS = null, LVMODELS = [], LVPROBLEM = "";
+let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
+const LVWAIT = 4000;
 try { LVMODE = localStorage.getItem("flexano-live-mode") === "zeigen" ? "zeigen" : "machen"; } catch (e) {}
 const LVSTATE = { laeuft: t("Flexano arbeitet …"), pause: t("Pause"), frage: t("Flexano wartet auf dich") };
 function lvSpeakOn() { try { return localStorage.getItem("flexano-live-speak") === "1"; } catch (e) { return false; } }
@@ -33,7 +35,9 @@ function lvDraw() {
   $("lvLog").innerHTML = LV.log.map((m) => `<div class="${m.who === "du" ? "du" : m.who === "frage" ? "frage" : ""}">${esc(m.text)}</div>`).join("") || `<p>${t("Hier steht gleich, was Flexano macht.")}</p>`;
   $("lvLog").scrollTop = 1e9;
   const q = LV.question;
-  $("lvAsk").innerHTML = !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
+  $("lvAsk").innerHTML = LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
+    + `<div class="row"><button class="btn pri sm" onclick="lvPendGo()">${t("Jetzt starten")}</button><button class="btn sm" onclick="lvPendCancel()">${t("Abbrechen")}</button></div></div>`
+    : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
     : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`;
   const m = LV.model || LVMODELS[0];
   $("lvInfo").textContent = m ? t("Bilder deines Bildschirms gehen an: {modell}. Flexano speichert sie nicht. Vor Senden, Kaufen und Löschen wirst du gefragt.", { modell: prettyModel(m) }) : "";
@@ -47,7 +51,24 @@ async function lvConsent() {
 }
 async function lvTell(text, voice) {
   text = (text || "").trim(); if (!text) return;
-  if (LV.state !== "aus") { const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", { text }); if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken.")); return; }
+  if (LV.state !== "aus" || voice) {
+    const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", { text });
+    if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken."));
+    if (r.confirm) lvPend(r.confirm);  // gesprochen, während nichts läuft: erst zeigen, dann starten
+    return;
+  }
+  lvPendCancel();
+  return lvBegin(text);
+}
+function lvPend(text) {
+  if (LVPEND) { clearTimeout(LVPEND.timer); text = LVPEND.text + " " + text; }  // weitergesprochen: anhängen, neu zählen
+  LVPEND = { text: text.slice(0, 2000), timer: setTimeout(lvPendGo, LVWAIT) };
+  lvDraw();
+  $("lvAsk").scrollIntoView({ block: "center", behavior: "smooth" });  // auf dem Handy liegt es sonst unter der Leiste
+}
+function lvPendCancel() { if (!LVPEND) return; clearTimeout(LVPEND.timer); LVPEND = null; lvDraw(); }
+async function lvPendGo() { const p = LVPEND; if (!p) return; clearTimeout(p.timer); LVPEND = null; lvDraw(); if (LV.state === "aus") await lvBegin(p.text); else await lvTell(p.text, true); }
+async function lvBegin(text) {
   if (!LVMODELS.length) return lvDraw();
   if (!await lvConsent()) return;
   LVSPOKEN = Date.now() / 1000;
