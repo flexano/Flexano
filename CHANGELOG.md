@@ -6,6 +6,28 @@ Einstellungen → Updates, oder im Terminal `flexano update`. Deine Daten bleibe
 Flexano ist **Beta**: Es funktioniert, wird aber noch weiterentwickelt. Es gibt automatische Tests (Sicherheit,
 Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das Update von der vorherigen Version.
 
+## 2.1.0 – Schlank starten, sicherer arbeiten
+**Bitte aktualisieren – diese Version schließt eine Sicherheitslücke.**
+
+**Sicherer**
+- **Freigabe von Befehlen:** Bestimmte Befehle konnten ohne Nachfrage laufen, wenn sie hinter einem harmlosen Befehl versteckt
+  waren (neue Zeile, einzelnes „&“) oder ein harmloses Programm zum Löschen benutzten (`find -delete`). Jetzt läuft nur noch
+  ohne Nachfrage, was Flexano vollständig versteht
+- **Schlüssel bleiben geheim:** Befehle und andere Werkzeuge kommen nicht mehr an gespeicherte Keys, Tresor und Anmeldungen –
+  unabhängig davon, welche Ordner freigegeben sind. Zugriffe auf Flexanos private Daten werden immer nachgefragt, auch bei „Voll“
+- **Zweites Netz:** Bekannte Schlüssel werden aus Werkzeug-Ergebnissen entfernt, bevor die KI sie sieht
+- „Immer erlauben“ merkt sich keine Programme mehr, die löschen oder beliebige andere Befehle starten
+
+**Schlanker**
+- **Extra-Funktionen mit Schalter** (Einstellungen → Extra-Funktionen): Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub,
+  Team, Plan & Regeln, Browser und Anzeige stehen nur noch im Menü, wenn du sie einschaltest. Neue Installationen starten schlank
+- **Beim Update bleibt an, was du schon benutzt.** Beim Ausschalten wird nichts gelöscht
+- Braucht eine Aufgabe eine ausgeschaltete Funktion, fragt Flexano, ob es sie einschalten darf
+- Die KI bekommt nur noch die Werkzeuge eingeschalteter Funktionen
+
+**Behoben**
+- `pip install .` funktioniert (Fehler in `pyproject.toml`)
+
 ## 2.0.0 – Neuer Name: Flexano
 - **FlexPlus heißt jetzt Flexano** – mit neuem Logo in den gewohnten Farben und neuer Projektseite auf GitHub
 - **Deine Daten kommen mit:** Beim ersten Start wird `~/.flexplus` einmalig nach `~/.flexano` kopiert (Einstellungen,
@@ -18,7 +40,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   und jede Datei dazu passt – sonst wird nichts verändert
 - **Feste, geprüfte Paketversionen** (`constraints.txt`) bei Installation und Update
 - **Modus „Voll“ endet nach 24 Stunden** von selbst und wird wieder „Klug“ (einstellbar, 0 = nie)
-- **Tresor-Schlüssel im Schlüsselbund** des Betriebssystems (Einstellungen → Sicherheit, Umzug automatisch)
+- **Tresor-Schlüssel im Schlüsselbund** des Betriebssystems – einschaltbar unter Einstellungen → Sicherheit (der Umzug läuft dann automatisch)
 
 **Zuverlässiger**
 - **Abgefangene Fehler** werden gemerkt und im Doktor angezeigt, statt still zu verschwinden

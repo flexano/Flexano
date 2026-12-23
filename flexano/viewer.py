@@ -69,8 +69,8 @@ def get(i: str) -> dict | None:
 
 
 def _forbidden(p: Path) -> bool:
-    s = str(p)
-    return "secrets.json" in p.name or "/.ssh/" in s or "/.gnupg/" in s or p.name in ("shadow", "id_rsa", "id_ed25519")
+    from .schutz import private_path
+    return private_path(p) or p.name == "shadow"
 
 
 def register(path: str = "", url: str = "", html: str = "", title: str = "", note: str = "") -> dict:

@@ -127,6 +127,28 @@ def main() -> int:
         if errors:
             print("Start:", *errors, sep="\n  ")
             return 1
+        # Ausgeschaltete Extra-Funktionen: kein Menü-Punkt, und die Seite führt zum Schalter. Danach alle an, um jede Seite zu prüfen
+        before = page.evaluate("S.extras")
+        for key in before:
+            page.evaluate(f"setExtra({key!r}, false)")
+        page.wait_for_timeout(1200)
+        page.evaluate("show('werkstatt3d')")
+        page.wait_for_selector("#ex-werkstatt3d input", state="attached", timeout=15000)
+        page.wait_for_timeout(700)
+        if not page.evaluate("!!document.querySelector('#p-extras.on') && !!document.querySelector('#ex-werkstatt3d.want')"):
+            print("FEHL extras: ausgeschaltete Seite führt nicht zum Schalter")
+            bad += 1
+        if page.evaluate("[...document.querySelectorAll('nav .nb')].some(b => b.dataset.p in S.extras && b.offsetParent)"):
+            print("FEHL extras: ausgeschaltete Funktion steht noch im Menü")
+            bad += 1
+        page.evaluate("document.querySelector('#ex-werkstatt3d input').click()")
+        page.wait_for_timeout(700)
+        if not page.evaluate("!!document.querySelector('nav .nb[data-p=werkstatt3d]').offsetParent"):
+            print("FEHL extras: eingeschaltete Funktion fehlt im Menü")
+            bad += 1
+        for key in before:
+            page.evaluate(f"setExtra({key!r}, true)")
+        page.wait_for_timeout(1200)
         for name in PAGES:
             errors.clear()
             page.evaluate(f"show({name!r})")
@@ -158,6 +180,9 @@ def main() -> int:
                 for e in o:
                     print("     " + e[:300])
                 bad += 1
+        for key, on in before.items():  # wie vorher zurückstellen
+            page.evaluate(f"setExtra({key!r}, {str(bool(on)).lower()})")
+        page.wait_for_timeout(1200)
         b.close()
     print(f"{len(PAGES) - bad}/{len(PAGES)} Seiten ohne Fehler")
     return 1 if bad else 0

@@ -66,7 +66,9 @@ Richter vereint das Beste), **Modell je Aufgabe** (eigenes Modell fürs Programm
 - **Einfache Ansicht** (Standard): Jede Seite zeigt nur das Wichtigste. Zahlen, Tabellen und Profi-Einstellungen liegen hinter „Mehr anzeigen“. Wer alles auf einmal sehen will, schaltet unter Einstellungen → „Einfache Ansicht“ (oder Aussehen → Ansicht) um.
 - Die **Einstellungen** sind nach Häufigkeit sortiert: „Häufig gebraucht“, „Ab und zu“ und „Erweitert“. Was du oft öffnest, rutscht von selbst nach oben.
 - Im Chat stecken Inkognito, Vorlesen und Export im Menü mit den drei Punkten oben rechts.
-- **Links nur das Wichtigste:** Übersicht, Chat, Sprechen, Arbeiten (Kalender, Aufgaben, Galerie, Anzeige, Browser, Team) und Wissen.
+- **Links nur das Wichtigste:** Übersicht, Chat, Sprechen, Arbeiten (Assistent, Kalender, Aufgaben, Notizen, Apps) und Wissen.
+- **Extra-Funktionen** (Projekte, Galerie, 3D-Werkstatt, Fernseher, GitHub, Team, Plan, Browser, Anzeige) schaltest du unter
+  Einstellungen → Extra-Funktionen ein – dann stehen sie auch links im Menü. Beim Ausschalten wird nichts gelöscht.
 - **Ganz unten, immer sichtbar: „Einstellungen“.** Dort stehen oben die wichtigen Bereiche (Modelle & Keys, Regler & Stärke, Aussehen, Kanäle, Sprechen, Zugriff, Tresor, Kosten, Automatik).
 - Darunter liegen die **„Erweiterten Einstellungen“**: Lokale KI, Modell-Scout, Skills, Werkstatt, Werkzeuge & MCP, Fernzugriff, Doktor, Umzug, Rückgängig und alle Einstellungen für Experten.
 - **Die Suche findet alles**, auch Dinge aus dem erweiterten Bereich. Gefundene Einstellungen erscheinen direkt zum Ändern, ohne erst hineinzuklicken.

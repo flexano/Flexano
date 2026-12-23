@@ -287,6 +287,9 @@ DEFAULTS: dict = {
     "access": {"scope": "lesen_ueberall", "paths": [], "level": "nachfragen", "smart_approval": True, "sudo_secret": "Admin-Passwort",
                "full_hours": 24, "full_since": 0},
     "vault": {"confirm": True},
+    # Extra-Funktionen (extras.py): null = noch nicht entschieden → an, wenn sie schon benutzt wird, sonst aus
+    "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "plan": None,
+               "browser": None, "show": None},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True},
     "show": {"to_telegram": True},
     "ask": {"timeout": 600},

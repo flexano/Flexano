@@ -9,11 +9,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [{name = "The Flexano Authors"}]
+dynamic = ["version", "dependencies"]
 
 [project.urls]
 Homepage = "https://github.com/flexano/Flexano"
 Issues = "https://github.com/flexano/Flexano/issues"
-dynamic = ["version", "dependencies"]
 
 [project.scripts]
 flexano = "flexano.cli:main"

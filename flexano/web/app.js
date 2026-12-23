@@ -92,21 +92,34 @@ const PAGES = {
   todos: ["✅", t("Aufgaben"), loadTodos], plan: ["📋", t("Plan & Regeln"), loadPlan], github: ["🐙", t("GitHub"), loadGithub], werkstatt3d: ["🧊", t("3D-Werkstatt"), loadM3d], tv: ["📺", t("Fernseher"), loadTv], notizen: ["🗒️", t("Notizen"), loadNotes], projekte: ["🚀", t("Projekte"), loadProjekte], channels: ["📡", t("Kanäle"), renderChannels], doctor: ["🩺", t("Doktor"), loadDoctor], migrate: ["🔄", t("Umzug & Sync"), loadMigrate], undo: ["↩️", t("Rückgängig"), loadUndo],
   stats: ["📊", t("Nutzung & Kosten"), loadStats], update: ["⬆️", t("Updates"), () => loadUpdate()], hilfe: ["❓", t("Hilfe"), () => { loadHelp(); setTimeout(() => $("helpQ")?.focus(), 100); }], setup: ["🧭", t("Einrichtung"), () => wizStep(WIZ.step || 0)], faehig: ["✅", t("Fähigkeiten-Check"), loadCaps], push: ["🔔", t("Benachrichtigungen"), loadPush], settings: ["⚙️", t("Alle Einstellungen"), renderAll],
   calendar: ["📅", t("Kalender"), loadCalendar], assistent: ["💼", t("Persönlicher Assistent"), loadAssistent], vault: ["🔐", t("Tresor"), loadVault], look: ["🎨", t("Aussehen"), loadLook],
-  voice: ["🎤", t("Sprechen"), loadVoice], hub: ["⚙️", t("Einstellungen"), loadHub], gallery: ["🖼️", t("Galerie & Medien"), loadMediaGallery], local: ["💻", t("Lokale KI"), loadLocal], access: ["🛡", t("Zugriff & Rechte"), loadAccess], handy: ["📱", t("Handy-App"), loadHandy], remote: ["📱", t("Fernzugriff"), loadRemote],
+  voice: ["🎤", t("Sprechen"), loadVoice], hub: ["⚙️", t("Einstellungen"), loadHub], extras: ["🧩", t("Extra-Funktionen"), loadExtras], gallery: ["🖼️", t("Galerie & Medien"), loadMediaGallery], local: ["💻", t("Lokale KI"), loadLocal], access: ["🛡", t("Zugriff & Rechte"), loadAccess], handy: ["📱", t("Handy-App"), loadHandy], remote: ["📱", t("Fernzugriff"), loadRemote],
 };
 const PAGE_IC = { home: "layout-dashboard", chat: "message-square", regler: "gauge", models: "key-round", scout: "telescope", agents: "users", apps: "box", browser: "globe", show: "image",
   skills: "book-open", plugins: "hammer", ext: "puzzle", tools: "plug", memory: "brain", knowledge: "folder-open", auto: "alarm-clock", todos: "list-todo", plan: "clipboard-list", github: "command", werkstatt3d: "box", tv: "monitor", notizen: "notebook-pen", projekte: "rocket", channels: "radio-tower",
-  doctor: "stethoscope", migrate: "refresh-cw", undo: "undo-2", stats: "chart-column", settings: "settings", calendar: "calendar", assistent: "briefcase", vault: "lock-keyhole", look: "palette", voice: "audio-lines", gallery: "images", local: "hard-drive", access: "shield", handy: "smartphone", remote: "smartphone", hub: "settings", push: "bell", update: "refresh-cw", hilfe: "circle-help", setup: "rocket", faehig: "badge-check" };
+  doctor: "stethoscope", migrate: "refresh-cw", undo: "undo-2", stats: "chart-column", settings: "settings", calendar: "calendar", assistent: "briefcase", vault: "lock-keyhole", look: "palette", voice: "audio-lines", gallery: "images", local: "hard-drive", access: "shield", handy: "smartphone", remote: "smartphone", hub: "settings", extras: "puzzle", push: "bell", update: "refresh-cw", hilfe: "circle-help", setup: "rocket", faehig: "badge-check" };
 // Einstellungs-Zentrale: oben das Wichtigste, unten die erweiterten Einstellungen
 const HUB_TOP = [["setup", t("Einrichtung"), t("Schritt für Schritt: KI-Anbieter, Kanäle, Rechte")], ["faehig", t("Fähigkeiten-Check"), t("Reichen die Modelle für Telefonieren, Bilder, Sprechen …?")], ["regler", t("Regler, Stärke & Prüfer"), t("Welche KI, wie gründlich, Ersatz-Modelle")], ["models", t("Modelle & API-Keys"), t("Keys eintragen, Modelle wählen, Nutzung je Anbieter")],
   ["voice", t("Sprechen & Stimme"), t("Stimme, Weckwort, Spracherkennung")], ["look", t("Aussehen"), t("Farben, runde Ecken, hell/dunkel, einfache Ansicht")]];
-const HUB_MID = [["push", t("Benachrichtigungen"), t("Push, wenn Flexano fertig ist oder dich braucht")], ["handy", t("Handy-App"), t("Android-App: koppeln, Geräte, Benachrichtigungen")], ["channels", t("Kanäle"), t("Telegram, Discord, Signal, E-Mail …")], ["auto", t("Automatik & Mithilfe"), t("Zeitpläne, Auslöser, Aufpasser")], ["vault", t("Tresor"), t("Passwörter & Keys sicher ablegen")],
+const HUB_MID = [["extras", t("Extra-Funktionen"), t("3D, Musik & Videos, Fernseher, GitHub … ein- und ausschalten")], ["push", t("Benachrichtigungen"), t("Push, wenn Flexano fertig ist oder dich braucht")], ["handy", t("Handy-App"), t("Android-App: koppeln, Geräte, Benachrichtigungen")], ["channels", t("Kanäle"), t("Telegram, Discord, Signal, E-Mail …")], ["auto", t("Automatik & Mithilfe"), t("Zeitpläne, Auslöser, Aufpasser")], ["vault", t("Tresor"), t("Passwörter & Keys sicher ablegen")],
   ["update", t("Updates"), t("Neue Version von GitHub holen – deine Daten bleiben")], ["access", t("Zugriff & Rechte"), t("Welche Ordner, wie viel Flexano selbst darf")], ["stats", t("Nutzung & Kosten"), t("Verbrauch, Keys, Abrechnung, Budget")]];
 const HUB_COMMON = [...HUB_TOP, ...HUB_MID];
 const HUB_ADV = [["hilfe", t("Hilfe"), t("Erklärungen, Befehle und Tipps zu allem")], ["local", t("Lokale KI"), t("Ollama & Co., offline arbeiten")], ["scout", t("Modell-Scout"), t("Neue Modelle finden und testen")], ["skills", t("Skills"), t("Gelernte Anleitungen ansehen & bearbeiten")],
   ["plugins", t("Werkstatt"), t("Eigene Werkzeuge & Erweiterungen bauen")], ["tools", t("Werkzeuge"), t("Eingebaute Werkzeuge an/aus, Websuche")], ["remote", t("Fernzugriff"), t("Vom Handy aus benutzen")],
   ["doctor", t("Doktor"), t("Prüfen & selbst reparieren")], ["migrate", t("Umzug & Sync"), t("Hermes / OpenClaw übernehmen")], ["undo", t("Rückgängig"), t("Änderungen an Dateien zurücknehmen")],
   ["settings", t("Alle Einstellungen (Experten)"), t("Jede Einstellung als Liste und als JSON")]];
+// Extra-Funktionen (extras.py): erscheinen erst im Menü, wenn sie eingeschaltet sind. „true“ = auch die Seite geht erst dann auf
+const EXTRAS = [["projekte", t("Webseiten, Spiele und kleine Programme bauen lassen"), true], ["gallery", t("Musik und Videos erstellen, eigene Medien bearbeiten"), true],
+  ["werkstatt3d", t("3D-Modelle beschreiben und bauen lassen, auch für den 3D-Drucker"), true], ["tv", t("Fire TV und Android TV steuern, „Mach Netflix an“"), true],
+  ["github", t("Issues, Pull-Requests und rote Builds im Blick"), true], ["agents", t("Eigene Agenten mit festen Rollen anlegen"), true],
+  ["plan", t("Arbeitsplan, den Flexano selbstständig abarbeitet"), false], ["browser", t("Flexano live beim Surfen zusehen und eingreifen"), false], ["show", t("Alles, was Flexano dir gezeigt hat, an einem Ort"), false]];
+let EXWANT = "";
+function extraOn(p) { return !!S?.extras?.[p]; }
+function extraLocked(p) { return !!S && EXTRAS.some((x) => x[0] === p && x[2]) && !extraOn(p); }
+function applyExtras(st) {
+  if (st && S) S.extras = st;
+  for (const [p] of EXTRAS) document.querySelector(`nav .nb[data-p="${p}"]`)?.classList.toggle("hide", !extraOn(p));
+  if ($("p-extras")?.classList.contains("on")) drawExtras();
+}
 const HUB_PAGES = new Set([...HUB_COMMON, ...HUB_ADV].map((x) => x[0]).filter((p) => p !== "voice" && p !== "hilfe"));
 
 // ================================================================ DESIGN: Symbole, Aussehen, Seitenleiste
@@ -241,6 +254,8 @@ document.querySelectorAll("nav button[data-p]").forEach((b) => (b.onclick = () =
 function useCount(p) { try { return (JSON.parse(localStorage.getItem("flexano-use") || "{}"))[p] || 0; } catch (e) { return 0; } }
 function show(p) {
   if (!PAGES[p]) p = "home";
+  if (p !== "extras") EXWANT = "";
+  if (extraLocked(p)) { EXWANT = p; if ($("exSearch")) $("exSearch").value = ""; p = "extras"; }  // ausgeschaltet → dort hin, wo man es einschaltet
   if (HUB_PAGES.has(p)) { try { const c = JSON.parse(localStorage.getItem("flexano-use") || "{}"); c[p] = (c[p] || 0) + 1; localStorage.setItem("flexano-use", JSON.stringify(c)); } catch (e) {} }
   document.querySelectorAll("nav button[data-p]").forEach((b) => b.classList.toggle("on", b.dataset.p === p || (b.dataset.p === "hub" && HUB_PAGES.has(p))));
   document.querySelectorAll(".page").forEach((x) => x.classList.toggle("on", x.id === "p-" + p));
@@ -255,7 +270,7 @@ function show(p) {
 }
 window.addEventListener("hashchange", () => { const p = currentPage(); if (!$("p-" + p)?.classList.contains("on")) show(p); });
 function toggleNav(force) { const on = force ?? !$("nav").classList.contains("open"); $("nav").classList.toggle("open", on); $("navShade")?.classList.toggle("on", on); }
-async function refresh() { S = await api("GET", "/api/state"); }
+async function refresh() { S = await api("GET", "/api/state"); applyExtras(); }
 
 // ---------------------------------------------------------------- Befehls-Palette (Strg+K)
 const ACTIONS = [
@@ -372,6 +387,7 @@ function listenEvents() {
   es.onmessage = (e) => {
     const ev = JSON.parse(e.data);
     if (ev.type === "push") showPush(ev);
+    if (ev.type === "extras") applyExtras(ev.status);
     if (ev.type === "call") ringCall(ev);
     if (ev.type === "bg_done") bgDone(ev);
     if (ev.type === "update") toast("⬆️ " + t("Flexano {neu} ist da (du hast {alt}) – Einstellungen → Updates", { neu: ev.latest, alt: ev.current }), 12000);

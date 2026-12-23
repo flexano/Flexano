@@ -188,12 +188,26 @@ async function loadHub() {
   $("hubAdv").classList.toggle("hide", !open); $("advBtn").classList.toggle("open", open);
   if ($("hubSearch").value) hubSearch($("hubSearch").value);
 }
+// ---------------- Extra-Funktionen: Schalter
+async function loadExtras() { drawExtras(); await refresh(); drawExtras(); if (EXWANT) $("ex-" + EXWANT)?.scrollIntoView({ block: "center" }); }
+function drawExtras() {
+  const q = ($("exSearch").value || "").toLowerCase().trim();
+  const list = EXTRAS.filter(([p, d]) => (PAGES[p][1] + " " + d + " " + (PAGE_WORDS[p] || "")).toLowerCase().includes(q));
+  $("exGrid").innerHTML = list.map(([p, d]) => { const on = extraOn(p); return `<div class="hubcard excard ${on ? "" : "off"} ${p === EXWANT ? "want" : ""}" id="ex-${p}"><span class="hc">${ic(PAGE_IC[p])}</span>
+    <div><b>${PAGES[p][1]}</b><small>${d}</small>${on ? `<button class="open" onclick="show('${p}')">${t("Öffnen")}</button>` : ""}</div>
+    <label class="switch" title="${on ? t("Ausschalten") : t("Einschalten")}"><input type="checkbox" aria-label="${PAGES[p][1]}" ${on ? "checked" : ""} onchange="setExtra('${p}',this.checked)"><i></i></label></div>`; }).join("")
+    || `<p class="muted">${t("Nichts gefunden für „{q}“. Tipp: kürzeres Wort probieren.", { q: esc(q) })}</p>`;
+}
+async function setExtra(p, on) {
+  try { const r = await api("POST", "/api/extras", { id: p, enabled: on }); applyExtras(r.status); toast(on ? t("Eingeschaltet: {name} – steht jetzt links im Menü", { name: PAGES[p][1] }) : t("Ausgeschaltet: {name} – gelöscht wurde nichts", { name: PAGES[p][1] })); }
+  catch (e) { toast("⚠️ " + e.message); drawExtras(); }
+}
 function toggleAdv() { const open = $("hubAdv").classList.toggle("hide") === false; $("advBtn").classList.toggle("open", open); try { localStorage.setItem("flexano-adv", open ? "1" : "0"); } catch (e) {} }
 function hubSearch(q) {
   q = q.toLowerCase().trim();
   $("hubMain").classList.toggle("hide", !!q);
   if (!q) { $("hubResults").innerHTML = ""; return; }
-  const all = [...HUB_COMMON, ...HUB_ADV, ["calendar", t("Kalender"), t("Termine & Erinnerungen")], ["gallery", t("Galerie & Medien"), t("Bilder, Musik, Videos")], ["memory", t("Gedächtnis & Lernen"), t("Was Flexano weiß und lernt")]];
+  const all = [...HUB_COMMON, ...HUB_ADV, ...EXTRAS.map(([p, d]) => [p, PAGES[p][1] + (extraOn(p) ? "" : " · " + t("aus")), d]), ["calendar", t("Kalender"), t("Termine & Erinnerungen")], ["memory", t("Gedächtnis & Lernen"), t("Was Flexano weiß und lernt")]];
   const pages = all.filter(([p, pt, d]) => (pt + " " + d + " " + (PAGE_WORDS[p] || "")).toLowerCase().includes(q));
   const hits = Object.entries(S.schema).filter(([k, [label, help]]) => (t(label) + " " + t(help) + " " + k).toLowerCase().includes(q));
   const bySec = {}; hits.forEach(([k]) => (bySec[k.split(".")[0]] = bySec[k.split(".")[0]] || []).push(k));

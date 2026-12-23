@@ -1,5 +1,19 @@
 """Gemeinsame Test-Einstellungen: Die Tests prüfen deutsche Meldungen – unabhängig von der Systemsprache
 (z. B. englisches Windows auf GitHub). Wer bewusst eine andere Sprache testen will, setzt FLEXANO_LANG selbst."""
 import os
+import tempfile
+
+import pytest
 
 os.environ.setdefault("FLEXANO_LANG", "de")
+os.environ.setdefault("FLEXANO_TEST_HOME", tempfile.mkdtemp(prefix="flexano-test-"))
+os.environ["FLEXANO_HOME"] = os.environ["FLEXANO_TEST_HOME"]  # nie der echte Datenordner
+
+
+@pytest.fixture(autouse=True)
+def extras_an():
+    """Die Tests prüfen auch 3D-Werkstatt, GitHub & Co. – die sind bei neuen Installationen sonst ausgeschaltet."""
+    from flexano import extras
+    for key in extras.EXTRAS:
+        extras.set_enabled(key, True)
+    yield

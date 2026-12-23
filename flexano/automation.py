@@ -710,8 +710,8 @@ async def loop(broadcast):
             from . import plan as plan_mod
             if plan_mod.due():  # Arbeitsplan: regelmäßig hineinschauen und erledigen, was fällig ist
                 asyncio.create_task(plan_mod.check(broadcast))
-            from . import github_hub
-            if github_hub.watch_due():  # GitHub-Wächter: Review-Anfragen, Erwähnungen, rote Builds melden
+            from . import extras, github_hub
+            if extras.enabled("github") and github_hub.watch_due():  # GitHub-Wächter: Review-Anfragen, Erwähnungen, rote Builds melden
                 github_hub.WATCH["last"] = time.time()
                 asyncio.create_task(github_hub.watch(broadcast))
             from . import assistent

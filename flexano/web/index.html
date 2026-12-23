@@ -616,6 +616,12 @@ body:not(.simple) .morebtn{display:none}
 body.simple section:not(.showadv) .adv{display:none!important}
 .hubhead{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:18px 2px 10px}
 .hubhead:first-child{margin-top:4px}
+.excard{cursor:default;align-items:center}.excard:hover{transform:none}
+.excard>div{flex:1;min-width:0}.excard.off .hc{background:var(--line);color:var(--muted)}
+.excard .open{display:inline-block;margin-top:6px;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;background:none;border:0;padding:0;font-family:inherit}
+.excard .open:hover{text-decoration:underline}
+.excard.want{border-color:var(--accent);box-shadow:0 0 0 3px var(--acc-soft)}
+.excard input:focus-visible+i{outline:2px solid var(--accent);outline-offset:2px}
 body.simple .composer .hint{display:none}
 body.simple #chatModel{display:none}
 
@@ -917,16 +923,16 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <button class="nb" data-p="assistent" title="Assistent"><span class="nic"><svg class="ic"><use href="#i-briefcase"/></svg></span><span class="lbl">Assistent</span><span class="cnt hide" id="cntAssist"></span></button>
   <button class="nb" data-p="calendar" title="Kalender"><span class="nic"><svg class="ic"><use href="#i-calendar"/></svg></span><span class="lbl">Kalender</span></button>
   <button class="nb" data-p="todos" title="Aufgaben"><span class="nic"><svg class="ic"><use href="#i-list-todo"/></svg></span><span class="lbl">Aufgaben</span></button>
-  <button class="nb" data-p="projekte" title="Projekte"><span class="nic"><svg class="ic"><use href="#i-rocket"/></svg></span><span class="lbl">Projekte</span></button>
+  <button class="nb hide" data-p="projekte" title="Projekte"><span class="nic"><svg class="ic"><use href="#i-rocket"/></svg></span><span class="lbl">Projekte</span></button>
   <button class="nb" data-p="notizen" title="Notizen"><span class="nic"><svg class="ic"><use href="#i-notebook-pen"/></svg></span><span class="lbl">Notizen</span></button>
-  <button class="nb" data-p="tv" title="Fernseher"><span class="nic"><svg class="ic"><use href="#i-monitor"/></svg></span><span class="lbl">Fernseher</span></button>
-  <button class="nb" data-p="werkstatt3d" title="3D-Werkstatt"><span class="nic"><svg class="ic"><use href="#i-box"/></svg></span><span class="lbl">3D-Werkstatt</span></button>
-  <button class="nb" data-p="github" title="GitHub"><span class="nic"><svg class="ic"><use href="#i-command"/></svg></span><span class="lbl">GitHub</span></button>
-  <button class="nb" data-p="plan" title="Plan & Regeln"><span class="nic"><svg class="ic"><use href="#i-clipboard-list"/></svg></span><span class="lbl">Plan & Regeln</span></button>
-  <button class="nb" data-p="gallery" title="Galerie & Medien"><span class="nic"><svg class="ic"><use href="#i-images"/></svg></span><span class="lbl">Galerie & Medien</span></button>
-  <button class="nb" data-p="show" title="Anzeige"><span class="nic"><svg class="ic"><use href="#i-image"/></svg></span><span class="lbl">Anzeige</span><span class="cnt hide" id="cntShow"></span></button>
-  <button class="nb" data-p="browser" title="Browser"><span class="nic"><svg class="ic"><use href="#i-globe"/></svg></span><span class="lbl">Browser</span><span class="cnt hide" id="cntBrowser">live</span></button>
-  <button class="nb" data-p="agents" title="Team"><span class="nic"><svg class="ic"><use href="#i-users"/></svg></span><span class="lbl">Team</span></button>
+  <button class="nb hide" data-p="tv" title="Fernseher"><span class="nic"><svg class="ic"><use href="#i-monitor"/></svg></span><span class="lbl">Fernseher</span></button>
+  <button class="nb hide" data-p="werkstatt3d" title="3D-Werkstatt"><span class="nic"><svg class="ic"><use href="#i-box"/></svg></span><span class="lbl">3D-Werkstatt</span></button>
+  <button class="nb hide" data-p="github" title="GitHub"><span class="nic"><svg class="ic"><use href="#i-command"/></svg></span><span class="lbl">GitHub</span></button>
+  <button class="nb hide" data-p="plan" title="Plan & Regeln"><span class="nic"><svg class="ic"><use href="#i-clipboard-list"/></svg></span><span class="lbl">Plan & Regeln</span></button>
+  <button class="nb hide" data-p="gallery" title="Galerie & Medien"><span class="nic"><svg class="ic"><use href="#i-images"/></svg></span><span class="lbl">Galerie & Medien</span></button>
+  <button class="nb hide" data-p="show" title="Anzeige"><span class="nic"><svg class="ic"><use href="#i-image"/></svg></span><span class="lbl">Anzeige</span><span class="cnt hide" id="cntShow"></span></button>
+  <button class="nb hide" data-p="browser" title="Browser"><span class="nic"><svg class="ic"><use href="#i-globe"/></svg></span><span class="lbl">Browser</span><span class="cnt hide" id="cntBrowser">live</span></button>
+  <button class="nb hide" data-p="agents" title="Team"><span class="nic"><svg class="ic"><use href="#i-users"/></svg></span><span class="lbl">Team</span></button>
   <button class="nb" data-p="apps" title="Apps"><span class="nic"><svg class="ic"><use href="#i-box"/></svg></span><span class="lbl">Apps</span><span class="cnt hide" id="cntApps"></span></button>
   </div>
   <div class="grp" data-g="know" onclick="toggleGrp(this)"><span>Wissen</span><svg class="ic"><use href="#i-chevron-down"/></svg></div>
@@ -1848,6 +1854,14 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <button class="advbtn" id="advBtn" onclick="toggleAdv()"><svg class="ic"><use href="#i-sliders-vertical"/></svg> Erweiterte Einstellungen <span class="small muted" style="font-weight:500">– für Profis und Sonderfälle</span><svg class="ic chev"><use href="#i-chevron-down"/></svg></button>
     <div class="hubgrid hide" id="hubAdv"></div>
   </div>
+</section>
+
+<!-- EXTRA-FUNKTIONEN -->
+<section class="page" id="p-extras" style="max-width:1200px">
+  <h1>Extra-Funktionen</h1>
+  <p class="sub">Schalte nur ein, was du brauchst. Eingeschaltetes erscheint links im Menü. Beim Ausschalten wird nichts gelöscht – alles ist wieder da, wenn du es einschaltest.</p>
+  <div class="setsearch"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="exSearch" placeholder="Suchen: 3D, Musik, Fernseher …" oninput="drawExtras()"></div>
+  <div class="hubgrid" id="exGrid"></div>
 </section>
 
 <!-- ALLE EINSTELLUNGEN -->

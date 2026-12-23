@@ -26,6 +26,7 @@ from .i18n import t as _t
 from . import agent as agent_mod, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, scheduler, store, telegram
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
+from . import extras
 
 WEB = Path(__file__).parent / "web"
 _listeners: set[asyncio.Queue] = set()
@@ -396,7 +397,7 @@ async def state():
         "providers": settings.providers(), "secrets": settings.secrets_status(),
         "regler": agent_mod.REGLER_TEXT,
         "tools": [{"name": t.name, "group": t.group, "description": t.description} for t in TOOLS.values()],
-        "tool_groups": sorted({t.group for t in TOOLS.values()}),
+        "tool_groups": sorted({t.group for t in TOOLS.values()}), "extras": extras.status(),
         "mcp": mcp.status(), "telegram": telegram.status,
         "paths": {"data": str(DATA), "skills": str(SKILLS_DIR), "workspace": str(WORKSPACE)},
         "approvals": [{k: v for k, v in a.items() if k not in ("future", "args")} for a in agent_mod.APPROVALS.values()],
@@ -438,6 +439,22 @@ async def _menus_neu():
 @app.get("/api/i18n/{lang}")
 async def i18n_table(lang: str):
     return {"lang": i18n.norm(lang) or "de", "table": i18n.merged(lang), "langs": i18n.LANGS}
+
+
+@app.get("/api/extras")
+async def extras_list():
+    return {"items": extras.listing()}
+
+
+@app.post("/api/extras")
+async def extras_set(body: dict):
+    """Extra-Funktion ein-/ausschalten. Gelöscht wird dabei nichts."""
+    try:
+        extras.set_enabled(str(body.get("id") or ""), bool(body.get("enabled")))
+    except KeyError:
+        raise HTTPException(404, _t("Diese Extra-Funktion gibt es nicht."))
+    await broadcast({"type": "extras", "status": extras.status()})  # andere offene Fenster und das Handy ziehen gleich nach
+    return {"ok": True, "status": extras.status()}
 
 
 @app.put("/api/settings/raw")
@@ -1081,17 +1098,12 @@ async def brand_file(name: str):
 
 
 # Im Flexano-Datenordner: diese Dateien/Ordner gibt /api/file nie heraus (Schlüssel, Tresor, Passwort, Anmeldungen, Browser-Cookies …)
-PRIVATE_DATA = {"secrets.json", "vault.json", "vault.key", "sessions.json", "settings.json", "tls", "browser-profile",
-                "app-fenster", "voice_id", "updates", "logs"}
-
-
+# (die Liste steht in schutz.py – sie gilt auch für die KI-Werkzeuge)
 def _private(p: Path) -> bool:
     if p.suffix.lower() in (".key", ".pem") or p.name.startswith("flexano.db"):
         return True
-    d = DATA.resolve()
-    if d == p or d in p.parents:
-        return any(part in PRIVATE_DATA or part.startswith("flexano.db") for part in p.relative_to(d).parts)
-    return False
+    from .schutz import private_path
+    return private_path(p)
 
 
 def _safe_file(path: str) -> Path:

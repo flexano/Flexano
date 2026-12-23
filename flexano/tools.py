@@ -21,7 +21,7 @@ from typing import Awaitable, Callable
 
 from . import osapi
 from .config import settings
-from . import providers, store
+from . import providers, schutz, store
 
 
 @dataclass
@@ -93,18 +93,7 @@ def _cut(s: str, n: int | None = None) -> str:
 # ------------------------------------------------------------------ Shell
 def _shell_approval(a: dict) -> str | None:
     cmd = a.get("command", "")
-    parts = [p.strip() for p in re.split(r"&&|\|\||;|\|", cmd) if p.strip()]
-    allow = set(settings.get("tools.auto_allow", []))
-    if ">" in cmd or "`" in cmd or "$(" in cmd:
-        return f"Befehl ausführen: {cmd}"
-    for p in parts:
-        try:
-            first = shlex.split(p)[0]
-        except Exception:
-            return f"Befehl ausführen: {cmd}"
-        if os.path.basename(first) not in allow:
-            return f"Befehl ausführen: {cmd}"
-    return None
+    return None if schutz.auto_ok(cmd, settings.get("tools.auto_allow", [])) else f"Befehl ausführen: {cmd}"
 
 
 @tool("shell", "shell", "Führt einen Shell-Befehl aus (Linux/macOS: sh · Windows: PowerShell) und gibt die Ausgabe zurück. Für Programme, Dateien, Systeminfos, Git, Installationen usw.",
@@ -772,6 +761,7 @@ def active_tools(allowed: list | None = None) -> list[Tool]:
     from . import extensions
     out += extensions.tools()
     out += mcp.tools()
+    out = [t for t in out if not extras.tool_off(t.name)]
     if allowed:
         al = set(allowed)
         out = [t for t in out if t.name in al or t.group in al]
@@ -791,6 +781,8 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
     if not t:
         names = ", ".join(x.name for x in active_tools(ctx.allowed))
         return f"Werkzeug '{name}' gibt es nicht. Verfügbar: {names}", True
+    if extras.tool_off(name):
+        return extras.off_message(name), True
     if name not in {x.name for x in active_tools(ctx.allowed)} and not name.startswith("mcp__"):
         return f"Werkzeug '{name}' ist ausgeschaltet.", True
     if not isinstance(args, dict):
@@ -879,10 +871,10 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         res = str(res)
         if used or vault.names():
             res = vault.scrub(res)  # echte Werte nie zurück an die KI
-        return res, False
+        return schutz.scrub(res), False
     except Exception as e:
         ctx.stats["errors"] += 1
-        msg = vault.scrub(f"{type(e).__name__}: {e}")
+        msg = schutz.scrub(vault.scrub(f"{type(e).__name__}: {e}"))
         store.log(f"Werkzeug {name} Fehler: {msg}", "error")
         return f"Fehler in {name}: {msg}", True
 
@@ -913,7 +905,6 @@ def _target_host(name: str, args: dict) -> str:
 PC_TOOLS ={"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "tool_create", "extension_create"}
 WRITE_TOOLS = {"shell", "python", "write_file", "edit_file", "undo", "tool_create", "extension_create", "open_with"}
 PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "show", "open_with"}
-PROTECTED = ("secrets.json", "vault.json", "vault.key", "sessions.json", "notizen.json", "projekte.key")
 # Werkzeuge, die fremden Text ins Gespräch holen – und die, nach denen dann immer gefragt wird
 UNTRUSTED_TOOLS = {"web_fetch", "web_search", "browser", "wikipedia", "deep_research", "http_request", "github", "assistant"}
 GITHUB_WRITE = {"issue_create", "comment", "close", "reopen", "label", "review", "merge", "change", "rerun", "release_create", "create_repo"}
@@ -984,6 +975,16 @@ def deletes(name: str, args: dict) -> str:
     return ""
 
 
+def _file_args(args: dict) -> list[str]:
+    """Alle Datei-Angaben eines Werkzeug-Aufrufs (ohne Webadressen und lange Texte)."""
+    out = []
+    for k in ("path", "file", "src", "source", "local", "image", "attach"):
+        v = args.get(k)
+        out += [x for x in (v if isinstance(v, list) else [v])
+                if isinstance(x, str) and 0 < len(x) < 1000 and "\n" not in x and not x.startswith(("http://", "https://"))]
+    return out
+
+
 def access_check(name: str, args: dict) -> tuple[str, str]:
     """(Blockier-Meldung, zusätzlicher Erlaubnis-Grund)."""
     lvl = settings.get("access.level") or "nachfragen"
@@ -1021,26 +1022,37 @@ def access_check(name: str, args: dict) -> tuple[str, str]:
             pass
     if name == "ssh" and str(args.get("action") or "").lower() in ("upload", "download") and args.get("local"):
         p = _path(str(args["local"]))
-        if any(x in p.name for x in PROTECTED):
+        if schutz.private_path(p):
             return "Diese Datei ist geschützt (Schlüssel/Tresor).", ""
         if str(args.get("action")).lower() == "download" and not _in_roots(p):
             return "", f"Speichert außerhalb der freigegebenen Ordner: {p}"
     if lvl == "nur_lesen":
         if name in WRITE_TOOLS or (name == "desktop" and args.get("action") not in ("screenshot", "clipboard_get", "info", "notify")):
             return "Nur-Lesen-Modus: Ich darf nichts verändern oder ausführen. Sag dem Nutzer, was du tun würdest.", ""
+    if not name.startswith("mcp__") and name not in ("github", "http_request"):
+        for x in _file_args(args):  # auch Wissensbasis, Medien, Anhänge …
+            try:
+                if schutz.private_path(_path(x)):
+                    return "Diese Datei ist geschützt (Schlüssel/Tresor).", ""
+            except (OSError, ValueError, RuntimeError):
+                continue
     if name in PATH_TOOLS and args.get("path") and not str(args["path"]).startswith(("http://", "https://")):
         p = _path(args["path"])
-        if any(x in p.name for x in PROTECTED):
+        if schutz.private_path(p):
             return "Diese Datei ist geschützt (Schlüssel/Tresor).", ""
         if not _in_roots(p) and not (name in ("read_file", "list_dir", "show") and settings.get("access.scope", "lesen_ueberall") == "lesen_ueberall"):
             roots = ", ".join(str(r) for r in allowed_roots())
             if name in ("read_file", "list_dir", "show") and (settings.get("access.scope") == "ordner"):
                 return f"„{p}“ liegt außerhalb der freigegebenen Ordner ({roots}). Frag den Nutzer, ob er den Ordner unter „Zugriff“ freigibt.", ""
             return "", f"Zugriff außerhalb der freigegebenen Ordner: {p}"
+    if name in ("shell", "python"):  # gilt in jeder Stufe und für jeden Ordner-Bereich
+        code = str(args.get("command") or args.get("code") or "")
+        if schutz.names_protected(code):
+            return "Zugriff auf geschützte Dateien (Schlüssel/Tresor) ist nicht erlaubt.", ""
+        if name == "shell" and schutz.touches_private(code, _path(args.get("cwd") or ".")):
+            return "", f"Der Befehl kommt an Flexanos private Daten oder gespeicherte Zugangsdaten: {code}"
     if name in ("shell", "python") and (settings.get("access.scope") or "lesen_ueberall") in ("arbeitsordner", "ordner"):
         code = str(args.get("command") or args.get("code") or "")
-        if any(x in code for x in PROTECTED):
-            return "Zugriff auf geschützte Dateien (Schlüssel/Tresor) ist nicht erlaubt.", ""
         outside = []
         found = re.findall(r"(?<![\w.:/])(~?/[\w.\-/]+)", code)
         if osapi.IS_WIN:  # C:\… und %USERPROFILE%\… erkennen
@@ -1084,3 +1096,4 @@ async def smart_check(name: str, reason: str, args: dict) -> str:
 # Weitere Werkzeuge laden
 from . import tools_extra  # noqa: E402,F401
 from . import automation  # noqa: E402,F401
+from . import extras  # noqa: E402

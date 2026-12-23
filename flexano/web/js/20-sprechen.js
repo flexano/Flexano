@@ -273,7 +273,7 @@ async function ask(text) {
         if (ev.type === "model" && !ev.depth && VMODE === "think" && get("chat.show_model") !== false) $("voiceHint").textContent = t("denkt mit") + " " + prettyModel(ev.model);
         if (ev.type === "status" && VMODE === "think") $("voiceHint").textContent = ev.text.slice(0, 80);
         if (ev.type === "steer" && ev.consumed) vLog("a", "✓ " + t("Eingebaut:") + " " + (ev.texts || []).join(" / ").slice(0, 100));
-        if (ev.type === "approval") voiceApproval(ev); if (ev.type === "question") voiceQuestion(ev); } }
+        if (ev.type === "extras") applyExtras(ev.status); if (ev.type === "approval") voiceApproval(ev); if (ev.type === "question") voiceQuestion(ev); } }
   } catch (e) { if (e.name !== "AbortError") throw e; } finally { RUN_ACTIVE = false; RUN_ABORT = null; }
   if (VCANCEL) return;
   const later = [...pending, ...VPENDING]; VPENDING = [];

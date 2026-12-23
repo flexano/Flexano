@@ -1,7 +1,7 @@
 ---
 name: flexano-bedienen
 description: Wenn der Nutzer fragt, was Flexano kann, wie man etwas einstellt, wo etwas im Dashboard ist oder welcher Terminal-Befehl was macht.
-version: 2.0.0
+version: 2.1.0
 ---
 
 # Flexano erklären
@@ -22,6 +22,8 @@ Fragen wie „Was kannst du?“, „Wie stelle ich X ein?“, „Wo trage ich de
 - **Fähigkeiten-Check**: zeigt, ob die Modelle für Telefonieren, Sprechen, Bilder usw. reichen und was fehlt.
 - **Sprechen**: Stimme, Weckwort („Flexano“ oder ein eigener Name), Dazwischenreden, Stimmerkennung, Telefonieren.
 - **Kanäle**: Telegram, Discord, Signal, Matrix, E-Mail, ntfy. **Benachrichtigungen**: Push, wenn fertig.
+- **Extra-Funktionen**: Schalter für Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub, Team, Plan, Browser, Anzeige.
+  Eingeschaltetes steht links im Menü, beim Ausschalten wird nichts gelöscht.
 - **Zugriff & Rechte**, **Tresor** (Passwörter), **Fernzugriff** (Handy), **Aussehen** (hell/dunkel automatisch).
 
 ## Was Flexano kann

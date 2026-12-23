@@ -20,6 +20,9 @@ Du bekommst so schnell wie möglich eine Antwort; behoben wird in der nächsten 
   markiert sie als Daten und fragt nach dem Lesen solcher Inhalte vor Programmen und Python-Code nach. Der Modus
   „Voll“ bleibt trotzdem ein Risiko: Nutze ihn nur, wenn du weißt, was Flexano gerade liest.
 - Binde Tresor-Einträge an Webseiten („Nur auf diesen Webseiten“), dann werden sie nirgendwo sonst eingesetzt.
+- Befehle laufen nur dann ohne Nachfrage, wenn Flexano sie vollständig versteht und jedes Programm darin freigegeben ist.
+  An Flexanos eigene Schlüssel-Dateien kommen die KI-Werkzeuge nicht heran, und bekannte Schlüssel werden aus Ergebnissen
+  entfernt. Eine echte Abschottung ist das nicht: Python-Code und Programme, die du erlaubst, laufen mit deinen Rechten.
 - Keys und Tresor liegen verschlüsselt bzw. nur für dich lesbar in `~/.flexano` und kommen nie ins Repository oder in Sicherungen.
 - Was Flexano am PC darf, legst du selbst fest („Nachfragen“, „Klug“, „Voll“, „Nur lesen“).
 - **Apps** (Home Assistant & Co.) bekommen eigene Rechte: „Steuern“, „Vor Änderungen fragen“ (Standard) oder „Nur lesen“.

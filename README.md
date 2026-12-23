@@ -47,37 +47,32 @@ After reading web content, Flexano always asks before running programs. Details:
 
 ## Was Flexano kann
 
-- **Chatten, planen, erledigen:** Aufgaben in Schritten, mit Prüfer, Werkzeugen und Sub-Agenten im Team
+- **Chatten und erledigen:** Aufgaben in Schritten, mit Websuche, Dateien, Werkzeugen und einem Prüfer
 - **Einfach sprechen:** Weckwort, Dazwischenreden, Stimmerkennung – und **telefonieren** (Flexano ruft dich an)
-- **Überall erreichbar:** Telegram, Discord, Signal, Matrix, Slack, E-Mail, ntfy – mit Sprachnachrichten und Push
-- **PC bedienen** (Windows, Mac, Linux): Programme, Dateien, Browser, Lautstärke, WLAN, Maus & Tastatur – mit Rechten, die du festlegst
-- **Handy-App (Android):** Widgets für den Startbildschirm (fertige und selbst gebaute), komplettes Dashboard, Teilen aus WhatsApp & Co. an den Assistenten, Freigaben mit Erlauben/Ablehnen als Benachrichtigung, Updates direkt in der App – einfach per QR-Code koppeln
-- **Persönlicher Assistent:** wertet Nachrichten aus (einfügen, Chat, Telegram-Weiterleitung, E-Mail-Postfach), schlägt Antworten in deinem Stil vor, trägt Termine & Aufgaben ein, plant deinen Tag und schickt morgens einen Überblick
-- **Notizen & Aufträge:** Notizen mit Sichtbarkeit (immer · bei Bedarf · privat) und Notion-Abgleich, Aufträge frei hinschreiben – Flexano fasst zusammen, fragt nach und plant sie zur gewünschten Zeit
-- **GitHub eingebaut:** Links in den Chat werfen, „Was liegt an?“, Issues per KI beheben (fertiger PR), Reviews, „Warum ist der Build rot?“ – mit eigener GitHub-Seite
-- **Kreativ-Studio:** Bilder, Musik, Videos und 3D – mit jeder Text-KI oder Spezial-KIs (wählbar, auch einmalig); eigene Bilder, Musik und Videos schneiden, mischen, beschriften, filtern, umwandeln
-- **3D-Werkstatt:** 3D-Modelle beschreiben und bauen lassen – mit jeder KI; GLB zum Drehen/AR, STL für den 3D-Drucker, OBJ; 3D-Dateien anhängen und umwandeln
-- **Eigene Projekte:** Webseiten, Web-Apps, Spiele und Programme bauen lassen – Flexano testet sie selbst im Browser, bessert nach, sichert Versionen; abgeschottet, auch aufs Handy, mit einem Klick online (GitHub Pages / Netlify)
-- **Heimnetz & Geräte:** alle Geräte im WLAN finden, Fire TV/Android steuern (Fernbedienung, „Mach Netflix an“ sofort per Sprache), SSH auf Raspberry Pi/NAS/Server, Wake-on-LAN und jede Web-Schnittstelle (Shelly, Tasmota, REST-APIs) – Zusatzwerkzeuge erst bei Bedarf
-- **Bilder, Musik, Videos** verstehen und erstellen · Kalender & Erinnerungen · Tresor für Passwörter
-- **Apps verbinden:** Home Assistant (Smart Home), Notion, Linear, Jira, Asana, Todoist, GitHub, Dateien, Git und tausende Apps aus dem offiziellen MCP-Verzeichnis –
-  die KI bedient sie für dich. Pro App legst du fest: steuern, vor Änderungen fragen oder nur lesen
-- **Baut sich selbst neue Funktionen:** „Bau mir eine Funktion, die …“ – Flexano schreibt sie, testet sie abgeschottet,
-  bessert selbst nach und schaltet sie nach deinem OK **ohne Neustart** ein. Jede Version wird gesichert
-- **Plan & Regeln:** Schreib Flexano deine Regeln (wie antworten, wann melden, was nie) und einen Arbeitsplan – auch aus
-  Notion & Co. Flexano arbeitet ihn selbstständig ab und meldet sich z. B. nur, wenn es kritisch ist
-- **Gründliche Recherche:** `/recherche Thema` – Flexano sucht und liest viele Quellen und schreibt einen Bericht mit
-  Quellenangaben (als Datei). Websuche über DuckDuckGo & Co. oder – mit Key – Brave, Tavily, Exa, Serper, Perplexity, Firecrawl
-- **Skill-Katalog:** tausende Skills aus ClawHub (OpenClaw) – Flexano übernimmt nur die Anleitung, prüft sie dreifach
-  (eigene Regeln, KI, ClawHub-Scan) und schaltet sie erst mal aus
-- **Vom Handy teilen:** Links, Texte, Fotos und Dateien im Teilen-Menü an Flexano schicken („fass das zusammen“)
-- **Schlafen:** Nachts geht Flexano die Gespräche durch, merkt sich Wichtiges und räumt sein Gedächtnis auf. Was sich
-  geändert hat, steht im **Traum-Tagebuch** – mit einem Klick rückgängig
-- **Sicher gebaut:** Du legst fest, was Flexano darf. Es fragt vor riskanten Aktionen nach, Passwörter im Tresor sieht
-  die KI nie und sie lassen sich an bestimmte Webseiten binden. Fremde Webseiten können das Dashboard nicht fernsteuern. Mehr in [SECURITY.md](SECURITY.md)
-- **Viele KI-Anbieter:** NVIDIA, Groq, Gemini, OpenRouter, Mistral, OpenAI, Claude, lokale Modelle (Ollama) und jeder
-  OpenAI-kompatible Server. Fällt einer aus, springt der nächste ein. Der **Fähigkeiten-Check** zeigt, was noch fehlt.
-- **Deutsch und Englisch** – Oberfläche und Terminal wählen die Sprache automatisch, Flexano antwortet in deiner Sprache
+- **Überall erreichbar:** eigene **Android-App** mit Widgets, dazu Telegram, Discord, Signal, Matrix, Slack und E-Mail
+- **PC bedienen:** Programme, Dateien, Browser, Lautstärke, Maus & Tastatur – mit Rechten, die du festlegst
+- **Persönlicher Assistent:** Kalender, Aufgaben, Notizen, Antwort-Vorschläge in deinem Stil und ein Überblick am Morgen
+- **Lernt dazu:** merkt sich Wichtiges und räumt nachts sein Gedächtnis auf – jede Änderung lässt sich zurücknehmen
+- **Apps verbinden:** Home Assistant, Notion, Todoist und tausende mehr über MCP – pro App legst du fest, was erlaubt ist
+- **Fast jeder KI-Anbieter:** Groq, Gemini, OpenAI, Claude, NVIDIA, OpenRouter, lokale Modelle (Ollama) … Fällt einer aus,
+  springt der nächste ein
+
+### Extra-Funktionen – nur, wenn du sie brauchst
+
+Flexano startet schlank. Alles Weitere schaltest du unter **Einstellungen → Extra-Funktionen** ein, dann erscheint es im Menü:
+
+| Extra | Wofür |
+|---|---|
+| Projekte | Webseiten, Spiele und kleine Programme bauen, testen und online stellen |
+| Galerie & Medien | Musik und Videos erstellen, eigene Medien schneiden und bearbeiten |
+| 3D-Werkstatt | 3D-Modelle beschreiben und bauen lassen (GLB, STL für den 3D-Drucker, OBJ) |
+| Fernseher | Fire TV und Android TV steuern, „Mach Netflix an“ |
+| GitHub | Issues, Pull-Requests und rote Builds im Blick, Fehler per KI beheben |
+| Team | eigene Agenten mit festen Rollen |
+| Plan & Regeln | ein Arbeitsplan, den Flexano selbstständig abarbeitet |
+| Browser · Anzeige | live beim Surfen zusehen · alles Gezeigte an einem Ort |
+
+Was es sonst noch gibt (gründliche Recherche, Skill-Katalog, Heimnetz & SSH, eigene Funktionen bauen …): [docs/anleitung.md](docs/anleitung.md)
 
 ## Installieren – Windows, Mac oder Linux
 

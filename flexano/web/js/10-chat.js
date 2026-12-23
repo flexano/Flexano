@@ -297,6 +297,7 @@ function handleEv(el, ev) {
       if (ev.secret) { openSecretBox(ev); el.querySelector(".prog").insertAdjacentHTML("beforeend", `<div class="steer-msg" id="q-${ev.id}">${ic("lock-keyhole", "ic sm")} ${t("Flexano braucht „{name}“ – unten sicher eingeben.", { name: esc(ev.secret.name) })}</div>`); document.querySelector("#qDock #q-" + ev.id)?.remove(); scroll(); break; }
       el.querySelector(".appr").insertAdjacentHTML("beforeend", questionHtml(ev)); document.querySelector("#qDock #q-" + ev.id)?.remove(); scroll(); break;
     case "show": if (!el.querySelector(`[onclick="openShow('${ev.item.id}')"]`)) el.querySelector(".imgs").insertAdjacentHTML("beforeend", showCardHtml(ev.item)); scroll(); break;
+    case "extras": applyExtras(ev.status); break;
     case "approval": {
       const d = document.createElement("div"); d.className = "approval"; d.id = "ap-" + ev.id;
       d.innerHTML = `<b>🔐 ${t("Darf ich das? ({tool})", { tool: esc(ev.tool) })}</b><pre>${esc(ev.reason)}</pre><div class="row"><button class="btn pri sm" onclick="answer('${ev.id}',true)">${t("Erlauben")}</button><button class="btn sm" onclick="answer('${ev.id}',true,true)">${t("Immer erlauben")}</button><button class="btn sm bad" onclick="answer('${ev.id}',false)">${t("Ablehnen")}</button></div>`;
@@ -738,7 +739,7 @@ async function renderFallbacks() {
 async function setChecker(v) { await setSetting("boost.checker", v); toast(t("Prüfer: {name} – {text}", { name: CHK_INFO[v][0], text: CHK_INFO[v][2] })); renderRegler(); }
 
 // ================================================================ EINSTELLUNGEN: Suche
-const PAGE_WORDS = { voice: "stimme sprechen weckwort mikrofon vorlesen sprache diktieren", gallery: "bild musik video lied galerie medien erstellen", local: "lokal ollama offline privat lm studio",
+const PAGE_WORDS = { extras: "extra funktionen schalter einschalten ausschalten menü mehr 3d musik video fernseher github projekte", werkstatt3d: "3d drucker modell stl glb", tv: "fernseher tv fire netflix fernbedienung", github: "github issue pull request build code", projekte: "webseite spiel programm app bauen", plan: "plan regeln arbeitsplan auftrag", browser: "browser surfen internet", show: "anzeige gezeigt dateien", voice: "stimme sprechen weckwort mikrofon vorlesen sprache diktieren", gallery: "bild musik video lied galerie medien erstellen", local: "lokal ollama offline privat lm studio",
   access: "zugriff rechte ordner berechtigung sicherheit lesen schreiben", remote: "fernzugriff handy remote unterwegs tunnel qr", handy: "handy app android koppeln qr smartphone benachrichtigung teilen", vault: "passwort key tresor geheimnis", look: "aussehen farbe ecken dunkel hell design schrift",
   regler: "regler stärke prüfer premium gratis ultra schnell", models: "api key modelle anbieter fallback ersatz", stats: "kosten nutzung abrechnung tokens", calendar: "kalender termin erinnerung urlaub", assistent: "assistent nachrichten antworten whatsapp mail posteingang tag planen briefing schreibstil",
   channels: "telegram discord slack signal email kanäle", memory: "gedächtnis lernen merken skills", auto: "zeitplan mithilfe automatik", agents: "team agenten" };

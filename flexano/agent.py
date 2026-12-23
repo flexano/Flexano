@@ -31,6 +31,7 @@ from .config import settings
 from . import providers, store
 from .providers import ProviderError, Reply, extract_json_objects, repair_json
 from .tools import Ctx, active_tools, run_tool
+from . import extras
 
 NO_NATIVE_TOOLS: set[str] = set()   # Modelle, die keine API-Werkzeuge können
 COOLDOWN: dict[str, float] = {}      # Modelle am Limit -> bis wann überspringen
@@ -296,8 +297,10 @@ def build_system(task_text: str, profile: dict | None, weak: bool, tools: list) 
     if "model3d_create" in names_t:
         hints.append("- 3D-Modell, 3D-Druck-Teil, Objekt zum Drehen → `model3d_create` (baut, prüft 4 Ansichten, GLB/STL/OBJ). "
                      "Angehängte 3D-Dateien: einbauen mit attach, umwandeln mit `model3d_convert`.")
+    if "extra_feature" in names_t and extras.for_prompt():
+        hints.append(extras.for_prompt())
     if names_t & {"network", "ssh", "adb", "http_request"}:
-        hints.append("- Heimnetz & Geräte: `network` (Geräte finden, ping, Ports, Wake-on-LAN), Fire TV/Android → `adb`, "
+        hints.append("- Heimnetz & Geräte: `network` (Geräte finden, ping, Ports, Wake-on-LAN), " + ("Fire TV/Android → `adb`, " if "adb" in names_t else "") +
                      "andere Rechner/Raspberry Pi/NAS → `ssh`, Web-Schnittstellen & Smart-Home-Geräte → `http_request`.")
     lvl = settings.get("access.level") or "nachfragen"
     hints.append("- Zugriffsstufe gerade: " + {
@@ -551,6 +554,9 @@ async def tool_loop(models: list, messages: list, tools: list, ctx: Ctx, max_rou
 
         results = await asyncio.gather(*(do(tc) for tc in rep.tool_calls))
         messages.extend(results)
+        if ctx.stats.pop("tools_changed", False):  # gerade wurde eine Extra-Funktion eingeschaltet → ihre Werkzeuge dazunehmen
+            have = {t.name for t in tools}
+            tools = tools + [t for t in active_tools(ctx.allowed) if t.name not in have and extras.is_extra(t.name)]
         if ctx.stats.get("cancel"):
             return "Abgebrochen.", messages
     # Runden aufgebraucht → ohne Werkzeuge abschließen
@@ -1398,15 +1404,15 @@ def resolve_approval(aid: str, ok: bool, always: bool = False) -> bool:
 
 def remember_allowed(tool: str, args: dict):
     """'Immer erlauben': bei Befehlen die Programmnamen merken, sonst das ganze Werkzeug."""
-    import re as _re, shlex as _shlex, os as _os
     if tool == "shell":
+        from . import schutz
         allow = list(settings.get("tools.auto_allow") or [])
-        for part in _re.split(r"&&|\|\||;|\|", args.get("command", "")):
+        for part in schutz.split_commands(args.get("command", "")):
             try:
-                first = _os.path.basename(_shlex.split(part.strip())[0])
-            except Exception:
+                first = schutz.program(schutz.words(part)[0])
+            except (ValueError, IndexError):
                 continue
-            if first and first not in allow and first not in ("sudo", "rm", "dd", "mkfs"):
+            if first and first not in allow and first not in schutz.NEVER_REMEMBER:
                 allow.append(first)
         settings.set("tools.auto_allow", allow)
     else:

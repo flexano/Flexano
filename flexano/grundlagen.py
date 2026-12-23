@@ -843,7 +843,8 @@ _KEY_OF = {"aus": "aus", "an": "an", "ein": "an", "lauter": "lauter lauter laute
 
 async def tv_quick(text: str, ctx) -> str | None:
     """„Mach Netflix an“, „Fernseher aus“, „TV lauter“ → direkt ausführen (kein KI-Modell nötig). None = kein Schnellbefehl."""
-    if not settings.get("tv.device") or not settings.get("tv.quick", True):
+    from .extras import enabled
+    if not settings.get("tv.device") or not settings.get("tv.quick", True) or not enabled("tv"):
         return None
     t = re.sub(r"\s+", " ", (text or "").strip())
     if len(t) > 80:

@@ -367,6 +367,9 @@ document.addEventListener("click", (e) => { if (!e.target.closest?.("#cmdPop") &
 
 // ================================================================ HILFE (Themen zum Anklicken, mit Befehlen und Suche)
 const HELP = [
+  { id: "extras", ic: "puzzle", t: t("Extra-Funktionen"), s: t("3D, Musik, Fernseher & mehr einschalten"), page: "extras",
+    x: t("Flexano startet schlank: Im Menü steht nur, was fast jeder braucht. **3D-Werkstatt, Galerie & Medien, Fernseher, GitHub, Projekte** und mehr schaltest du unter **Einstellungen → Extra-Funktionen** ein. Danach stehen sie links im Menü.\n\nDu kannst Flexano auch einfach fragen: Braucht eine Aufgabe eine ausgeschaltete Funktion, fragt es dich, ob es sie einschalten darf. Beim Ausschalten wird **nichts gelöscht**."),
+    chat: [], term: [] },
   { id: "start", ic: "rocket", t: t("Erste Schritte"), s: t("Starten, einrichten, loslegen"), page: "setup",
     x: t("Flexano startest du per **Doppelklick auf das Symbol „Flexano“** (Schreibtisch oder Startmenü). Flexano öffnet sich als **eigenes Programm-Fenster** – ohne Adressleiste und Tabs. Lieber als Tab im Browser? Einstellungen → Allgemein → „Dashboard öffnen als“. Im Browser ist es außerdem immer unter `http://localhost:8765` erreichbar.\n\nBeim ersten Start führt dich der **Einrichtungs-Assistent** durch alles: KI-Anbieter (Key eintragen, wird sofort getestet), passende Modelle, Handy & Rechte. Später findest du ihn unter Einstellungen → Einrichtung."),
     chat: [["/hilfe", t("alle Chat-Befehle")]], term: [["flexano start", t("starten")], ["flexano setup", t("Einrichtung im Terminal")], ["flexano status", t("läuft alles?")]] },
