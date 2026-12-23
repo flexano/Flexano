@@ -343,7 +343,7 @@ class Atspi:
         except Exception:
             pass
 
-    def ask(self, **req) -> dict | None:
+    def ask(self, timeout: float = TIMEOUT, **req) -> dict | None:
         with self.lock:
             if not self._start():
                 return None
@@ -353,7 +353,7 @@ class Atspi:
                 self.proc.stdin.write(json.dumps(req) + "\n")
                 self.proc.stdin.flush()
                 while True:
-                    got = json.loads(self.lines.get(timeout=TIMEOUT))
+                    got = json.loads(self.lines.get(timeout=timeout))
                     if got.get("id") == self.n:
                         return got if got.get("ok") else None
             except (queue.Empty, OSError, ValueError):

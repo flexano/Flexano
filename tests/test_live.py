@@ -30,6 +30,7 @@ class FakeDesk:
     def window(self): return self.win
     def windows(self): return []
     def popups(self): return []
+    def controls(self): return None
     def bars(self): return []
     def to_front(self, h): self.win = h
     def minimize(self, h): self.done.append(("min", h))
@@ -194,7 +195,7 @@ def test_passwort_und_eigenes_fenster_sind_tabu(welt):
         await until(lambda: ended(lv))
         desk.front = Element("", "Editor", "x.exe", False, True)
         desk.at = Element("Erlauben", "Flexano", "msedge.exe", False, True)
-        answers[:] = [{"do": [{"a": "type", "text": "1234", "target": "PIN"}, click("Weiter")]}]
+        answers[:] = [{"do": [{"a": "type", "text": "1234", "target": "PIN"}]}, {"do": [click("Weiter")]}]
         await lv.start("y")
         await until(lambda: ended(lv))
     asyncio.run(go())
@@ -368,13 +369,13 @@ def test_linux_eigenes_fenster_an_der_fensterklasse(welt):
     desk, lv, answers, seen = welt
     desk.at = lx("Erlauben", "Freigaben", "chrome", wm_class="127.0.0.1__ flexano")
     desk.front = lx("", "Freigaben", "chrome", wm_class="127.0.0.1__ flexano")
-    answers += [{"do": [click("Erlauben"), {"a": "type", "text": "ja", "target": "Feld"}]}]
+    answers += [{"do": [click("Erlauben")]}, {"do": [{"a": "type", "text": "ja", "target": "Feld"}]}]
 
     async def go():
         await lv.start("x")
         await until(lambda: ended(lv))
     asyncio.run(go())
-    assert not desk.acts and seen[1][1]["content"].count("Flexano-Fenster") == 2
+    assert not desk.acts and seen[2][1]["content"].count("Flexano-Fenster") == 2
     assert live.own(lx(window="Flexano – Google Chrome", program="chrome")) and not live.own(lx(window="Meine Flexano-Notizen", program="xed"))
     assert live.own(lx(window="Flexano - Google Chrome", program="chrome", wm_class="google-chrome google-chrome"))  # als Tab im Browser
     for title in ("Flexano Modellwechsel und Mikrofon-Bestätigung — Claude", "Flexano – Notizen.txt", "Flexano"):

@@ -1,6 +1,7 @@
 // Flexano Dashboard – Teil: Live-Steuerung (Bildschirm sehen und bedienen, live.py)
 // ================================================================ LIVE-STEUERUNG
 let LV = { state: "aus", mode: "machen", log: [], question: null }, LVMODE = "machen", LVSPOKEN = 0, LVMICS = null, LVMODELS = [], LVPROBLEM = "";
+let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
 const LVWAIT = 4000;
@@ -10,7 +11,7 @@ function lvSpeakOn() { try { return localStorage.getItem("flexano-live-speak") =
 function lvSpeakSet(on) { try { localStorage.setItem("flexano-live-speak", on ? "1" : "0"); } catch (e) {} }
 async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
-  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvEvent(r);
+  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvEvent(r);
 }
 function lvBlockDraw() {
   $("lvBlocked").innerHTML = `<span class="lvchip" title="${t("Fest eingestellt")}">${ic("lock-keyhole", "ic sm")} ${t("Passwort-Manager (immer)")}</span>`
@@ -29,7 +30,7 @@ function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
   lvBadge();
-  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
+  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
   lvDraw();
 }
 function lvDraw() {
@@ -45,22 +46,31 @@ function lvDraw() {
   $("lvEmpty").classList.toggle("hide", !$("lvImg").classList.contains("hide"));
   $("lvEmpty").innerHTML = LVPROBLEM && !on ? `<b>${t("Noch nicht bereit")}</b>${esc(LVPROBLEM)}<div class="row"><button class="btn pri" onclick="show('${LVMODELS.length ? "access" : "models"}')">${t("Dorthin")}</button></div>`
     : `<b>${mode === "zeigen" ? t("Flexano zeigt dir den Weg") : t("Flexano übernimmt Maus und Tastatur")}</b>${mode === "zeigen" ? t("Es markiert auf dem Bildschirm, wo du klicken musst, und wartet auf dich.") : t("Du siehst hier live, was passiert. Mit Esc stoppst du sofort. Bewegst du die Maus, macht Flexano Pause.")}`;
-  $("lvLog").innerHTML = LV.log.map((m) => `<div class="${m.who === "du" ? "du" : m.who === "frage" ? "frage" : ""}">${esc(m.text)}</div>`).join("") || `<p>${t("Hier steht gleich, was Flexano macht.")}</p>`;
+  $("lvLog").innerHTML = LV.log.map((m) => m.who === "verbrauch" ? lvUsed(m) : `<div class="${m.who === "du" ? "du" : m.who === "frage" ? "frage" : ""}">${esc(m.text)}</div>`).join("") || `<p>${t("Hier steht gleich, was Flexano macht.")}</p>`;
   $("lvLog").scrollTop = 1e9;
   const q = LV.question;
   $("lvAsk").innerHTML = LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
     + `<div class="row"><button class="btn pri sm" onclick="lvPendGo()">${t("Jetzt starten")}</button><button class="btn sm" onclick="lvPendCancel()">${t("Abbrechen")}</button></div></div>`
     : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
     : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`;
-  const m = LV.model || LVMODELS[0];
-  $("lvInfo").textContent = m ? t("Bilder deines Bildschirms gehen an: {modell}. Flexano speichert sie nicht. Vor Senden, Kaufen und Löschen wirst du gefragt.", { modell: prettyModel(m) }) : "";
+  const u = LV.used || {}, sum = (u.in || 0) + (u.out || 0);
+  $("lvInfo").textContent = [u.calls ? t("Dieser Auftrag: {a} Anfragen, {n} Tokens.", { a: u.calls, n: sum.toLocaleString(LOC) }) : "",
+    LVTEXT.length ? t("Namen sichtbarer Knöpfe gehen an: {modell}.", { modell: prettyModel(LVTEXT[0]) }) : "",
+    LVMODELS.length ? t("Nur wenn das nicht reicht, geht ein Bild an: {modell}. Flexano speichert es nicht.", { modell: prettyModel(LVMODELS[0]) }) : "",
+    t("Vor Senden, Kaufen und Löschen wirst du gefragt.")].filter(Boolean).join(" ");
+}
+function lvUsed(m) {  // Verbrauch pro Anfrage; der Anbieter meldet ihn, manche tun das nicht
+  const n = (m.in || 0) + (m.out || 0);
+  return `<small class="lvuse s${m.stage}">${t("Stufe")} ${m.stage}${m.what ? " · " + esc(t(m.what)) : ""} · ${esc(m.model)} · ${n ? t("{n} Tokens", { n: n.toLocaleString(LOC) }) : t("Verbrauch unbekannt")}</small>`;
 }
 function lvMode(v) { LVMODE = v; try { localStorage.setItem("flexano-live-mode", v); } catch (e) {} loadLive(); }
 async function lvConsent() {
-  let ok = false; try { ok = localStorage.getItem("flexano-live-ok") === "1"; } catch (e) {}
+  let ok = false; try { ok = localStorage.getItem("flexano-live-ok2") === "1"; } catch (e) {}
   if (ok) return true;
-  if (!await fxConfirm(t("Flexano schickt dafür laufend Bilder deines ganzen Bildschirms an dein Bild-Modell ({modell}). Schließ vorher alles, was niemand sehen soll. Stoppen kannst du jederzeit mit Esc.", { modell: prettyModel(LVMODELS[0] || "?") }), { ok: t("Verstanden, los") })) return false;
-  try { localStorage.setItem("flexano-live-ok", "1"); } catch (e) {} return true;
+  if (!await fxConfirm((LVTEXT.length ? t("Flexano schickt dafür die Namen sichtbarer Knöpfe, Links und Felder an {modell}.", { modell: prettyModel(LVTEXT[0]) }) + " " : "")
+    + (LVMODELS.length ? t("Reicht das nicht, gehen Bilder deines ganzen Bildschirms an {modell}; gesperrte Programme sind darauf schwarz.", { modell: prettyModel(LVMODELS[0]) }) + " " : "")
+    + t("Schließ vorher alles, was niemand sehen soll. Stoppen kannst du jederzeit mit Esc."), { ok: t("Verstanden, los") })) return false;
+  try { localStorage.setItem("flexano-live-ok2", "1"); } catch (e) {} return true;
 }
 async function lvTell(text, voice) {
   text = (text || "").trim(); if (!text) return;

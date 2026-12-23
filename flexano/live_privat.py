@@ -29,6 +29,10 @@ class Unknown(Exception):
     """Ein gesperrtes Programm läuft, aber das System sagt nicht, wo sein Fenster liegt."""
 
 
+class Private(Exception):
+    """Ein gesperrtes Programm liegt vorne: nichts verschicken."""
+
+
 def _exec(file: str) -> list[str]:
     """Programmdatei und Fensterklasse aus dem Startmenü-Eintrag (Linux)."""
     cp = configparser.RawConfigParser(strict=False, interpolation=None)

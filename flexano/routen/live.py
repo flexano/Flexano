@@ -18,7 +18,7 @@ def _on():
 async def live_state():
     _on()
     s = live.get()
-    return {**s.public(img=True), "models": live.models(), "problem": s.allowed() if s.state == "aus" else "",
+    return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
             "blocked": live_privat.entries()}
 
 

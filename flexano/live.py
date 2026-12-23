@@ -1,6 +1,8 @@
 """Live-Steuerung: Du sagst, was du willst, und Flexano bedient den Bildschirm, während du zuschaust.
 
-Ablauf: Bild ansehen → die KI gibt mehrere kleine Schritte auf einmal vor → ausführen → sofort neues Bild. Neue Ansagen
+Ablauf in Stufen: 1. Klare Befehle versteht Flexano selbst (live_fest.py). 2. Sonst bekommt ein Textmodell die Liste der sichtbaren
+Knöpfe und Felder (live_liste.py). 3. Erst wenn das nicht reicht, sieht ein Bild-Modell den Bildschirm. Die KI gibt mehrere kleine
+Schritte auf einmal vor → ausführen → sofort neu hinsehen. Alle Stufen laufen durch _act() und damit durch dieselben Schutzregeln. Neue Ansagen
 werden mittendrin übernommen. Zwei Arten: „machen“ (klickt und tippt selbst) und „zeigen“ (markiert nur, wo du klicken musst).
 
 Sicherheit – alles hier im Programm geprüft, nicht der KI überlassen:
@@ -18,7 +20,7 @@ import io
 import re
 import time
 
-from . import live_apps, live_fest, live_privat, store
+from . import live_apps, live_fest, live_liste, live_privat, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
@@ -37,6 +39,7 @@ RISKY = re.compile(
     r"installier|\binstall|\buninstall|erlaub|zulassen|\ballow|genehmig|approve|zustimm|\bstimme zu|akzeptier|accept|\bagree|bestätig|confirm|"
     r"unterschreib|\bsign\b|kündig|cancel subscription|\babmelden|log ?out|sign ?out|registrier|sign ?up|konto (erstell|anleg)|create account|"
     r"herunterfahren|neu starten|neustart|shut ?down|\brestart|\bmerge\b|\bpush\b|\bdeploy|als administrator|run as admin|\.(exe|msi|bat|cmd|ps1|dmg)\b|\bsetup\b|^(ja|yes)$", re.I)
+HARMLESS = re.compile(r"^\W*(false|0|kein\w*|none|no|nein|nichts|null|n/?a|-|)( risiko| risk)?\W*$", re.I)  # so sagen Modelle „kein Risiko“; der echte Knopfname zählt trotzdem
 CHAT = re.compile(r"whatsapp|telegram|discord|slack|teams|outlook|signal|messenger|thunderbird|gmail|mail\b|instagram|chatgpt|claude|gemini|copilot|element|threema|wire\b", re.I)
 TERMINAL = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "bash.exe", "wsl.exe", "mintty.exe",
             "regedit.exe", "mmc.exe",
@@ -241,6 +244,13 @@ class Live:
         self.preview, self.steps, self.started, self.model = "", 0, 0.0, ""
         self.stage = 0       # welche Stufe gerade arbeitet (1 = feste Befehle, 2 = Knopfliste, 3 = Bild)
         self.turn = 0        # zählt die Ansagen
+        self.listing = None  # Stufe 2: die Liste, auf die sich die Nummern der KI beziehen
+        self.blind, self.last_sig, self.idle = 0, 0, 0  # Fensterzustand, bei dem die Liste nicht reicht · zuletzt gesehen · Schritte ohne Wirkung
+        self.search: set[str] = set()
+        self.seen_steps = 0
+        self.refused: set[str] = set()   # was der Nutzer seit seiner letzten Ansage abgelehnt hat
+        self.switched: dict[str, int] = {}  # Schalter und Menüpunkte, die seit der letzten Ansage schon gedrückt wurden
+        self.used = {"in": 0, "out": 0, "calls": 0}
         self.denied = False  # der Nutzer hat gerade „Nein“ gesagt
         self.offered: set[str] = set()  # Programme, die gerade zur Auswahl standen (Rückfrage „Welches Programm?“)
         self.wait_s = 0.0  # Limit beim Anbieter: so lange warten, bevor es weitergeht
@@ -254,7 +264,7 @@ class Live:
 
     # ---------------------------------------------------------------- nach außen
     def public(self, img=False) -> dict:
-        return {"state": self.state, "mode": self.mode, "info": self.info, "question": self.question, "log": self.log[-40:], "steps": self.steps,
+        return {"state": self.state, "mode": self.mode, "info": self.info, "question": self.question, "log": self.log[-40:], "steps": self.steps, "used": self.used,
                 "model": self.model, "stage": self.stage, "stage_name": _t(STAGES[self.stage]) if self.stage else "", "seconds": round(time.time() - self.started) if self.started else 0, **({"img": self.preview} if img else {})}
 
     async def tell(self, img=False):
@@ -266,6 +276,15 @@ class Live:
         del self.log[:-80]
         await self.tell(img)
 
+    async def _count(self, ref: str, rep, what: str = ""):
+        """Verbrauch dieser Anfrage ins Protokoll – pro Schritt sichtbar, vorgelesen wird er nicht."""
+        i, o = int(rep.usage.get("in") or 0), int(rep.usage.get("out") or 0)
+        self.used = {"in": self.used["in"] + i, "out": self.used["out"] + o, "calls": self.used["calls"] + 1}
+        name = ref.split(":", 1)[-1].split("/")[-1]
+        self.log.append({"who": "verbrauch", "stage": self.stage, "model": name, "in": i, "out": o, "what": what, "ts": time.time(),
+                         "text": f"{_t(STAGES[self.stage]) if self.stage else ''}{' · ' + _t(what) if what else ''} · {name} · {i} + {o} Tokens"})
+        await self.tell()
+
     def allowed(self, text: str = "") -> str:
         """Leerer Text = darf starten, sonst der Grund dagegen."""
         lvl = settings.get("access.level") or "nachfragen"
@@ -273,7 +292,7 @@ class Live:
             return _t("Der PC-Zugriff ist ausgeschaltet (Einstellungen → Zugriff & Rechte).")
         if lvl == "nur_lesen" and self.mode == "machen":
             return _t("Im Nur-Lesen-Modus kann ich nur zeigen, nicht selbst klicken. Wähle „Zeig es mir“ oder ändere die Zugriffsstufe.")
-        if not models() and not (self.mode == "machen" and text and live_fest.parse(text)):
+        if not models() and not live_liste.models() and not (self.mode == "machen" and text and live_fest.parse(text)):
             return _t("Es fehlt ein KI-Modell, das Bilder versteht (Einstellungen → Modelle & API-Keys).")
         return ""
 
@@ -289,6 +308,9 @@ class Live:
         self.steps, self.started, self.question, self.granted, self.preview = 0, time.time(), None, None, ""
         self.halt = self.fresh = False
         self.offered, self.stage, self.denied = set(), 0, False
+        self.listing, self.blind, self.last_sig, self.idle, self.search, self.seen_steps = None, 0, 0, 0, set(), 0
+        self.refused, self.switched = set(), {}
+        self.used = {"in": 0, "out": 0, "calls": 0}
         self.desk.expected = None
         self.wake.clear()
         self.state = "laeuft"
@@ -314,6 +336,7 @@ class Live:
         self.said.append(text)
         del self.said[:-12]
         self.turn += 1
+        self.refused, self.switched, self.search = set(), {}, set()
         self.fresh = True
         await self.note("du", text)
         if self.reply and not self.reply.done():
@@ -356,7 +379,7 @@ class Live:
             if t and t is not asyncio.current_task():
                 t.cancel()
         self.stage = 0
-        self.preview, self.shot = "", None   # kein Bild behalten
+        self.preview, self.shot, self.listing = "", None, None   # kein Bild behalten
         self.desk.expected = None
         await asyncio.to_thread(self.desk.hide)
         if self.home:  # Flexano hat sein Fenster selbst weggelegt – also auch ohne einen einzigen Klick wieder herholen
@@ -421,26 +444,30 @@ class Live:
                     unfinished = unfinished or not got
                     if self.fresh or self.halt:
                         continue
-                if not models():
+                if not models() and not live_liste.models():
                     return await self.stop(self.allowed())
-                await self._stage(3)
                 if await self._private():
                     continue
                 try:
                     img = await self._settled()
                 except live_privat.Unknown:
                     return await self.stop(_t("Ein gesperrtes Programm (z. B. ein Passwort-Manager) läuft, und ich kann nicht feststellen, wo sein Fenster liegt. Deshalb schicke ich kein Bild. Schließ es und versuch es nochmal."))
-                if last is not None and self.history and difference(last, img) < 0.002:
+                still = last is not None and bool(self.history) and difference(last, img) < 0.002
+                if still:
                     self.history.append("(Danach hat sich nichts oder nur etwas Kleines geändert, z. B. ein paar Zeichen – sieh genau hin, bevor du etwas wiederholst.)")
                 last = img
                 self.preview = await asyncio.to_thread(lambda: jpeg(shrink(img, 960), 60))
                 await self.tell(img=True)
                 try:
-                    data, conv = await self._think(img)
+                    data, conv = await self._decide(img, still, waited)
+                except live_privat.Private:
+                    continue  # genau jetzt kam ein gesperrtes Programm nach vorne
                 except asyncio.CancelledError:
                     if self.state != "aus" and (self.fresh or self.halt):
                         continue
                     raise
+                if self.state == "aus":
+                    return
                 if data is None and self.wait_s and waited < 60:
                     # Alle Modelle am Limit oder gestört, aber mindestens eins nur am Limit: warten statt aufgeben (Esc wirkt weiter)
                     if not waited:
@@ -459,13 +486,14 @@ class Live:
                 if str(data.get("say") or "").strip():
                     await self.note("flexano", str(data["say"]).strip())
                 try:
+                    ok = True
                     if self.mode == "zeigen":
                         await self._show(data, conv, img)
                     else:
-                        await self._do(data, conv)
+                        ok = await self._do(data, conv)
                     if data.get("ask"):
                         await self._ask_user(str(data["ask"]))
-                    elif data.get("done") and not self.fresh:
+                    elif data.get("done") and ok and not self.fresh:
                         return await self.stop(_t("Fertig."))
                 except Halt:
                     self.history.append("(Unterbrochen – sieh dir das neue Bild an.)")
@@ -543,6 +571,95 @@ class Live:
                     break
         return img
 
+    async def _decide(self, img, still: bool, waited: float):
+        """Die KI fragen: erst das Textmodell mit der Knopfliste (Stufe 2), nur wenn das nicht reicht das Bild-Modell (Stufe 3)."""
+        self.listing, self.wait_s, why = None, 0.0, ""
+        refs = live_liste.models()
+        got = await asyncio.to_thread(self.desk.controls) if refs else None
+        if got:
+            w = got["win"]
+            if live_privat.blocked(w):
+                raise live_privat.Private
+            sig = live_liste.signature(got)
+            self.idle = self.idle + 1 if still and sig == self.last_sig else 0
+            if self.steps > self.seen_steps and self.last_sig and not still:
+                self.history.append("(Danach hat sich das Fenster geändert – der letzte Schritt hat also gewirkt.)")
+            self.last_sig, self.seen_steps = sig, self.steps
+            if self.idle >= 2:  # zwei Schritte ohne Wirkung: genauer hinsehen, bis sich das Fenster ändert
+                self.blind, self.idle = sig, 0
+            usable = len(live_liste.choose(got["items"], set())[0]) >= 3 and not own(Element("", w.title, w.program, False, True, w.wm_class))
+            if usable and sig != self.blind:
+                await self._stage(2)
+                self.listing = got
+                data, why = await self._think_list(refs, got)
+                if data is not None:
+                    return data, None
+                if self.wait_s and self.wait_s <= 12 and waited < 24:
+                    return None, why  # nur kurz am Limit: warten kostet weniger als ein Bild
+                if not self.wait_s:
+                    self.blind = sig
+                self.listing = None
+        if not models():
+            await self.stop(_t("Mit der Knopfliste komme ich hier nicht weiter ({grund}), und es fehlt ein KI-Modell, das Bilder versteht.", grund=why or (_t("die letzten Schritte haben nichts bewirkt") if got else _t("das Programm meldet keine Knöpfe"))))
+            return None, why
+        await self._stage(3)
+        self.wait_s = 0.0
+        data, conv = await self._think(img)
+        return data, conv if data is not None else " · ".join(x for x in (why, conv) if x)
+
+    async def _think_list(self, refs: list[str], got: dict):
+        """Stufe 2. Gibt (Antwort, "") zurück oder (None, Grund): Dann reicht die Liste nicht, oder kein Textmodell antwortet."""
+        from . import modellwechsel, providers
+        from .providers import ProviderError, extract_json_objects
+        errs = []
+        told = "\n".join(f"- {x}" for x in self.said[:-1])
+        for _ in range(3):  # höchstens zweimal nachsuchen
+            text, _items = live_liste.render(got, live_liste.words(self.said[-1]) | self.search)
+            user = ((f"Frühere Ansagen:\n{told}\n" if told else "") + f"Aktuelle Ansage (zählt am meisten): {self.said[-1]}\n"
+                    + ("Bisher gemacht:\n" + "\n".join(self.history[-14:]) if self.history else "Noch nichts gemacht.")
+                    + f"\nVorne ist das Programm: {got['win'].program or '?'}\n<liste>\n{text}\n</liste>\n"
+                    + ("Prüfe zuerst: Ist die aktuelle Ansage durch „Bisher gemacht“ schon erledigt? Dann antworte nur {\"done\":true}." if self.steps else ""))
+            msgs = [{"role": "system", "content": live_liste.prompt(self.mode, MAX_BATCH)}, {"role": "user", "content": user}]
+            data = None
+            for ref in refs[:3]:
+                if modellwechsel.current(ref).split(":", 1)[0] != ref.split(":", 1)[0]:
+                    continue  # Ersatz läge bei einem anderen Anbieter – die Liste geht nur an den eingestellten
+                toks = [(v, v.set(x)) for v, x in ((providers.FAST_FAIL, True), (providers.EFFORT, "low"), (modellwechsel.BUSY, True))]
+                try:
+                    self.thinking = asyncio.create_task(providers.chat(ref, msgs, max_tokens=900))
+                finally:
+                    for v, tok in toks:
+                        v.reset(tok)
+                try:
+                    rep = await self._answer(self.thinking, 25)
+                except (asyncio.TimeoutError, ProviderError) as e:
+                    errs.append(reason(ref, e))
+                    if LIMIT.search(str(e)) and not DAILY.search(str(e)):
+                        w = retry_after(str(e))
+                        self.wait_s = min(self.wait_s, w) if self.wait_s else w
+                    continue
+                finally:
+                    self.thinking = None
+                self.model = rep.model or ref
+                await self._count(self.model, rep)
+                data = next((o for o in extract_json_objects(rep.text) if isinstance(o, dict)), None)
+                if data is not None:
+                    break
+                errs.append(f"{ref.split('/')[-1]}: kein JSON")
+            if data is None:
+                return None, " · ".join(errs)
+            self.wait_s = 0.0
+            acts = data.get("do") or data.get("show")
+            if data.get("image") and not acts:
+                return None, ""
+            new = live_liste.words(str(data.get("search") or "")[:60]) - self.search
+            if acts or data.get("done") or data.get("ask"):
+                return data, ""
+            if not new:
+                return None, ""  # weder Schritt noch Frage: Das Bild-Modell soll nachsehen
+            self.search |= new
+        return None, ""
+
     async def _think(self, img):
         from . import providers
         from .providers import ProviderError, extract_json_objects
@@ -588,6 +705,7 @@ class Live:
                 ref = rep.model or ref
                 px = pixels(ref)
             self.model = ref
+            await self._count(ref, rep)
             found = [o for o in extract_json_objects(rep.text) if isinstance(o, dict)]
             if found:
                 left, top, w, h = self.desk.area
@@ -629,6 +747,7 @@ class Live:
                 providers.FAST_FAIL.reset(tok)
             try:
                 rep = await self._answer(self.thinking, 15)
+                await self._count(ref, rep, "zweiter Blick")
                 break
             except asyncio.TimeoutError:
                 return x, y
@@ -673,7 +792,8 @@ class Live:
                 raise asyncio.TimeoutError
 
     # ---------------------------------------------------------------- machen
-    async def _do(self, data: dict, conv):
+    async def _do(self, data: dict, conv) -> bool:
+        """Schritte ausführen. False: Einer ging nicht – dann gilt auch ein „fertig“ der KI nicht."""
         acts = data.get("do") if isinstance(data.get("do"), list) else []
         for a in [x for x in acts if isinstance(x, dict)][:MAX_BATCH]:
             self._check()
@@ -688,10 +808,13 @@ class Live:
                 line = f"Ging nicht: {str(a)[:120]} ({e})"
             self.history.append("- " + line)
             self.steps += 1
+            if line.startswith(("NICHT", "Ging nicht")):
+                return False  # der Rest baut darauf auf: erst neu hinsehen, statt z. B. ins falsche Feld zu tippen
             if a.get("a") == "open":
-                return  # neues Fenster: erst ansehen, bevor etwas hineingetippt wird
+                return True  # neues Fenster: erst ansehen, bevor etwas hineingetippt wird
             await asyncio.sleep(0.05)
         del self.history[:-30]
+        return True
 
     async def _act(self, a: dict, conv) -> str:
         kind, target = str(a.get("a") or ""), str(a.get("target") or "")[:120]
@@ -706,9 +829,29 @@ class Live:
             return await self._window(a)
         if kind == "scroll" and "x" not in a:  # Stufe 1 und 2 zielen nicht: über der Mitte des vorderen Fensters drehen
             a, conv = {**a, **await asyncio.to_thread(self._middle)}, lambda x, y: (int(x), int(y))
+        if kind == "type" and a.get("n") is not None:  # erst ins Feld klicken, dann tippen
+            line = await self._act({"a": "click", "n": a["n"], "risk": a.get("risk")}, conv)
+            if not line.startswith("geklickt"):
+                return line
+            await asyncio.sleep(0.15)
+            self._check()
+            return f"{line}; " + await self._act({k: v for k, v in a.items() if k not in ("n", "risk")}, conv)
+        listed = None
+        if kind in ("click", "double", "right") and a.get("n") is not None:  # Stufe 2: Stelle und Name kommen vom System, nicht von der KI
+            listed = await asyncio.to_thread(self.desk.control, self.listing, int(a["n"])) if self.listing else None
+            if listed is None:
+                raise ValueError(f"Element {a['n']} ist nicht mehr da oder verdeckt")
+            target = live_liste.clean(listed["name"])[:120] or live_liste.KINDS.get(listed["role"], "Element")
+            kind_name = live_liste.KINDS.get(listed["role"], "")
+            if kind == "click" and kind_name in ("Schalter", "Kästchen", "Menüpunkt"):  # zweimal umschalten hebt sich auf – einmal nachfragen lassen
+                key = f"{kind_name} {target}"
+                self.switched[key] = self.switched.get(key, 0) + 1
+                if self.switched[key] == 2:
+                    return f"NICHT nochmal gemacht: „{target}“ hast du schon gedrückt, und es hat gewirkt. Ist der Auftrag damit erledigt, antworte nur mit done."
+            conv, a = (lambda x, y: (int(x), int(y))), {**a, "x": listed["x"], "y": listed["y"]}
         if kind in ("click", "double", "right", "drag", "scroll"):
             x, y = conv(a["x"], a["y"])
-            if kind != "scroll":
+            if kind != "scroll" and listed is None:
                 x, y = await self._refine(x, y, target)
                 self._check()
             spots = [(x, y)] + ([conv(a["x2"], a["y2"])] if kind == "drag" else [])
@@ -821,7 +964,7 @@ class Live:
         for name in (el.name[:160], target):
             if name and RISKY.search(name.strip()):
                 return f"„{name.strip()[:80]}“ anklicken{where}"
-        if a.get("risk"):
+        if a.get("risk") and not HARMLESS.match(str(a["risk"])):
             return f"{str(a['risk'])[:140]}{where}"
         if settings.get("live.confirm") == "jeder":
             return f"„{(el.name or target or '?')[:80]}“ anklicken{where}"
@@ -845,7 +988,7 @@ class Live:
             return f"Mit Enter abschicken{where}"
         if (enter or "space" in keys) and RISKY.search(el.name[:160].strip()):
             return f"„{el.name[:80]}“ auslösen{where}"
-        if a.get("risk"):
+        if a.get("risk") and not HARMLESS.match(str(a["risk"])):
             return f"{str(a['risk'])[:140]}{where}"
         if settings.get("live.confirm") == "jeder":
             return f"{'Taste ' if kind == 'key' else 'Tippen: '}{text[:120]}{where}"
@@ -858,6 +1001,9 @@ class Live:
         if self.granted and self.granted[0] == why and time.time() - self.granted[1] < 60:
             self.granted = None
             return True
+        if why in self.refused:  # nicht zweimal dasselbe fragen
+            await self.stop(_t("Das hast du abgelehnt, deshalb höre ich hier auf. Sag mir, wie es stattdessen gehen soll."))
+            raise Halt
         before = self.desk.window()
         self.question = {"kind": "erlauben", "text": why}
         self.state, self.reply = "frage", asyncio.get_running_loop().create_future()
@@ -879,6 +1025,7 @@ class Live:
             self.desk.minimize(self.home)
         if not ok:
             self.denied = True
+            self.refused.add(why)
             if self.stage != 1:
                 await self.note("flexano", _t("Okay, das mache ich nicht."))
             if self.fresh:
@@ -931,7 +1078,13 @@ class Live:
         marks = []
         for m in (data.get("show") or [])[:3]:
             try:
-                x, y = await self._refine(*conv(m["x"], m["y"]), str(m.get("target") or m.get("text") or ""))
+                if m.get("n") is not None:
+                    c = await asyncio.to_thread(self.desk.control, self.listing, int(m["n"])) if self.listing else None
+                    if c is None:
+                        continue
+                    x, y = c["x"], c["y"]
+                else:
+                    x, y = await self._refine(*conv(m["x"], m["y"]), str(m.get("target") or m.get("text") or ""))
                 marks.append({"x": x, "y": y, "text": str(m.get("text") or "")[:90]})
             except (ValueError, TypeError, KeyError):
                 continue

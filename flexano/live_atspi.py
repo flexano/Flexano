@@ -6,6 +6,8 @@ Läuft mit dem System-Python (dort gibt es „gi“), nicht in Flexanos eigener 
 Pro Zeile eine Anfrage als JSON auf stdin, pro Zeile eine Antwort auf stdout:
     {"id": 1, "op": "at", "x": 100, "y": 200, "pid": 1234, "title": "…"}   → Element an dieser Stelle
     {"id": 2, "op": "focus", "pid": 1234, "title": "…"}                     → Feld mit dem Tastatur-Fokus
+    {"id": 3, "op": "list", "pid": 1234, "title": "…"}                      → alle sichtbaren Knöpfe und Felder des Fensters (ohne Feldinhalte)
+    {"id": 4, "op": "check", "token": 7, "i": 12}                           → Element 12 aus Liste 7: noch da? wo? liegt etwas darüber?
 Antwort: {"id": …, "ok": true, "name": "…", "role": "…", "password": false}  oder  {"id": …, "ok": false}
 Nur Standardbibliothek und gi – keine Flexano-Module, damit das Skript für sich allein läuft.
 """
@@ -197,6 +199,147 @@ def focus(pid: int, title: str) -> dict:
     return {"ok": False}
 
 
+CONTROLS = {n for n in ("PUSH_BUTTON", "TOGGLE_BUTTON", "CHECK_BOX", "RADIO_BUTTON", "LINK", "MENU", "MENU_ITEM", "CHECK_MENU_ITEM", "RADIO_MENU_ITEM",
+                        "PAGE_TAB", "ENTRY", "TEXT", "PASSWORD_TEXT", "EDITBAR", "COMBO_BOX", "SLIDER", "SPIN_BUTTON", "LIST_ITEM", "TABLE_CELL",
+                        "TREE_ITEM", "ICON", "SWITCH", "PUSH_BUTTON_MENU") if hasattr(Atspi.Role, n)}
+CONTROLS = {getattr(Atspi.Role, n) for n in CONTROLS}
+CLIPS = {Atspi.Role.SCROLL_PANE, Atspi.Role.VIEWPORT, Atspi.Role.DOCUMENT_WEB, Atspi.Role.DOCUMENT_FRAME}
+LIST = {"token": 0, "items": []}
+
+
+def _rect(acc):
+    try:
+        r = acc.get_extents(Atspi.CoordType.SCREEN)
+        return (r.x, r.y, r.width, r.height)
+    except Exception:
+        return (0, 0, 0, 0)
+
+
+def _cut(a, b):
+    x, y = max(a[0], b[0]), max(a[1], b[1])
+    return (x, y, min(a[0] + a[2], b[0] + b[2]) - x, min(a[1] + a[3], b[1] + b[3]) - y)
+
+
+def _item(acc) -> dict:
+    d = _describe(acc)
+    role = _role(acc)
+    if role in TEXT_ROLES:  # nie den Inhalt eines Felds nennen, auch wenn ein Programm ihn als Namen meldet
+        try:
+            n = acc.get_character_count()
+            body = Atspi.Text.get_text(acc, 0, min(n, 400)).strip() if n > 0 else ""
+            own = d["name"].strip()
+            if own and body and (own in body or body in own):
+                d["name"] = ""
+            if not (acc.get_name() or "") and d["name"] and d["name"] != (acc.get_description() or ""):
+                d["name"] = ""  # Name stammt von einem Kind, also womöglich aus dem Inhalt
+        except Exception:
+            d["name"] = ""
+    elif not d["name"]:
+        try:
+            d["name"] = (acc.get_description() or "")[:300]  # Symbol-Knöpfe: Hinweistext
+        except Exception:
+            pass
+    st = Atspi.StateType
+    states = [n for n, s in (("checked", st.CHECKED), ("focused", st.FOCUSED), ("selected", st.SELECTED)) if _has(acc, s)]
+    if not (_has(acc, st.SENSITIVE) or _has(acc, st.ENABLED)):
+        states.append("disabled")
+    return {**d, "states": states}
+
+
+def listing(pid: int, title: str) -> dict:
+    frames = _frames(pid, title)
+    if not frames:
+        return {"ok": False}
+    roots = [frames[0]] + [f for f in frames[1:] if _role(f) in (Atspi.Role.WINDOW, Atspi.Role.POPUP_MENU) and _has(f, Atspi.StateType.SHOWING)]
+    out, accs, unnamed, seen, partial, end = [], [], 0, 0, False, time.time() + 1.5
+    todo = [(r, _rect(r)) for r in reversed(roots)]
+    while todo:
+        if seen >= MAX_NODES or time.time() > end:
+            partial = True
+            break
+        acc, clip = todo.pop()
+        seen += 1
+        root = acc in roots
+        if not root and not _has(acc, Atspi.StateType.SHOWING):
+            continue
+        role = _role(acc)
+        if role in CLIPS:
+            clip = _cut(clip, _rect(acc))
+            if clip[2] <= 0 or clip[3] <= 0:
+                continue
+        if role in CONTROLS and not root:
+            r = _cut(_rect(acc), clip)
+            if r[2] >= 4 and r[3] >= 4:
+                d = _item(acc)
+                if d["name"] or role in TEXT_ROLES or role in PASSWORD_ROLES:
+                    out.append({"i": len(out) + 1, "name": d["name"], "role": d["role"], "password": d["password"], "states": d["states"], "rect": r})
+                    accs.append(acc)
+                else:
+                    unnamed += 1
+        try:
+            n = acc.get_child_count()
+        except Exception:
+            continue
+        for i in reversed(range(min(n, 300))):
+            try:
+                c = acc.get_child_at_index(i)
+            except Exception:
+                c = None
+            if c is not None:
+                todo.append((c, clip))
+    LIST.update(token=LIST["token"] + 1, items=accs, clips=[o["rect"] for o in out])
+    return {"ok": True, "token": LIST["token"], "items": out, "unnamed": unnamed, "partial": partial}
+
+
+def _hit(acc, x: int, y: int) -> bool:
+    """Liegt an dieser Stelle wirklich dieses Element (oder etwas in ihm), nicht z. B. ein Hinweis darüber?"""
+    top, chain = acc, []
+    for _ in range(80):
+        try:
+            p = top.get_parent()
+        except Exception:
+            break
+        if p is None or _role(p) in (Atspi.Role.APPLICATION, Atspi.Role.DESKTOP_FRAME):
+            break
+        top = p
+    cur = top
+    for _ in range(80):
+        try:
+            c = cur.get_accessible_at_point(x, y, Atspi.CoordType.SCREEN)
+        except Exception:
+            c = None
+        if c is None or c == cur:
+            break
+        cur = c
+        chain.append(c)
+    if acc in chain:
+        return True
+    for _ in range(8):  # innerstes Element nach oben: steckt es in unserem?
+        if cur is None or cur == acc:
+            return cur is not None
+        try:
+            cur = cur.get_parent()
+        except Exception:
+            return False
+    return False
+
+
+def check(token: int, i: int) -> dict:
+    if token != LIST["token"] or not 1 <= i <= len(LIST["items"]):
+        return {"ok": False}
+    acc = LIST["items"][i - 1]
+    if not _has(acc, Atspi.StateType.SHOWING) or _has(acc, Atspi.StateType.DEFUNCT):
+        return {"ok": False}
+    d, r, clip = _item(acc), _rect(acc), LIST["clips"][i - 1]
+    if r[2] < 4 or r[3] < 4:
+        return {"ok": False}
+    cut = _cut(r, clip)  # teilweise verdeckt (Scrollbereich): Mitte des sichtbaren Teils
+    if cut[2] >= 4 and cut[3] >= 4:
+        r = cut
+    x, y = r[0] + r[2] // 2, r[1] + r[3] // 2
+    return {**d, "x": x, "y": y, "hit": _hit(acc, x, y)}
+
+
 def _on_focus(event):
     try:
         if event.detail1:
@@ -212,6 +355,10 @@ def handle(req: dict) -> dict:
         return at(int(req["x"]), int(req["y"]), pid, title)
     if op == "focus":
         return focus(pid, title)
+    if op == "list":
+        return listing(pid, title)
+    if op == "check":
+        return check(int(req["token"]), int(req["i"]))
     if op == "ping":
         return {"ok": True}
     return {"ok": False, "error": "unbekannt"}

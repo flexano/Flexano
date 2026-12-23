@@ -22,7 +22,9 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Mach es für mich:** Sag oder schreib, was du willst. Flexano sieht den Bildschirm, klickt und tippt selbst, und du kannst
   jederzeit dazwischenreden. **Zeig es mir:** Flexano markiert, wo du klicken musst, und wartet auf dich
 - **In Stufen:** Klare Befehle wie „Öffne den Taschenrechner und rechne 5 + 3“, „Speichern“ oder „Scroll nach unten“ versteht Flexano
-  selbst – sofort, ohne KI und ohne Limit. Oben rechts im Bild steht, welche Stufe gerade arbeitet. Die Schutzregeln gelten in jeder Stufe
+  selbst – sofort, ohne KI und ohne Limit. Alles andere bekommt zuerst ein Textmodell: Es sieht kein Bild, sondern eine kurze Liste der
+  sichtbaren, passenden Knöpfe und Felder, und nennt nur die Nummer. Die genaue Stelle kommt vom System. Erst wenn das nicht reicht,
+  sieht das Bild-Modell den Bildschirm. Den Verbrauch zeigt Flexano bei jedem Schritt (Knopfliste unter Windows noch ungetestet). Oben rechts im Bild steht, welche Stufe gerade arbeitet. Die Schutzregeln gelten in jeder Stufe
 - **Gesperrte Programme:** Aus ihnen geht nichts an einen KI-Anbieter – im Bild sind sie schwarz, auch bei Bildschirmfotos aus dem Chat.
   Passwort-Manager sind immer gesperrt, weitere Programme trägst du auf der Seite „Live-Steuerung“ ein
 - **Anhalten:** Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht Flexano sofort Pause

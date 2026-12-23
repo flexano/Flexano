@@ -125,14 +125,75 @@ if WIN:
         return _describe(el)
 
 
+    # ---- Liste für Stufe 2 – UNGETESTET auf echtem Windows
+    _UIA_KINDS = {50000: "push button", 50002: "check box", 50003: "combo box", 50004: "entry", 50005: "link", 50007: "list item", 50011: "menu item",
+                  50013: "radio button", 50015: "slider", 50016: "spin button", 50019: "page tab", 50024: "tree item", 50029: "table cell", 50031: "push button"}
+    _UIA_LIST = {"token": 0, "items": []}
+
+    def _uia_item(el) -> dict | None:
+        """Beschreibt ein Element, ohne es freizugeben. Feldinhalte (Wert) werden nicht gelesen."""
+        kind, off, on, foc, r = ctypes.c_int(), W.BOOL(), W.BOOL(), W.BOOL(), W.RECT()
+        if _com(el, 21, ctypes.POINTER(ctypes.c_int))(el, ctypes.byref(kind)) or kind.value not in _UIA_KINDS:
+            return None
+        if _com(el, 38, ctypes.POINTER(W.BOOL))(el, ctypes.byref(off)) or off.value or _com(el, 43, ctypes.POINTER(W.RECT))(el, ctypes.byref(r)):
+            return None
+        if r.right - r.left < 4 or r.bottom - r.top < 4:
+            return None
+        _com(el, 28, ctypes.POINTER(W.BOOL))(el, ctypes.byref(on))
+        _com(el, 26, ctypes.POINTER(W.BOOL))(el, ctypes.byref(foc))
+        _com(el, 1)(el)  # AddRef: _describe gibt am Ende einmal frei
+        name, pw = _describe(el)
+        return {"name": name[:300], "role": "password text" if pw else _UIA_KINDS[kind.value], "password": pw,
+                "states": (["focused"] if foc.value else []) + ([] if on.value else ["disabled"]), "rect": (r.left, r.top, r.right - r.left, r.bottom - r.top)}
+
+    def _uia_list(h) -> dict:
+        p, root, cond, arr, n = _uia(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+        ptr = ctypes.POINTER(ctypes.c_void_p)
+        for old in _UIA_LIST["items"]:
+            _com(old, 2)(old)
+        _UIA_LIST["items"] = []
+        if _com(p, 6, W.HWND, ptr)(p, h, ctypes.byref(root)) or not root.value:
+            raise OSError("kein Fenster")
+        _com(p, 18, ptr)(p, ctypes.byref(cond))
+        if _com(root, 6, ctypes.c_int, ctypes.c_void_p, ptr)(root, 4, cond, ctypes.byref(arr)) or not arr.value:
+            raise OSError("keine Liste")
+        _com(arr, 3, ctypes.POINTER(ctypes.c_int))(arr, ctypes.byref(n))
+        items, unnamed = [], 0
+        for i in range(min(n.value, 2000)):
+            el = ctypes.c_void_p()
+            if _com(arr, 4, ctypes.c_int, ptr)(arr, i, ctypes.byref(el)) or not el.value:
+                continue
+            d = _uia_item(el)
+            if d and (d["name"] or d["role"] in ("entry", "password text")):
+                items.append({"i": len(items) + 1, **d})
+                _UIA_LIST["items"].append(el)
+            else:
+                unnamed += bool(d)
+                _com(el, 2)(el)
+        for x in (arr, cond, root):
+            _com(x, 2)(x)
+        _UIA_LIST["token"] += 1
+        return {"token": _UIA_LIST["token"], "items": items, "unnamed": unnamed}
+
+    def _uia_check(token: int, i: int) -> dict | None:
+        if token != _UIA_LIST["token"] or not 1 <= i <= len(_UIA_LIST["items"]):
+            return None
+        d = _uia_item(_UIA_LIST["items"][i - 1])
+        if not d:
+            return None
+        x, y = d["rect"][0] + d["rect"][2] // 2, d["rect"][1] + d["rect"][3] // 2
+        name, _ = _uia_at(x, y)
+        return {**d, "x": x, "y": y} if not name or not d["name"] or name in d["name"] or d["name"] in name else None
+
+
 _ASK = concurrent.futures.ThreadPoolExecutor(1, "live-element")
 
 
-def _ask(fn, *a):
+def _ask(fn, *a, timeout: float = 1.2):
     """Hängende Programme dürfen uns nicht mit anhalten."""
     global _ASK
     try:
-        return _ASK.submit(fn, *a).result(1.2)
+        return _ASK.submit(fn, *a).result(timeout)
     except concurrent.futures.TimeoutError:
         _ASK = concurrent.futures.ThreadPoolExecutor(1, "live-element")
         return None
@@ -265,6 +326,45 @@ class Desk:
         h = U.GetForegroundWindow()
         got = _ask(_uia_focus)
         return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None)
+
+    def controls(self) -> dict | None:
+        """Sichtbare Knöpfe und Felder des vorderen Fensters: {"win", "token", "items": [{i, name, role, password, states, rect}], "unnamed"} – oder None."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.active()
+            got = self._ax().ask(timeout=3.0, op="list", pid=w.pid, title=w.title) if w.id and w.pid else None
+            return {**got, "win": w} if got else None
+        if WIN:
+            from .live_linux import Win
+            h = U.GetForegroundWindow()
+            got = _ask(_uia_list, h, timeout=3.0)
+            return {**got, "win": Win(h, _title(h), _program(h))} if got else None
+        return None
+
+    def control(self, listing: dict, i: int) -> dict | None:
+        """Element i aus dieser Liste direkt vor dem Klick nochmal prüfen: gleicher Name, gleiche Art, sichtbar, nichts darüber.
+        {"name", "role", "password", "x", "y"} – oder None, dann wird nicht geklickt."""
+        old = next((o for o in listing["items"] if o["i"] == i), None)
+        if old is None:
+            return None
+        if osapi.IS_LINUX:
+            from . import live_linux
+            got = self._ax().ask(op="check", token=listing["token"], i=i)
+            if not got:
+                return None
+            if not got.get("hit"):  # offene Menüs sind eigene Fenster ganz oben, die Barrierefreiheit findet sie über die Stelle nicht
+                def inside(r):
+                    return r[0] <= got["x"] < r[0] + r[2] and r[1] <= got["y"] < r[1] + r[3]
+                if "menu item" not in got["role"] or not any(w.pid == listing["win"].pid and inside(r) for w, r in live_linux.popups()):
+                    return None
+            w = live_linux.at(got["x"], got["y"])  # ein anderes Programm darüber?
+            if w.id and w.id != listing["win"].id and w.pid != listing["win"].pid:
+                return None
+        elif WIN:
+            got = _ask(_uia_check, listing["token"], i)
+        else:
+            return None
+        return got if got and got["name"] == old["name"] and got["role"] == old["role"] else None
 
     def window(self):
         if osapi.IS_LINUX:

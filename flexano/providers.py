@@ -48,6 +48,7 @@ def split_ref(ref: str) -> tuple[str, str]:
 _http: httpx.AsyncClient | None = None
 import contextvars as _cv
 EFFORT: _cv.ContextVar = _cv.ContextVar("flexano_effort", default="")  # vom Stärke-Regler gesetzt
+EFFORT: _cv.ContextVar = _cv.ContextVar("flexano_effort", default="")  # wie lange gpt-oss nachdenkt („low“ spart Tokens)
 FAST_FAIL: _cv.ContextVar = _cv.ContextVar("flexano_fast_fail", default=False)  # Gespräch: bei Limit sofort zum nächsten Modell, nicht warten
 _usage_cb = None  # wird von memory.py gesetzt
 
@@ -176,6 +177,8 @@ async def _openai_chat(conf, model, messages, tools, temperature, max_tokens) ->
         body["temperature"] = temperature
     if max_tokens:
         body["max_tokens"] = max_tokens
+    if EFFORT.get() and "gpt-oss" in model:
+        body["reasoning_effort"] = EFFORT.get()
 
     for attempt in range(4):
         try:
@@ -194,6 +197,8 @@ async def _openai_chat(conf, model, messages, tools, temperature, max_tokens) ->
         low = txt.lower()
         if r.status_code == 400 and "temperature" in low and "temperature" in body:
             body.pop("temperature"); continue
+        if r.status_code == 400 and "reasoning_effort" in low and "reasoning_effort" in body:
+            body.pop("reasoning_effort"); continue
         if r.status_code == 400 and "max_tokens" in low and "max_tokens" in body:
             body["max_completion_tokens"] = body.pop("max_tokens"); continue
         if r.status_code in (400, 404, 422) and tools and ("tool" in low or "function" in low):
