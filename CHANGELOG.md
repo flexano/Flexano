@@ -41,6 +41,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   Ausschnitt um die Stelle an und bestimmt sie genauer (Einstellung „Live-Steuerung: zweiter Blick“: auto, an, aus)
 - Sucht Flexano Ersatz für ein verschwundenes Modell, läuft die Suche im Hintergrund weiter, statt nach 45 Sekunden neu anzufangen.
   Die Live-Steuerung zeigt solange „Suche neues Modell …“; Esc stoppt weiter sofort
+- Live-Steuerung bei Limits: Flexano wartet die vom Anbieter genannte Zeit (höchstens eine Minute) und macht dann weiter, statt
+  aufzugeben. Fehler werden kurz genannt („qwen3.8-27b: Limit“) statt als rohe Meldung
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

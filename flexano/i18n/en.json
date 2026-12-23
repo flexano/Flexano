@@ -3311,5 +3311,7 @@
  "Gehört:": "Heard:",
  "Jetzt starten": "Start now",
  "Suche neues Modell …": "Looking for a new model …",
- "Suche neues Modell … · Esc = Stopp": "Looking for a new model … · Esc = stop"
+ "Suche neues Modell … · Esc = Stopp": "Looking for a new model … · Esc = stop",
+ "Kurz warten – Limit beim Anbieter ({s} s) …": "Waiting briefly – provider limit ({s} s) …",
+ "Das Bild-Modell antwortet gerade nicht ({grund}). Unter „Modelle & Keys“ kannst du ein anderes wählen.": "The image model isn't answering right now ({grund}). You can pick another one under “Models & Keys”."
 }

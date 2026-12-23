@@ -488,3 +488,46 @@ def test_zweiter_blick_nur_wenn_noetig(welt, monkeypatch):
     settings.set("live.precise", [])
     settings.set("live.refine", "aus")
     assert not lv._refine_on("groq:qwen/qwen3.8-27b")
+
+
+# ------------------------------------------------------------------ Limits beim Anbieter: warten statt aufgeben, kurze Gründe
+def test_limit_wartet_und_macht_weiter(welt, monkeypatch):
+    desk, lv, answers, seen = welt
+
+    async def limit():
+        raise providers.ProviderError("429: Rate limit reached for model `qwen/qwen3.8-27b`. Please try again in 450ms.", retryable=True)
+    answers += [limit, limit, limit, limit, {"do": [click()]}, {"done": True}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv), 10)
+    asyncio.run(go())
+    texts = [m["text"] for m in lv.log]
+    assert desk.acts == [("click", 1000, 500, "left", False)] and any(t.startswith("Kurz warten") for t in texts)
+    assert not any("429" in t for t in texts)
+
+
+def test_esc_beim_warten_auf_das_limit(welt):
+    desk, lv, answers, _ = welt
+
+    async def limit():
+        raise providers.ProviderError("429: rate limit. Please try again in 20s.", retryable=True)
+    answers += [limit] * 5
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: any(m["text"].startswith("Kurz warten") for m in lv.log))
+        t = time.time()
+        desk.escaped = True
+        await until(lambda: lv.state == "aus", 2)
+        assert time.time() - t < 0.5
+    asyncio.run(go())
+    assert not desk.acts
+
+
+def test_gruende_sind_kurz():
+    assert live.reason("groq:qwen/qwen3.8-27b", providers.ProviderError("429: {\"error\":{\"message\":\"Rate limit reached\"}}")) == "qwen3.8-27b: Limit"
+    assert live.reason("nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", providers.ProviderError('503: {"error":{"message":"content safety screening is temporarily unavailable"}}')) \
+        == "nemotron-3.5-super-vl-120b-a12b: Anbieter gestört (503)"
+    assert live.reason("x:y", asyncio.TimeoutError()) == "y: zu langsam"
+    assert live.retry_after("Please try again in 1m2.5s") == 30.0 and live.retry_after("try again in 450ms") == 0.75 and live.retry_after("nichts") == 3.0

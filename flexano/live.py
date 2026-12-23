@@ -119,6 +119,36 @@ def square(img):
     return out
 
 
+LIMIT = re.compile(r"^(429|413)\b|rate.?limit|too many requests|tokens per minute|requests per minute|\bTPM\b|\bRPM\b", re.I)
+AGAIN = re.compile(r"try again in (?:(\d+)m)?\s*([\d.]+)\s*(ms|s)\b", re.I)
+
+
+def reason(ref: str, e) -> str:
+    """Kurzer Grund statt roher Fehlermeldung: „qwen3.8-27b: Limit“."""
+    m = str(e)
+    name = ref.split(":", 1)[-1].split("/")[-1]
+    if isinstance(e, asyncio.TimeoutError) or "zeitüberschreitung" in m.lower():
+        why = "zu langsam"
+    elif LIMIT.search(m) or "quota" in m.lower():
+        why = "Limit"
+    elif re.match(r"^(5\d\d)\b", m):
+        why = f"Anbieter gestört ({m[:3]})"
+    elif re.match(r"^(401|403)\b", m):
+        why = "Key abgelehnt"
+    else:
+        why = m.split(":", 1)[0][:40] or "Fehler"
+    return f"{name}: {why}"
+
+
+def retry_after(msg: str) -> float:
+    """Wie lange laut Anbieter gewartet werden soll (Groq: „Please try again in 1.5s“). Sonst 3 Sekunden."""
+    m = AGAIN.search(msg or "")
+    if not m:
+        return 3.0
+    secs = float(m.group(2)) / (1000 if m.group(3).lower() == "ms" else 1) + 60 * int(m.group(1) or 0)
+    return min(max(secs + 0.3, 0.5), 30.0)
+
+
 def crop_around(img, x: float, y: float, side: int):
     """Quadratischer Ausschnitt um (x, y) in Bildpunkten des Bilds, am Rand nach innen geschoben. Gibt (Ausschnitt, links, oben) zurück."""
     side = min(side, img.width, img.height)
@@ -181,6 +211,7 @@ class Live:
         self.said: list[str] = []     # Ansagen des Nutzers, die letzte zählt am meisten
         self.history: list[str] = []
         self.preview, self.steps, self.started, self.model = "", 0, 0.0, ""
+        self.wait_s = 0.0  # Limit beim Anbieter: so lange warten, bevor es weitergeht
         self.shot = None  # letztes Bildschirmfoto in voller Größe (nur im Speicher, solange es läuft)
         self.task = self.watcher = self.thinking = self.pushing = None
         self.halt = self.fresh = False   # sofort anhalten / neue Ansage da
@@ -328,7 +359,7 @@ class Live:
                     self.home = self.desk.window()
                     self.desk.minimize(self.home)
                     await asyncio.sleep(0.35)
-            fails, last = 0, None
+            fails, last, waited = 0, None, 0.0
             while self.state != "aus":
                 if self.state == "pause":
                     self.wake.clear()
@@ -350,12 +381,22 @@ class Live:
                     if self.state != "aus" and (self.fresh or self.halt):
                         continue
                     raise
+                if data is None and self.wait_s and waited < 60:
+                    # Alle Modelle am Limit oder gestört, aber mindestens eins nur am Limit: warten statt aufgeben (Esc wirkt weiter)
+                    if not waited:
+                        await self.note("flexano", _t("Kurz warten – Limit beim Anbieter ({s} s) …", s=max(1, round(self.wait_s))))
+                    end = time.time() + self.wait_s
+                    waited += self.wait_s
+                    while time.time() < end:
+                        await asyncio.sleep(0.1)
+                        self._check()
+                    continue
                 if data is None:
                     fails += 1
                     if fails >= 3:
-                        return await self.stop(_t("Das KI-Modell antwortet nicht richtig ({grund}). Unter „Modelle & Keys“ kannst du ein anderes Bild-Modell wählen.", grund=conv or "?"))
+                        return await self.stop(_t("Das Bild-Modell antwortet gerade nicht ({grund}). Unter „Modelle & Keys“ kannst du ein anderes wählen.", grund=conv or "?"))
                     continue
-                fails = 0
+                fails, waited = 0, 0.0
                 if str(data.get("say") or "").strip():
                     await self.note("flexano", str(data["say"]).strip())
                 try:
@@ -402,7 +443,7 @@ class Live:
         told = "\n".join(f"- {x}" for x in self.said[:-1])
         user = ((f"Frühere Ansagen:\n{told}\n" if told else "") + f"Aktuelle Ansage (zählt am meisten): {self.said[-1]}\n"
                 + ("Bisher gemacht:\n" + "\n".join(self.history[-14:]) if self.history else "Noch nichts gemacht."))
-        err = ""
+        errs, self.wait_s = [], 0.0
         for ref in models()[:3]:
             px = pixels(ref)
             coords = (f"in Bildpunkten, das Bild ist {small.width} breit und {small.height} hoch" if px
@@ -417,11 +458,14 @@ class Live:
                 providers.FAST_FAIL.reset(tok)
             try:
                 rep = await self._answer(self.thinking)
-            except asyncio.TimeoutError:
-                err = f"{ref} braucht zu lange."
+            except asyncio.TimeoutError as e:
+                errs.append(reason(ref, e))
                 continue
             except ProviderError as e:
-                err = str(e)[:160]
+                errs.append(reason(ref, e))
+                if LIMIT.search(str(e)):
+                    w = retry_after(str(e))
+                    self.wait_s = min(self.wait_s, w) if self.wait_s else w
                 continue
             finally:
                 self.thinking = None
@@ -442,8 +486,8 @@ class Live:
                         raise ValueError("Stelle liegt außerhalb des Bildschirms")
                     return left + min(w - 2, round(x * w)), top + min(h - 2, round(y * h))
                 return found[0], conv
-            err = f"{ref} hat kein JSON geliefert."
-        return None, err
+            errs.append(f"{ref.split(':', 1)[-1].split('/')[-1]}: kein JSON")
+        return None, " · ".join(errs)
 
     def _refine_on(self, ref: str) -> bool:
         mode = settings.get("live.refine") or "auto"
