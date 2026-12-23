@@ -36,7 +36,7 @@ async function loadVoice() {
     + `<option disabled>── ${t("Weitere Anbieter: Key unter Sprach-Anbieter eintragen")} ──</option>`;
   $("vStt").innerHTML = VOPT.stt.map((te) => `<option value="${te.id}" ${te.id === (v.stt || "cloud") ? "selected" : ""} ${te.ready ? "" : "disabled"}>${te.label}${te.ready ? "" : " – " + t("nicht installiert")}</option>`).join("");
   fillVoices(); $("vRate").value = v.rate || "+0%"; $("vWake").value = (v.wake_words || []).join(", "); $("vSens").value = v.sensitivity ?? 0.5; $("vSensV").textContent = v.sensitivity ?? 0.5;
-  $("vFollow").value = v.followup_seconds ?? 8; $("vSpeakChat").checked = v.speak_answers !== false; $("vBarge").checked = v.barge_in !== false; drawBargeMode(); drawSpeaker(); drawSpeech();
+  $("vFollow").value = v.followup_seconds ?? 8; $("vMicOff").value = v.mic_off_minutes ?? 10; $("vSpeakChat").checked = v.speak_answers !== false; $("vBarge").checked = v.barge_in !== false; drawBargeMode(); drawSpeaker(); drawSpeech();
   $("wakeWords").textContent = t("Weckwörter:") + " " + VOPT.wake_names.slice(0, 4).join(", ");
   drawVoiceAccess();
   const inst = VOPT.installed, st = VOPT.install_state || {};
@@ -110,6 +110,37 @@ function wavFrom(chunks, rate) {
   dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, n * 2, true);
   new Int16Array(buf, 44).set(pcm); return new Blob([buf], { type: "audio/wav" });
 }
+// ---- Mikrofon an? Immer deutlich zeigen: rote Leiste auf jeder Seite, Fenstertitel und (am PC) ein Schild auf dem Bildschirm.
+// Getaktet vom Ton selbst: Zeitgeber bremst der Browser, sobald das Fenster minimiert ist.
+const MICID = Math.random().toString(36).slice(2);
+let MICSEEN = 0, MICTICK = 0, MICBEAT = 0, MICSHOWN = "", MICTITLE = "";
+function micWhere() { return LVMICS ? t("Live-Steuerung") : CMIC ? t("Chat") : !VSTREAM ? "" : CALLMODE ? t("Anruf") : VTALK || !WAKE ? t("Sprechen") : t("wartet auf „{name}“", { name: (VOPT?.wake_names || ["Flexano"])[0] }); }
+function micLimit() { return Math.min(120, Math.max(1, +get("voice.mic_off_minutes") || 10)); }
+function micHeard() { MICSEEN = Date.now(); }  // etwas Gesprochenes erkannt (Geräusche zählen nicht)
+function micUi() {
+  const w = micWhere(), wake = VSTREAM && WAKE && !VTALK && !CALLMODE && !LVMICS && !CMIC;
+  if (w && !MICSHOWN) { MICSEEN = Date.now(); MICTITLE = document.title; }
+  if (!!w !== !!MICSHOWN) { MICBEAT = Date.now(); api("POST", "/api/mic", { id: MICID, on: !!w }).catch(() => {}); }
+  if (!w && MICSHOWN) document.title = MICTITLE;
+  MICSHOWN = w; $("micBar").classList.toggle("on", !!w); if (!w) return;
+  document.title = "🔴 " + t("Mikrofon ist an") + " – Flexano";
+  const left = Math.max(1, Math.ceil((MICSEEN + micLimit() * 60000 - Date.now()) / 60000));
+  $("micBarT").textContent = w + (wake ? "" : " · " + t("ohne Sprache aus in {n} Min.", { n: left }));
+}
+function micTick() {
+  const now = Date.now(); if (now - MICTICK < 1000) return; MICTICK = now;
+  micUi(); if (!MICSHOWN) return;
+  if (now - MICBEAT > 4000) { MICBEAT = now; api("POST", "/api/mic", { id: MICID, on: true }).catch(() => {}); }
+  if (WAKE && VSTREAM && !VTALK && !CALLMODE && !LVMICS && !CMIC) return;  // Weckwort: soll dauerhaft zuhören
+  if (now - MICSEEN > micLimit() * 60000) { const n = micLimit(), wake = WAKE; micAllOff(wake); toast(t("Mikrofon aus: {n} Minuten nichts gehört.", { n }), 8000); }
+}
+/** Alle Mikrofone aus. keepWake: das Weckwort-Zuhören bleibt an. */
+function micAllOff(keepWake) {
+  lvMicOff(); chatMicOff();
+  if (CALLMODE) hangUp(); else if (keepWake && WAKE) { VTALK = false; voiceBadge(); if (!RUN_ACTIVE && !VSPEAKING) vState("listen", t("Höre zu …"), wakeHint()); } else if (VSTREAM || VTALK) voiceEnd();
+  micUi();
+}
+addEventListener("pagehide", () => { if (MICSHOWN) navigator.sendBeacon("/api/mic", new Blob([JSON.stringify({ id: MICID, on: false })], { type: "application/json" })); });
 /** Hört durchgehend zu und gibt jeden gesprochenen Abschnitt als WAV weiter, sobald kurz Ruhe ist (Live-Steuerung und Chat).
  *  Läuft im Takt des Tons, nicht über einen Timer: Der würde bei minimiertem Fenster vom Browser gebremst und Sätze verpassen. */
 function listenOn(stream, { pause = 0.55, max = 15, onChunk, onLevel }) {
@@ -118,6 +149,7 @@ function listenOn(stream, { pause = 0.55, max = 15, onChunk, onLevel }) {
   let pre = [], buf = [], loudS = 0, still = 0, len = 0, min = 1;
   const cut = (use) => { const chunks = buf; buf = []; pre = []; L.talking = false; if (use && loudS >= 0.2) onChunk(wavFrom(chunks, ac.sampleRate)); };
   proc.onaudioprocess = (e) => {
+    micTick();
     const d = new Float32Array(e.inputBuffer.getChannelData(0)), dt = d.length / ac.sampleRate; let s = 0; for (const x of d) s += x * x;
     const rms = Math.sqrt(s / d.length), loud = !VSPEAKING && rms > Math.max(0.012, L.noise * 3);  // was Flexano selbst vorliest, zählt nicht
     if (!loud) L.noise = L.noise * 0.97 + Math.min(rms, 0.05) * 0.03;
@@ -149,7 +181,9 @@ async function micOn() {
   VCTX = new AudioContext(); const src = VCTX.createMediaStreamSource(VSTREAM);
   VPROC = VCTX.createScriptProcessor(2048, 1, 1); src.connect(VPROC); VPROC.connect(VCTX.destination);
   let pre = [];
+  micUi();
   VPROC.onaudioprocess = (e) => {
+    micTick();
     if (VBUSY && VMODE !== "answer") return;  // gerade beim Verstehen
     const barge = (VOPT?.settings || {}).barge_in !== false, check = (VOPT?.settings || {}).barge_check === "pruefen" || !!(VOPT?.settings || {}).speaker_lock;
     const busy = VSPEAKING || RUN_ACTIVE;  // Flexano spricht oder arbeitet
@@ -204,7 +238,7 @@ function duck(on) { try { if (VAUDIO) VAUDIO.volume = on ? 0.2 : 1; } catch (e) 
 async function hearText(chunks, rate) {
   VBUSY = true; let text = "";
   VNOTYOU = false;
-  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "einwurf.wav"); const r = await api("POST", "/api/voice/hear?mode=direct", fd); VNOTYOU = !!r.not_you; text = (r.text || "").trim(); } catch (e) {}
+  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "einwurf.wav"); const r = await api("POST", "/api/voice/hear?mode=direct", fd); VNOTYOU = !!r.not_you; text = (r.text || "").trim(); if (text) micHeard(); } catch (e) {}
   VBUSY = false; return text;
 }
 function backToWork() { if (RUN_ACTIVE) vState("think", t("Denke nach …"), ""); else if (VSPEAKING) vState("speak", t("Spreche …"), t("Du kannst mich jederzeit unterbrechen")); }
@@ -213,9 +247,9 @@ async function maybeMeant(chunks, rate) {
   const text = await hearText(chunks, rate);
   if (VNOTYOU) { duck(false); backToWork(); $("voiceHint").textContent = t("Andere Stimme – ignoriert"); return; }
   if (!text) { duck(false); return backToWork(); }
-  const card = document.querySelector('#voiceLog .approval[id^="vap-"]');
+  const card = document.querySelector('.approval[id^="vap-"]');
   let r = { to_me: true, command: text };
-  if ((VOPT?.settings || {}).barge_check === "pruefen" && !(card && (YES.test(text) || NO.test(text) || ALWAYS.test(text)))) {
+  if ((VOPT?.settings || {}).barge_check === "pruefen" && !(card && (YESONLY.test(text) || NO.test(text)))) {
     try { r = await api("POST", "/api/voice/addressed", { text, said: VSPEAKING ? VSAYING : "", question: VLASTQ, working: RUN_ACTIVE }); } catch (e) {}
   }
   duck(false);
@@ -237,12 +271,10 @@ async function interject(chunks, rate) {
   return interjectText(text);
 }
 async function interjectText(text) {
-  // Wartet gerade eine Erlaubnis? Dann ist „ja/nein/immer“ die Antwort darauf
-  const card = document.querySelector('#voiceLog .approval[id^="vap-"]');
-  if (card && (YES.test(text) || NO.test(text) || ALWAYS.test(text))) {
-    const id = card.id.slice(4); vLog("u", text);
-    return vAnswer(id, !NO.test(text) || ALWAYS.test(text), ALWAYS.test(text), text);
-  }
+  // Wartet gerade eine Erlaubnis? „Nein“ gilt gesprochen, „Ja“ nie: Sonst könnte ein Video im Hintergrund etwas erlauben.
+  const card = document.querySelector('.approval[id^="vap-"]');
+  if (card && NO.test(text)) { vLog("u", text); return vAnswer(card.id.slice(4), false, false, text); }
+  if (card && YESONLY.test(text)) { vLog("u", text); toast(t("Zum Erlauben bitte den Knopf drücken.")); return say(t("Zum Erlauben bitte den Knopf drücken.")); }
   vLog("u", text);
   if (STOPWORDS.test(text)) return voiceStopRun();
   const r = await api("POST", "/api/chat/steer", { session_id: VSID, message: text }).catch(() => ({ ok: false }));
@@ -256,13 +288,13 @@ async function voiceStopRun() {
   try { RUN_ABORT?.abort(); } catch (e) {}
   VPENDING = []; vLog("a", t("Okay, abgebrochen.")); await say(t("Okay, abgebrochen."));
 }
-function micOff() { try { VPROC?.disconnect(); VCTX?.close(); VSTREAM?.getTracks().forEach((t) => t.stop()); } catch (e) {} VSTREAM = null; VCTX = null; VPROC = null; VREC = false; }
+function micOff() { try { VPROC?.disconnect(); VCTX?.close(); VSTREAM?.getTracks().forEach((t) => t.stop()); } catch (e) {} VSTREAM = null; VCTX = null; VPROC = null; VREC = false; micUi(); }
 function wakeHint() { return t("Sag „{name}, …“", { name: (VOPT?.wake_names || ["Flexano"])[0] }); }
 async function utterance(chunks, rate, forceDirect = false) {
   const direct = forceDirect || VTALK || VMODE === "direct" || VMODE === "follow" || (VMODE === "hear" && Date.now() < VFOLLOW);
   VBUSY = true; vState("think", t("Verstehe …"), "");
   let r = null;
-  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "sprache.wav"); r = await api("POST", "/api/voice/hear?mode=" + (direct ? "direct" : "wake"), fd); VFAILS = 0; }
+  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "sprache.wav"); r = await api("POST", "/api/voice/hear?mode=" + (direct ? "direct" : "wake"), fd); VFAILS = 0; if (r.text?.trim() && !r.not_you) micHeard(); }
   catch (e) { VFAILS++; toast(t("Sprache:") + " " + e.message); }
   VBUSY = false;
   if (VTALK && VFAILS >= 3) { VFAILS = 0; toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); return voiceEnd(); }
@@ -311,7 +343,7 @@ async function ask(text) {
 function drawVoiceAccess() {
   const lv = get("access.level") || "nachfragen";
   $("vAccess").innerHTML = `<div class="seg" style="flex-wrap:wrap">${["nachfragen", "ohne_loeschen", "klug", "voll", "nur_lesen"].map((k) => `<button class="${k === lv ? "on" : ""}" onclick="setSetting('access.level','${k}').then(drawVoiceAccess)">${ic(LEVEL_ACC[k][1], "ic sm")} ${LEVEL_ACC[k][0]}</button>`).join("")}</div>
-    <p class="small muted" style="margin:8px 0 0">${LEVEL_ACC[lv][2]}${lv === "nachfragen" || lv === "klug" ? " " + t("Beim Sprechen fragt Flexano per Stimme – antworte einfach mit „ja“, „nein“ oder „immer“.") : ""}</p>
+    <p class="small muted" style="margin:8px 0 0">${LEVEL_ACC[lv][2]}${lv === "nachfragen" || lv === "klug" ? " " + t("Beim Sprechen fragt Flexano per Stimme. Erlauben geht nur mit dem Knopf, „Nein“ auch gesprochen.") : ""}</p>
     ${get("access.scope") === "ganzer_pc" && lv === "voll" ? `<p class="small" style="margin:6px 0 0">${ic("zap", "ic sm")} <b>${t("Volle Kontrolle ist an.")}</b></p>` : `<button class="btn sm" style="margin-top:8px" onclick="accPreset(true)">${ic("zap", "ic sm")} ${t("Volle Kontrolle einschalten")}</button>`}`;
 }
 // ---- Ja/Nein und Rückfragen per Stimme
@@ -321,27 +353,26 @@ function hearOnce(ms = 12000) {
     try { await micOn(); } catch (e) { return res(""); }
     const prev = VMODE; let done = false;
     const finish = (tx) => { if (done) return; done = true; ANSWER_CB = null; vState(prev === "answer" ? "think" : prev, t("Denke nach …"), ""); res(tx); };
-    vState("answer", t("Ich höre …"), t("Sag ja, nein oder immer"));
+    vState("answer", t("Ich höre …"), "");
     ANSWER_CB = async (chunks, rate) => {
-      try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "antwort.wav"); const r = await api("POST", "/api/voice/hear?mode=direct", fd); finish(r.text || ""); } catch (e) { finish(""); }
+      try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "antwort.wav"); const r = await api("POST", "/api/voice/hear?mode=direct", fd); if (r.text?.trim()) micHeard(); finish(r.text || ""); } catch (e) { finish(""); }
     };
     setTimeout(() => finish(""), ms);
   });
 }
-const YES = /\b(ja|jawohl|ok(ay)?|mach( das)?|erlaub|klar|gerne|sicher|los|passt|yes)\b/i, NO = /\b(nein|nö|nicht|stopp|abbrechen|lass( es)?|no)\b/i, ALWAYS = /\b(immer|jedes mal|dauerhaft)\b/i;
+const YESONLY = /^\W*((ja|jawohl|ok(ay)?|mach( das)?|erlaub(en|t)?|klar|gerne|sicher|los|passt|yes|immer|bitte)\W*)+$/i, NO = /\b(nein|nö|nicht|stopp|abbrechen|lass( es)?|no)\b/i;
 async function voiceApproval(ev) {
   const short = String(ev.reason || ev.tool).split("\n")[0].slice(0, 140);
-  $("voiceLog").insertAdjacentHTML("beforeend", `<div class="approval" id="vap-${ev.id}" style="text-align:left"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das?")}</b><div class="small" style="margin:4px 0">${esc(short)}</div>
+  const box = CALLMODE ? document.querySelector("#callBox .callcard") : $("voiceLog");  // im Anruf liegt das Anruf-Fenster über allem
+  box.insertAdjacentHTML("beforeend", `<div class="approval" id="vap-${ev.id}" style="text-align:left"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das?")}</b><div class="small" style="margin:4px 0">${esc(short)}</div>
     <div class="row"><button class="btn pri sm" onclick="vAnswer('${ev.id}',true)">${t("Erlauben")}</button><button class="btn sm" onclick="vAnswer('${ev.id}',true,true)">${t("Immer erlauben")}</button><button class="btn sm bad" onclick="vAnswer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`);
-  $("voiceLog").scrollTop = 1e9; document.querySelector("#qDock #ap-" + ev.id)?.remove();
-  vState("speak", t("Frage …"), ""); await say(t("Darf ich das machen? {text}. Sag ja, nein oder immer.", { text: plain(short) }));
+  $("voiceLog").scrollTop = 1e9; if (CALLMODE || $("p-voice").classList.contains("on")) document.querySelector("#qDock #ap-" + ev.id)?.remove();
+  vState("speak", t("Frage …"), t("Erlauben geht nur mit dem Knopf")); await say(t("Darf ich das machen? {text}. Zum Erlauben drück bitte den Knopf. Nein kannst du auch sagen.", { text: plain(short) }));
   if (!$("vap-" + ev.id)) return;  // schon per Knopf beantwortet
   const heard = await hearOnce(15000);
   if (!$("vap-" + ev.id)) return;
-  if (ALWAYS.test(heard)) return vAnswer(ev.id, true, true, heard);
   if (NO.test(heard)) return vAnswer(ev.id, false, false, heard);
-  if (YES.test(heard)) return vAnswer(ev.id, true, false, heard);
-  await say(t("Ich habe dich nicht verstanden. Tipp einfach auf einen der Knöpfe."));
+  if (heard) await say(t("Zum Erlauben bitte den Knopf drücken."));
 }
 async function vAnswer(id, ok, always = false, heard = "") {
   try { await api("POST", "/api/approvals/" + id, { ok, always }); } catch (e) {}

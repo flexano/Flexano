@@ -97,15 +97,15 @@ async function lvMic() {
         if (LVMICS !== m) return;
         let r; try { r = await api("POST", "/api/transcribe", fd); m.fails = 0; }
         catch (e) { if (++m.fails >= 3 && LVMICS === m) { lvMicOff(); toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); } return; }
-        if (LVMICS === m) await lvTell(r.text, true);
+        if (LVMICS === m && r.text?.trim()) { micHeard(); await lvTell(r.text, true); }
       }).catch(() => {}).finally(() => m.busy--);
     } });
     stream.getAudioTracks()[0].onended = () => { if (LVMICS === m) { lvMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };
-    $("lvMic").classList.add("on"); $("lvMic").title = t("Mikrofon ist an – klicken schaltet es aus"); lvBadge();
+    $("lvMic").classList.add("on"); $("lvMic").title = t("Mikrofon ist an – klicken schaltet es aus"); lvBadge(); micUi();
   } catch (e) { toast(t("Kein Mikrofon-Zugriff:") + " " + e.message); }
 }
 function lvMicOff() {
   const m = LVMICS; LVMICS = null; if (!m) return;
-  m.ear.stop(false); $("lvMic").classList.remove("on", "hear"); $("lvMic").title = t("Mikrofon an/aus"); lvBadge();
+  m.ear.stop(false); $("lvMic").classList.remove("on", "hear"); $("lvMic").title = t("Mikrofon an/aus"); lvBadge(); micUi();
 }
 function lvBadge() { $("cntLive")?.classList.toggle("hide", LV.state === "aus" && !LVMICS); }

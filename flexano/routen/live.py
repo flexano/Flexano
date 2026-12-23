@@ -4,8 +4,8 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
-from .. import extras, live
-from ..server import HTTPException, _t, app
+from .. import extras, live, micanzeige
+from ..server import HTTPException, Request, _t, app
 
 
 def _on():
@@ -79,3 +79,11 @@ async def live_resume():
 async def live_stop():
     await live.get().stop()
     return live.get().public()
+
+
+@app.post("/api/mic")
+async def mic_state(request: Request, body: dict):
+    """Das Dashboard meldet, dass sein Mikrofon läuft → rotes Schild auf dem Bildschirm (nur für Fenster auf diesem PC, nicht fürs Handy)."""
+    if request.client and request.client.host in ("127.0.0.1", "::1") and not any(h in request.headers for h in ("x-forwarded-for", "cf-connecting-ip", "forwarded")):
+        await micanzeige.report(str(body.get("id") or "?")[:40], bool(body.get("on")))
+    return {"ok": True}

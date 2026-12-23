@@ -53,6 +53,14 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   hintereinander aus, geht das Mikrofon aus
 - Aufträge wie „Schalte die Untertitel ein“ wurden als Erkennungsfehler verworfen. Endete ein Live-Auftrag ohne einen Klick, blieb
   das Flexano-Fenster minimiert
+- „Programm öffnen“: Die Live-Steuerung startet Programme direkt aus dem Startmenü, ohne Zielen. Nur installierte Programme, keine
+  Befehle oder Zusätze. Terminals, Systemverwaltung und Programme, die du nicht selbst genannt hast, nur nach Klick auf „Erlauben“;
+  passen mehrere, fragt Flexano nach. **Unter Windows noch ungetestet**
+- Mikrofon an ist immer zu sehen: rote Leiste auf jeder Seite, Fenstertitel und ein Schild oben auf dem Bildschirm (Linux mit X11;
+  unter Windows noch ungetestet). Nach 10 Minuten ohne Sprache geht es aus, einstellbar unter „Sprechen“. Das Weckwort bleibt an
+- Gesprochenes „Ja“ oder „Immer“ erlaubt nirgends mehr etwas, auch nicht unter „Sprechen“, im Anruf oder als Sprachnachricht
+- Zweiter Blick wartet kurze Limits ab. Ein Tageslimit wird genannt, statt darauf zu warten. Eine Pause oder neue Ansage während des
+  Wartens bricht den Auftrag nicht mehr ab
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

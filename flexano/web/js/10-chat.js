@@ -165,17 +165,19 @@ async function toggleMic(cancel) {
         catch (e) { if (++m.fails >= 3 && CMIC === m) { chatMicOff(); toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); } return; }
         finally { inputHint(t("Schreib Flexano eine Nachricht …"), t("Nachricht an Flexano …")); }
         const text = (r.text || "").trim(); if (!text || m.drop) return;
+        micHeard();
         $("input").value = ($("input").value + " " + text).trim(); $("input").dispatchEvent(new Event("input"));
         if (get("chat.voice_autosend")) send(); else $("input").focus();  // nicht warten: weiterreden geht auch, während Flexano antwortet
       }).catch(() => {});
     } });
+    micUi();
     stream.getAudioTracks()[0].onended = () => { if (CMIC === m) { chatMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };
   } catch (e) { toast(t("Kein Mikrofon-Zugriff:") + " " + e.message); }
 }
 function chatMicOff(keepLast = false) {
   const m = CMIC; CMIC = null; if (!m) return;
   m.drop = !keepLast; m.ear.stop(keepLast);
-  $("recBar").classList.remove("on"); $("micBtn").classList.remove("on"); $("micBtn").innerHTML = ic("mic");
+  $("recBar").classList.remove("on"); $("micBtn").classList.remove("on"); $("micBtn").innerHTML = ic("mic"); micUi();
 }
 function exportChat() {
   if (!CHATLOG.length) return toast(t("Noch nichts zum Exportieren."));

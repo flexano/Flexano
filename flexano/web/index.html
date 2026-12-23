@@ -453,6 +453,11 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .composer .hint{font-size:11.5px;color:var(--muted);padding:6px 6px 0}
 .rec{display:none;align-items:center;gap:10px;padding:6px 10px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);font-size:12.5px;font-weight:650}
 .rec.on{display:inline-flex}
+#micBar{display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:10001;align-items:center;gap:9px;padding:6px 6px 6px 14px;border-radius:999px;background:#c81e2d;color:#fff;font-size:13px;box-shadow:0 4px 18px #0006;white-space:nowrap;max-width:calc(100vw - 16px)}
+#micBar.on{display:flex}#micBar .dotr{flex:none;width:10px;height:10px;border-radius:50%;background:#fff;animation:pulse 1s infinite}#micBarT{overflow:hidden;text-overflow:ellipsis;opacity:.92}
+#micBar button{flex:none;border:0;border-radius:999px;padding:5px 12px;background:#fff;color:#a01522;font:inherit;font-weight:700;cursor:pointer}
+body:has(#micBar.on) .page.on:not(#p-chat){margin-top:48px}body:has(#micBar.on) #p-chat.on{height:calc(100vh - 54px);margin-top:54px}body:has(#micBar.on) #p-chat .chat{height:calc(100vh - 54px)}
+@media(max-width:900px){#micBar{top:58px}body:has(#micBar.on) #p-chat.on{margin-top:50px}body:has(#micBar.on) #p-chat.on,body:has(#micBar.on) #p-chat .chat{height:calc(100dvh - 104px)!important}}@media(prefers-reduced-motion:reduce){#micBar .dotr{animation:none}}
 @media(max-width:700px){.rec.on~.pill,.rec.on~div .pill{display:none}}/* Handy: Senden muss erreichbar bleiben */
 .rec .dotr{width:9px;height:9px;border-radius:50%;background:var(--bad);animation:pulse 1s infinite}
 .rec .wave{display:flex;gap:2px;align-items:center;height:16px}.rec .wave i{width:3px;border-radius:2px;background:var(--bad);height:4px;transition:height .08s}
@@ -1766,6 +1771,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
       <label class="f"><span>Weckwörter (mit Komma)</span><input type="text" id="vWake" onchange="voiceSet('wake_words',this.value.split(',').map(x=>x.trim()).filter(Boolean))"></label>
       <label class="f"><span>Empfindlichkeit Weckwort: <b id="vSensV"></b></span><input type="range" id="vSens" min="0" max="1" step="0.1" oninput="$('vSensV').textContent=this.value" onchange="voiceSet('sensitivity',+this.value)"></label>
       <label class="f"><span>Nach der Antwort ohne Weckwort weiterreden (Sekunden)</span><input type="number" id="vFollow" min="0" max="60" onchange="voiceSet('followup_seconds',+this.value)"></label>
+      <label class="f"><span>Mikrofon ausschalten nach (Minuten ohne Sprache)</span><input type="number" id="vMicOff" min="1" max="120" onchange="this.value=Math.min(120,Math.max(1,+this.value||10));voiceSet('mic_off_minutes',+this.value)"></label>
       <label class="row" style="margin:8px 0"><span class="switch"><input type="checkbox" id="vSpeakChat" onchange="voiceSet('speak_answers',this.checked)"><i></i></span> <b style="font-size:13px">Antworten vorlesen</b></label>
       <label class="row" style="margin:8px 0;align-items:flex-start"><span class="switch"><input type="checkbox" id="vBarge" onchange="voiceSet('barge_in',this.checked).then(drawBargeMode)"><i></i></span> <span style="flex:1;min-width:0"><b style="font-size:13px">Dazwischenreden erlaubt</b><br><small class="muted">Redest du dazwischen, verstummt Flexano sofort. Während es arbeitet, wird deine Ergänzung gleich eingebaut. „Stopp“ bricht ab.</small></span></label>
       <div id="vBargeMode" style="margin:2px 0 12px 48px">
@@ -1916,6 +1922,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 </div>
 <div class="palette" id="palette" onclick="if(event.target===this)closePalette()"><div class="box"><input type="text" id="palIn" placeholder="Seite oder Befehl suchen …" oninput="renderPalette()" onkeydown="palKey(event)"><div class="items" id="palItems"></div></div></div>
 <div id="qDock"></div>
+<div id="micBar" role="status"><span class="dotr"></span><b>Mikrofon ist an</b><span id="micBarT"></span><button onclick="micAllOff()">Ausschalten</button></div>
 <div class="toast" id="toast"></div>
 <script src="/web/app.js"></script>
 </body>

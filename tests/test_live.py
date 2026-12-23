@@ -666,3 +666,58 @@ def test_fenster_kommt_auch_ohne_klick_zurueck(welt, monkeypatch):
         await until(lambda: ended(lv))
     asyncio.run(go())
     assert front == [77] and lv.home is None
+
+
+@pytest.mark.parametrize("was", ["maus", "ansage"])
+def test_pause_oder_ansage_beim_warten_auf_das_limit_bricht_nicht_ab(welt, was):
+    desk, lv, answers, seen = welt
+
+    async def limit():
+        raise providers.ProviderError("429: rate limit. Please try again in 20s.", retryable=True)
+    answers += [limit, {"done": True}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: any(m["text"].startswith("Kurz warten") for m in lv.log))
+        if was == "maus":
+            desk.moved = True
+            await until(lambda: lv.state == "pause")
+            await asyncio.sleep(0.3)
+            assert lv.state == "pause"  # früher: „Es ging nicht weiter:“
+            desk.moved = False
+            await lv.resume()
+        else:
+            await lv.say("Nimm das andere")
+        await until(lambda: ended(lv), 3)
+    asyncio.run(go())
+    assert lv.log[-1]["text"] == "Fertig." and len(seen) == 2
+
+
+def test_zweiter_blick_wartet_kurzes_limit_ab(welt):
+    desk, lv, answers, _ = welt
+    settings.set("live.refine", "an")
+
+    async def limit():
+        raise providers.ProviderError("429: rate limit (TPM). Please try again in 300ms.", retryable=True)
+    answers += [{"do": [click("Speichern")]}, limit, {"x": 750, "y": 500}, {"done": True}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert desk.acts == [("click", 1250, 500, "left", False)]
+
+
+def test_tageslimit_wartet_nicht_sinnlos(welt):
+    desk, lv, answers, _ = welt
+
+    async def daily():
+        raise providers.ProviderError("429: Rate limit reached on tokens per day (TPD): Limit 200000, Used 199373. Please try again in 11m14.2s.", retryable=True)
+    answers += [daily] * 5
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv), 5)
+    asyncio.run(go())
+    texts = [m["text"] for m in lv.log]
+    assert "Tageslimit erreicht, etwas frei in 11 Min." in texts[-1] and not any(t.startswith("Kurz warten") for t in texts)

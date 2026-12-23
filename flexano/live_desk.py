@@ -499,7 +499,7 @@ class Overlay:
         left, top, w, h = area
         if not w or not h:
             return
-        r, g, b, a = draw((w, h), status, marks).split()
+        r, g, b, a = (draw((w, h), status, marks) if isinstance(status, str) else status).split()  # status: Text oder fertiges Bild
         data = Image.merge("RGBA", (ImageChops.multiply(b, a), ImageChops.multiply(g, a), ImageChops.multiply(r, a), a)).tobytes()
 
         class BI(ctypes.Structure):

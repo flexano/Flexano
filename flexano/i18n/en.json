@@ -3318,5 +3318,18 @@
  "Das Mikrofon ist weg – abgesteckt?": "The microphone is gone – unplugged?",
  "Rede einfach weiter – nochmal antippen beendet das Gespräch": "Just keep talking – tap again to end the conversation",
  "Rede einfach – ich höre zu, bis du nochmal antippst": "Just talk – I'll listen until you tap again",
- "Mikrofon ist an – klicken schaltet es aus": "Microphone is on – click to turn it off"
+ "Mikrofon ist an – klicken schaltet es aus": "Microphone is on – click to turn it off",
+ "Mikrofon ist an": "Microphone is on",
+ "Anruf": "Call",
+ "wartet auf „{name}“": "waiting for “{name}”",
+ "ohne Sprache aus in {n} Min.": "off in {n} min without speech",
+ "Mikrofon aus: {n} Minuten nichts gehört.": "Microphone off: heard nothing for {n} minutes.",
+ "Beim Sprechen fragt Flexano per Stimme. Erlauben geht nur mit dem Knopf, „Nein“ auch gesprochen.": "When talking, Flexano asks out loud. You can only allow with the button; “No” also works by voice.",
+ "Erlauben geht nur mit dem Knopf": "Allowing only works with the button",
+ "Darf ich das machen? {text}. Zum Erlauben drück bitte den Knopf. Nein kannst du auch sagen.": "May I do this? {text}. To allow it, please press the button. You can also say no.",
+ "Mikrofon ausschalten nach (Minuten ohne Sprache)": "Turn microphone off after (minutes without speech)",
+ "Hört Flexano so lange nichts Gesprochenes, geht das Mikrofon von selbst aus (1 bis 120). Das Weckwort-Zuhören bleibt an, bis du es ausschaltest.": "If Flexano hears no speech for this long, the microphone turns itself off (1 to 120). Wake word listening stays on until you turn it off.",
+ "Welches Programm meinst du: {namen}?": "Which program do you mean: {namen}?",
+ "Flexano: Mikrofon ist an": "Flexano: microphone is on",
+ "Zum Erlauben bitte „ja“ tippen – gesprochen zählt es nicht.": "To allow this, please type “yes” – saying it doesn't count."
 }

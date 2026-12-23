@@ -96,6 +96,9 @@ async def handle(ch: str, chat: str, user: str, name: str, text: str, reply, ima
     t = (text or "").strip()
     low = t.lower()
     if key in _waiting and low in ("ja", "j", "yes", "ok", "immer", "always", "nein", "n", "no"):
+        if spoke and low not in ("nein", "n", "no"):  # Gesprochenes erlaubt nie etwas
+            await reply(_t("Zum Erlauben bitte „ja“ tippen – gesprochen zählt es nicht."))
+            return
         aid = _waiting.pop(key)
         ok = low not in ("nein", "n", "no")
         resolve_approval(aid, ok, low in ("immer", "always"))
