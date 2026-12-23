@@ -313,3 +313,66 @@ def test_ausgeschaltet_geht_nichts():
 def test_zeichnung_ist_durchsichtig():
     im = draw((800, 450), "Flexano steuert", [{"x": 400, "y": 300, "text": "Hier klicken"}])
     assert im.mode == "RGBA" and im.getpixel((200, 200))[3] == 0 and im.getpixel((1, 200))[3] > 100
+
+
+# ------------------------------------------------------------------ Linux: Fenster vom X-Server, Knopfnamen über AT-SPI
+def lx(name="", window="Fenster", program="", password=False, wm_class=""):
+    return Element(name, window, program, password, True, wm_class)
+
+
+def test_linux_terminals_dateimanager_und_passwortprogramme(welt):
+    _, lv, _, _ = welt
+    for el in (lx(window="fh@laptop: ~", program="gnome-terminal-server", wm_class="gnome-terminal-server gnome-terminal"),
+               lx(window="~", program="python3", wm_class="terminator terminator"),  # Programmname verrät nichts, Fensterklasse schon
+               lx(window="~", program="kitty", wm_class="kitty kitty")):
+        assert lv._risk_keys("type", "ls", {}, el).startswith("In ")
+    assert lv._risk_keys("key", "delete", {}, lx("Urlaub.jpg", "Bilder", "nemo", wm_class="nemo nemo"))
+    assert not lv._risk_keys("type", "Hallo", {}, lx("Text", "Unbenannt – Texteditor", "xed", wm_class="xed xed"))
+    for el in (lx(window="Authentifizierung", program="polkit-gnome-authentication-agent-1"),
+               lx(window="Entsperren", program="gcr-prompter", wm_class="gcr-prompter gcr-prompter"),
+               lx(window="Anmelden", program="chrome", password=True)):
+        assert live.secret(el)
+    assert not live.secret(lx(window="Editor", program="xed"))
+
+
+def test_linux_eigenes_fenster_an_der_fensterklasse(welt):
+    """Das Dashboard im eigenen Programm-Fenster hat die Klasse „Flexano“ – auch wenn der Titel gerade anders lautet."""
+    desk, lv, answers, seen = welt
+    desk.at = lx("Erlauben", "Freigaben", "chrome", wm_class="127.0.0.1__ flexano")
+    desk.front = lx("", "Freigaben", "chrome", wm_class="127.0.0.1__ flexano")
+    answers += [{"do": [click("Erlauben"), {"a": "type", "text": "ja", "target": "Feld"}]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts and seen[1][1]["content"].count("Flexano-Fenster") == 2
+    assert live.own(lx(window="Flexano – Google Chrome", program="chrome")) and not live.own(lx(window="Meine Flexano-Notizen", program="xed"))
+
+
+def test_linux_hilfsprozess_haengt_nicht_mit(tmp_path, monkeypatch):
+    """Antwortet AT-SPI nicht (hängendes Programm), gibt es nach kurzer Zeit „unbekannt“ und beim nächsten Mal einen frischen Hilfsprozess."""
+    import sys
+
+    from flexano import live_linux
+    slow = tmp_path / "langsam.py"
+    slow.write_text("import json, sys, time\nprint(json.dumps({'id': 0, 'ok': True, 'ready': True}), flush=True)\n"
+                    "for line in sys.stdin:\n    req = json.loads(line)\n    if req['op'] == 'at': time.sleep(30)\n"
+                    "    print(json.dumps({'id': req['id'], 'ok': True, 'name': 'Senden', 'password': False}), flush=True)\n")
+    monkeypatch.setattr(live_linux, "HELPER", slow)
+    monkeypatch.setattr(live_linux, "_python_with_gi", lambda: sys.executable)
+    ax = live_linux.Atspi()
+    try:
+        t = time.time()
+        assert ax.ask(op="at", x=1, y=1) is None and time.time() - t < live_linux.TIMEOUT + 1.5
+        assert ax.proc is None
+        assert ax.ask(op="focus")["name"] == "Senden"  # neu gestartet
+    finally:
+        ax.close()
+
+
+def test_linux_ohne_atspi_bleibt_alles_unbekannt(monkeypatch):
+    from flexano import live_linux
+    monkeypatch.setattr(live_linux, "_python_with_gi", lambda: None)
+    ax = live_linux.Atspi()
+    assert ax.ask(op="focus") is None and ax.broken and ax.ask(op="at", x=1, y=1) is None

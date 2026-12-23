@@ -1,0 +1,300 @@
+"""Linux (X11) für die Live-Steuerung: Welches Fenster liegt wo, welches ist vorne, wie heißt der Knopf, ist das ein Passwort-Feld?
+
+· Fenster, Titel und Programm kommen vom X-Server (EWMH: _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST_STACKING, _NET_WM_PID).
+· Knopfnamen und Passwort-Felder kommen über AT-SPI aus einem Hilfsprozess (live_atspi.py, System-Python mit „gi“).
+  Hängt ein Programm, wird nur der Hilfsprozess neu gestartet – die Live-Steuerung wartet höchstens kurz.
+Unter Wayland liefert X11 nichts Verlässliches; dann bleibt alles leer und live.py fragt vorsichtiger nach.
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from .fehler import swallowed
+
+HELPER = Path(__file__).with_name("live_atspi.py")
+TIMEOUT = 1.2
+
+
+@dataclass
+class Win:
+    id: int = 0
+    title: str = ""
+    program: str = ""
+    wm_class: str = ""
+    pid: int = 0
+
+
+# ================================================================== X11
+def _display():
+    from Xlib import display
+    return display.Display()
+
+
+def _atom(d, name: str):
+    return d.intern_atom(name)
+
+
+def _prop(d, win, name: str, kind=None):
+    from Xlib import X
+    try:
+        p = win.get_full_property(_atom(d, name), kind if kind is not None else X.AnyPropertyType)
+    except Exception:
+        return None
+    return p.value if p is not None else None
+
+
+def _text(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    return str(v)
+
+
+def _program(pid: int) -> str:
+    if not pid:
+        return ""
+    try:
+        import psutil
+        return psutil.Process(pid).name().lower()
+    except Exception:
+        return ""
+
+
+def _describe(d, wid: int) -> Win:
+    if not wid:
+        return Win()
+    win = d.create_resource_object("window", wid)
+    title = _text(_prop(d, win, "_NET_WM_NAME", _atom(d, "UTF8_STRING"))) or _text(_prop(d, win, "WM_NAME"))
+    pid = _prop(d, win, "_NET_WM_PID")
+    try:
+        cls = win.get_wm_class() or ()
+    except Exception:
+        cls = ()
+    pid = int(pid[0]) if pid is not None and len(pid) else 0
+    return Win(wid, title, _program(pid), " ".join(c for c in cls if c).lower(), pid)
+
+
+def active() -> Win:
+    """Das Fenster, in das gerade getippt würde."""
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        return Win()
+    d = _display()
+    try:
+        v = _prop(d, d.screen().root, "_NET_ACTIVE_WINDOW")
+        return _describe(d, int(v[0]) if v is not None and len(v) else 0)
+    except Exception:
+        swallowed()
+        return Win()
+    finally:
+        d.close()
+
+
+def _hidden(d, win) -> bool:
+    states = _prop(d, win, "_NET_WM_STATE")
+    return states is not None and _atom(d, "_NET_WM_STATE_HIDDEN") in list(states)
+
+
+def _frame_rect(d, win, root):
+    """Fensterfläche auf dem Bildschirm (mit Rahmen, falls der Fenstermanager einen meldet)."""
+    g = win.get_geometry()
+    t = win.translate_coords(root, 0, 0)
+    x, y = -t.x, -t.y
+    ext = _prop(d, win, "_NET_FRAME_EXTENTS")
+    if ext is not None and len(ext) == 4:
+        left, right, top, bottom = (int(e) for e in ext)
+        return x - left, y - top, g.width + left + right, g.height + top + bottom
+    return x, y, g.width, g.height
+
+
+def at(x: int, y: int) -> Win:
+    """Das oberste sichtbare Programmfenster an dieser Stelle."""
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        return Win()
+    d = _display()
+    try:
+        root = d.screen().root
+        stack = _prop(d, root, "_NET_CLIENT_LIST_STACKING")
+        if stack is None:
+            return Win()
+        current = _prop(d, root, "_NET_CURRENT_DESKTOP")
+        for wid in reversed(list(stack)):  # oben zuerst
+            win = d.create_resource_object("window", int(wid))
+            try:
+                if win.get_attributes().map_state != 2 or _hidden(d, win):  # 2 = IsViewable
+                    continue
+                desk = _prop(d, win, "_NET_WM_DESKTOP")
+                if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
+                    continue
+                wx, wy, ww, wh = _frame_rect(d, win, root)
+            except Exception:
+                continue
+            if wx <= x < wx + ww and wy <= y < wy + wh:
+                return _describe(d, int(wid))
+        return Win()
+    except Exception:
+        swallowed()
+        return Win()
+    finally:
+        d.close()
+
+
+SHELLS = {"cinnamon", "gnome-shell", "plasmashell", "xfce4-panel", "mate-panel", "lxpanel", "lxqt-panel", "budgie-panel", "wf-panel"}
+
+
+def shell() -> Win:
+    """Leiste und Startmenü gehören zur Arbeitsoberfläche selbst, nicht zu einem Fenster."""
+    try:
+        import psutil
+        for p in psutil.process_iter(["name", "uids"]):
+            if (p.info["name"] or "").lower() in SHELLS and p.info["uids"] and p.info["uids"].real == os.getuid():
+                return Win(0, "", p.info["name"].lower(), "", p.pid)
+    except Exception:
+        swallowed()
+    return Win()
+
+
+def _client_message(d, wid: int, kind: str, data: list[int]):
+    from Xlib import X
+    from Xlib.protocol import event
+    root = d.screen().root
+    ev = event.ClientMessage(window=d.create_resource_object("window", wid), client_type=_atom(d, kind), data=(32, (data + [0] * 5)[:5]))
+    root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    d.flush()
+
+
+def to_front(wid: int) -> None:
+    if not wid:
+        return
+    d = _display()
+    try:
+        from Xlib import X
+        _client_message(d, wid, "_NET_ACTIVE_WINDOW", [2, X.CurrentTime, 0])  # 2 = Anfrage von einem Werkzeug wie einem Pager
+    except Exception:
+        swallowed()
+    finally:
+        d.close()
+
+
+def minimize(wid: int) -> None:
+    if not wid:
+        return
+    d = _display()
+    try:
+        _client_message(d, wid, "WM_CHANGE_STATE", [3])  # 3 = IconicState (ICCCM)
+    except Exception:
+        swallowed()
+    finally:
+        d.close()
+
+
+def mouse_button(down: bool, button: int = 1) -> None:
+    from Xlib import X
+    from Xlib.ext import xtest
+    d = _display()
+    try:
+        xtest.fake_input(d, X.ButtonPress if down else X.ButtonRelease, button)
+        d.sync()
+    finally:
+        d.close()
+
+
+# ================================================================== AT-SPI über den Hilfsprozess
+def _python_with_gi() -> str | None:
+    """Ein Python, in dem „gi“ (PyGObject) und AT-SPI vorhanden sind."""
+    cands = [sys.executable, "/usr/bin/python3", shutil.which("python3") or ""]
+    for exe in dict.fromkeys(c for c in cands if c and os.path.exists(c)):
+        try:
+            r = subprocess.run([exe, "-I", "-c", "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            if r.returncode == 0:
+                return exe
+        except Exception:
+            continue
+    return None
+
+
+class Atspi:
+    """Spricht mit live_atspi.py. Jede Frage wartet höchstens TIMEOUT Sekunden."""
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.lines: queue.Queue = queue.Queue()
+        self.lock = threading.Lock()
+        self.n = 0
+        self.python: str | None = None
+        self.broken = False   # kein Python mit AT-SPI vorhanden → nicht immer wieder versuchen
+
+    def _start(self) -> bool:
+        if self.proc and self.proc.poll() is None:
+            return True
+        if self.broken:
+            return False
+        if self.python is None:
+            self.python = _python_with_gi()
+            if not self.python:
+                self.broken = True
+                return False
+        try:
+            self.proc = subprocess.Popen([self.python, "-I", str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1)
+        except Exception:
+            swallowed()
+            self.broken = True
+            return False
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, args=(self.proc, self.lines), name="live-atspi", daemon=True).start()
+        try:
+            first = json.loads(self.lines.get(timeout=5))
+            if first.get("ready"):
+                return True
+        except Exception:
+            pass
+        self.close()
+        self.broken = True
+        return False
+
+    @staticmethod
+    def _read(proc, lines):
+        try:
+            for line in proc.stdout:
+                lines.put(line)
+        except Exception:
+            pass
+
+    def ask(self, **req) -> dict | None:
+        with self.lock:
+            if not self._start():
+                return None
+            self.n += 1
+            req["id"] = self.n
+            try:
+                self.proc.stdin.write(json.dumps(req) + "\n")
+                self.proc.stdin.flush()
+                while True:
+                    got = json.loads(self.lines.get(timeout=TIMEOUT))
+                    if got.get("id") == self.n:
+                        return got if got.get("ok") else None
+            except (queue.Empty, OSError, ValueError):
+                self.close()  # hängt oder kaputt: beim nächsten Mal frisch starten
+                return None
+
+    def close(self):
+        p, self.proc = self.proc, None
+        if p is None:
+            return
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+        try:
+            p.wait(0.5)
+        except Exception:
+            p.kill()

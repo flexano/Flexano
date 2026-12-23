@@ -22,8 +22,10 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Mach es für mich:** Sag oder schreib, was du willst. Flexano sieht den Bildschirm, klickt und tippt selbst, und du kannst
   jederzeit dazwischenreden. **Zeig es mir:** Flexano markiert, wo du klicken musst, und wartet auf dich
 - **Anhalten:** Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht Flexano sofort Pause
-- **Fragt vorher:** vor Senden, Kaufen, Löschen, Installieren, Zustimmen und Eingaben ins Terminal. Unter Windows zählt dafür der echte
-  Name des Knopfs, nicht nur, was die KI behauptet. Passwort-Felder füllt es nie aus, das eigene Dashboard bedient es nie
+- **Fragt vorher:** vor Senden, Kaufen, Löschen, Installieren, Zustimmen und Eingaben ins Terminal. Unter Windows und Linux (X11) zählt
+  dafür der echte Name des Knopfs, nicht nur, was die KI behauptet. Passwort-Felder füllt es nie aus, das eigene Dashboard bedient es nie
+- **Linux:** Fenster, Terminals und Passwort-Abfragen erkennt Flexano selbst; Knopfnamen und Passwort-Felder kommen über die
+  Barrierefreiheit (AT-SPI). Chrome und Firefox liefern sie nur, wenn die Barrierefreiheit eingeschaltet ist. Ziehen mit der Maus geht jetzt auch
 - Braucht ein Modell, das Bilder versteht. Wie schnell und treffsicher es ist, hängt vom Modell ab. Bilder werden nicht gespeichert,
   gehen aber laufend an den eingestellten Anbieter. Markierungen direkt auf dem Bildschirm gibt es unter Windows, sonst im Dashboard
 

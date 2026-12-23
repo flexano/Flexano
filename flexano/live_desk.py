@@ -1,8 +1,8 @@
 """Bildschirm, Maus und Tastatur für die Live-Steuerung (live.py) – die Schicht direkt am Betriebssystem.
 
-Windows kann mehr als die anderen: Es sagt uns unabhängig von der KI, wie der Knopf unter der Maus wirklich heißt,
-ob ein Feld ein Passwort-Feld ist und welches Fenster vorne ist. Dort wird auch direkt auf den Bildschirm gezeichnet.
-macOS und Linux: gleiche Steuerung, Markierungen erscheinen im Dashboard-Bild.
+Windows und Linux (X11) sagen uns unabhängig von der KI, wie der Knopf unter der Maus wirklich heißt, ob ein Feld ein
+Passwort-Feld ist und welches Fenster vorne ist (Linux: live_linux.py, Knopfnamen über AT-SPI). Nur unter Windows wird
+direkt auf den Bildschirm gezeichnet; macOS und Linux zeigen die Markierungen im Dashboard-Bild.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ class Element:
     program: str = ""
     password: bool = False
     known: bool = False
+    wm_class: str = ""   # Linux: Fensterklasse (z. B. „gnome-terminal-server gnome-terminal“, bei Flexano „flexano flexano“)
 
 
 # ================================================================== Windows
@@ -143,6 +144,7 @@ class Desk:
         self.last_input = 0.0        # wann wir zuletzt selbst geklickt/getippt haben
         self.overlay = None
         self.own_esc = False         # wir drücken gerade selbst Esc
+        self.atspi = None            # Linux: Hilfsprozess für Knopfnamen (live_linux.Atspi)
         if WIN:
             try:  # echte Pixel, auch bei 125 % Skalierung – sonst klickt man daneben
                 ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
@@ -220,7 +222,23 @@ class Desk:
             return False
 
     # ---------------------------------------------------------------- nachsehen, was da ist
+    def _ax(self):
+        if self.atspi is None:
+            from .live_linux import Atspi
+            self.atspi = Atspi()
+        return self.atspi
+
+    def _linux(self, w, got) -> Element:
+        got = got or {}
+        return Element(got.get("name", ""), w.title, w.program, bool(got.get("password")), bool(got), w.wm_class)
+
     def element(self, x: int, y: int) -> Element:
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.at(x, y)
+            if not w.id:  # Leiste, Startmenü, Schreibtisch
+                w = live_linux.shell()
+            return self._linux(w, self._ax().ask(op="at", x=int(x), y=int(y), pid=w.pid, title=w.title) if w.pid else None)
         if not WIN:
             return Element()
         h = U.GetAncestor(U.WindowFromPoint(W.POINT(x, y)), 2)
@@ -229,6 +247,10 @@ class Desk:
 
     def focus(self) -> Element:
         """Fenster und Feld, in das gerade getippt würde."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.active()
+            return self._linux(w, self._ax().ask(op="focus", pid=w.pid, title=w.title) if w.id else None)
         if not WIN:
             return Element()
         h = U.GetForegroundWindow()
@@ -236,26 +258,35 @@ class Desk:
         return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None)
 
     def window(self):
+        if osapi.IS_LINUX:
+            from . import live_linux
+            return live_linux.active().id or None
         return U.GetForegroundWindow() if WIN else None
 
     def to_front(self, h) -> None:
-        if WIN and h and U.IsWindow(h):
+        if osapi.IS_LINUX and h:
+            from . import live_linux
+            live_linux.to_front(h)
+        elif WIN and h and U.IsWindow(h):
             U.ShowWindow(h, 9) if U.IsIconic(W.HWND(h)) else None
             U.SetForegroundWindow(h)
 
     def minimize(self, h) -> None:
-        if WIN and h:
+        if osapi.IS_LINUX and h:
+            from . import live_linux
+            live_linux.minimize(h)
+        elif WIN and h:
             U.ShowWindow(h, 6)
 
     # ---------------------------------------------------------------- handeln
-    def _go(self, x: int, y: int):
+    def _go(self, x: int, y: int, steps: int = 6, pause: float = 0.012):
         """Maus sichtbar gleiten lassen (kurz), damit man folgen kann."""
         x0, y0 = self.cursor()
-        for i in range(1, 7):
-            p = (round(x0 + (x - x0) * i / 6), round(y0 + (y - y0) * i / 6))
+        for i in range(1, steps + 1):
+            p = (round(x0 + (x - x0) * i / steps), round(y0 + (y - y0) * i / steps))
             self.expected = p
             self._mouse("move", *p)
-            time.sleep(0.012)
+            time.sleep(pause)
 
     def _mouse(self, action, x=None, y=None, button="left", amount=3):
         self.last_input = time.time()
@@ -273,7 +304,20 @@ class Desk:
     def drag(self, x: int, y: int, x2: int, y2: int):
         self._go(x, y)
         if osapi.IS_LINUX:
-            osapi.nope("Ziehen mit der Maus")
+            from .live_linux import mouse_button
+            self.last_input = time.time()
+            mouse_button(True)
+            try:  # langsam und in kleinen Schritten, sonst beginnt das Ziehen in Browsern und Dateimanagern gar nicht erst
+                time.sleep(0.12)
+                self._go(x + 6, y + 6, 3, 0.03)
+                self._go(x2, y2, 20, 0.02)
+                self._go(x2 + 2, y2 + 2, 2, 0.05)  # kurz über dem Ziel wackeln: das Ziel merkt, dass etwas darüber ist
+                self._go(x2, y2, 2, 0.05)
+                time.sleep(0.25)
+            finally:
+                mouse_button(False)
+                self.last_input = time.time()
+            return
         from pynput import mouse
         c = mouse.Controller()
         c.press(mouse.Button.left)
@@ -326,6 +370,8 @@ class Desk:
             swallowed()
 
     def hide(self):
+        if self.atspi is not None:
+            self.atspi.close()
         if self.overlay:
             self.overlay.close()
             self.overlay = None

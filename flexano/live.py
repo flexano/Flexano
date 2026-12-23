@@ -5,7 +5,7 @@ werden mittendrin übernommen. Zwei Arten: „machen“ (klickt und tippt selbst
 
 Sicherheit – alles hier im Programm geprüft, nicht der KI überlassen:
 · Stopp mit Esc, „Stopp“ oder dem Knopf; bewegst du die Maus, macht Flexano sofort Pause.
-· Senden, Kaufen, Löschen, Installieren, Erlauben … fragt vorher. Unter Windows zählt dafür der echte Name des Knopfs.
+· Senden, Kaufen, Löschen, Installieren, Erlauben … fragt vorher. Unter Windows und Linux zählt dafür der echte Name des Knopfs.
 · Passwort-Felder füllt es nie aus. Das eigene Dashboard bedient es nie (sonst könnte es sich selbst etwas erlauben).
 · Bilder werden nicht gespeichert; sie gehen nur an das eingestellte Bild-Modell.
 """
@@ -37,14 +37,35 @@ RISKY = re.compile(
     r"herunterfahren|neu starten|neustart|shut ?down|\brestart|\bmerge\b|\bpush\b|\bdeploy|als administrator|run as admin|\.(exe|msi|bat|cmd|ps1|dmg)\b|\bsetup\b|^(ja|yes)$", re.I)
 CHAT = re.compile(r"whatsapp|telegram|discord|slack|teams|outlook|signal|messenger|thunderbird|gmail|mail\b|instagram|chatgpt", re.I)
 TERMINAL = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "bash.exe", "wsl.exe", "mintty.exe",
-            "regedit.exe", "mmc.exe"}
+            "regedit.exe", "mmc.exe",
+            # Linux: Prozessname oder Fensterklasse
+            "gnome-terminal-server", "gnome-terminal", "x-terminal-emulator", "xterm", "uxterm", "konsole", "xfce4-terminal", "mate-terminal",
+            "lxterminal", "qterminal", "tilix", "terminator", "kitty", "alacritty", "wezterm", "wezterm-gui", "foot", "footclient", "urxvt",
+            "rxvt", "st", "sakura", "guake", "tilda", "terminology", "kgx", "gnome-console", "ptyxis", "blackbox", "cool-retro-term",
+            "dconf-editor", "gparted", "synaptic", "timeshift-gtk"}
 OWN = re.compile(r"^flexano\b", re.I)
+FILES = {"explorer.exe", "nemo", "nautilus", "thunar", "dolphin", "caja", "pcmanfm", "pcmanfm-qt"}  # Dateimanager: Entf löscht Dateien
+# Linux: Programme, die nur nach Passwörtern fragen (Schlüsselbund, Admin-Rechte, SSH)
+SECRET = re.compile(r"gcr-prompter|pinentry|ssh-askpass|ksshaskpass|polkit|lxpolkit|kdesu|gksu|keepass|bitwarden|1password|seahorse|kwalletd", re.I)
 PASSWORD = re.compile(r"passwor[dt]|kennwort|\bpin\b|\btan\b|passphrase|kartennummer|card number|\bcvc|\bcvv|\biban\b|sicherheitscode|einmalcode", re.I)
 STOP = re.compile(r"^\W*(stopp?|halt|abbrechen|aufhören|hör auf|stop it|cancel)\W*$", re.I)
 PAUSE = re.compile(r"^\W*(pause|warte( mal| kurz)?|wait|moment)\W*$", re.I)
 GO_ON = re.compile(r"^\W*(weiter|mach weiter|weitermachen|go on|continue|resume)\W*$", re.I)
 YES = re.compile(r"^\W*(ja|ja bitte|erlauben|mach das|okay|ok|yes|allow)\W*$", re.I)
 NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
+
+
+def own(el: Element) -> bool:
+    """Ist das Flexanos eigenes Fenster (Dashboard, auch als Browser-Tab)?"""
+    return bool(OWN.match(el.window)) or "flexano" in el.wm_class.split()
+
+
+def terminal(el: Element) -> bool:
+    return el.program in TERMINAL or bool(set(el.wm_class.split()) & TERMINAL)
+
+
+def secret(el: Element) -> bool:
+    return el.password or bool(SECRET.search(f"{el.program} {el.wm_class}"))
 
 
 class Halt(Exception):
@@ -263,8 +284,7 @@ class Live:
     async def _run(self):
         try:
             if self.mode == "machen":
-                win = self.desk.focus().window
-                if OWN.match(win):  # das Dashboard verdeckt sonst, was bedient werden soll
+                if own(self.desk.focus()):  # das Dashboard verdeckt sonst, was bedient werden soll
                     self.home = self.desk.window()
                     self.desk.minimize(self.home)
                     await asyncio.sleep(0.35)
@@ -399,9 +419,9 @@ class Live:
             el = Element()
             for sx, sy in spots:  # beim Ziehen zählt auch, wo losgelassen wird (z. B. Papierkorb)
                 e = await asyncio.to_thread(self.desk.element, sx, sy)
-                if OWN.match(e.window):
+                if own(e):
                     return "NICHT gemacht: Das ist das Flexano-Fenster, das darfst du nicht bedienen."
-                el = Element(f"{el.name} {e.name}".strip(), e.window, e.program, e.password or el.password, e.known)
+                el = Element(f"{el.name} {e.name}".strip(), e.window, e.program, e.password or el.password, e.known, e.wm_class)
             if kind != "scroll":
                 why = self._risk(a, el, target) if kind != "right" else ""
                 if why and not await self._allow(why, el.name or target, (x, y)):
@@ -422,9 +442,9 @@ class Live:
             text = str(a.get("text") if kind == "type" else a.get("keys") or a.get("text") or "")
             if not text:
                 raise ValueError("Text fehlt")
-            if OWN.match(el.window):
+            if own(el):
                 return "NICHT gemacht: Vorne ist das Flexano-Fenster, dort darfst du nichts eingeben."
-            if kind == "type" and (el.password or PASSWORD.search(target) or PASSWORD.search(el.name)):
+            if kind == "type" and (secret(el) or PASSWORD.search(target) or PASSWORD.search(el.name)):
                 return "NICHT gemacht: Passwörter und Zahlungsdaten gibt der Nutzer selbst ein. Bitte ihn darum (ask)."
             why = self._risk_keys(kind, text, a, el)
             if why and not await self._allow(why, text, None):
@@ -455,13 +475,13 @@ class Live:
         where = f" in „{el.window[:60]}“" if el.window else ""
         keys = [k for k in re.split(r"[+\s]+", text.lower()) if k] if kind == "key" else []
         enter = bool({"enter", "return"} & set(keys)) or (kind == "type" and re.search(r"[\r\n]", text))
-        if el.program in TERMINAL:
-            return f"In {el.program} eingeben: {text[:120]}"
+        if terminal(el):
+            return f"In {el.program or el.wm_class.split()[0]} eingeben: {text[:120]}"
         if {"win", "cmd", "super", "meta"} & set(keys) and {"r", "x"} & set(keys):
             return "Das Fenster „Ausführen“ oder das Power-Menü öffnen"
         if {"delete", "entf"} & set(keys) and not el.name:
             return f"Löschen-Taste drücken{where}"
-        if {"delete", "entf"} & set(keys) and (el.program == "explorer.exe" or "shift" in keys):
+        if {"delete", "entf"} & set(keys) and (el.program in FILES or "shift" in keys):
             return f"Löschen-Taste drücken{where}: {el.name[:80]}"
         if enter and (CHAT.search(el.window) or CHAT.search(el.program)):
             return f"Mit Enter abschicken{where}"
