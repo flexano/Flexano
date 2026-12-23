@@ -285,7 +285,7 @@ def test_bild_erst_wenn_die_liste_nicht_reicht(liste, antwort):
 
 def test_ohne_liste_gleich_das_bild(liste):
     desk, lv, answers, seen = liste
-    desk.list = fenster(item(1, "OK"))
+    desk.list = fenster(item(1, ""), item(2, "Fläche", "panel"))
     answers += [{"done": True}]
     go(lv)
     assert len(seen) == 1 and "images" in seen[0][1]
@@ -501,3 +501,38 @@ def test_stufe3_gesprochenes_ja_reicht_nicht(bild, monkeypatch):
         await lv.stop()
     asyncio.run(run())
     assert desk.acts == []
+
+
+def test_im_kreis_laufen_wird_gestoppt(liste, monkeypatch):
+    """Menü auf, Menü zu, Menü auf …: Jeder Schritt „wirkt“, führt aber nirgends hin. Das darf nicht das Limit aufbrauchen."""
+    from PIL import Image
+    desk, lv, answers, seen = liste
+    monkeypatch.setattr(live, "models", lambda: [])
+    zu, auf = desk.list, fenster(*desk.list["items"], item(6, "Öffnen", "menu item"))
+    offen = [False]
+
+    def key(combo):
+        offen[0] = not offen[0]
+        desk.list = auf if offen[0] else zu
+        desk._did("key", combo)
+    desk.key = key
+    desk.capture = lambda: Image.new("RGB", (400, 200), (200 if offen[0] else 90,) * 3)
+    answers += [{"do": [{"a": "key", "keys": "f10"}]} for _ in range(40)]
+    go(lv)
+    assert len(seen) <= 5 and "nicht weitergeführt" in lv.info
+
+
+def test_menue_nicht_zweimal_sondern_ein_anderes(liste):
+    desk, lv, answers, seen = liste
+    desk.list["items"] += [item(6, "Bearbeiten", "menu"), item(7, "Hilfe", "menu")]
+    answers += [{"do": [{"a": "click", "n": 1}]}, {"do": [{"a": "click", "n": 1}]}, {"do": [{"a": "click", "n": 6}], "done": True}]
+    go(lv)
+    assert len(desk.acts) == 2 and "noch nicht probiert: Bearbeiten, Hilfe" in texts(seen)[2]
+
+
+def test_dreimal_misslungen_ist_schluss(liste, monkeypatch):
+    desk, lv, answers, seen = liste
+    monkeypatch.setattr(live, "models", lambda: [])
+    answers += [{"do": [{"a": "click", "n": 99}]} for _ in range(30)]
+    go(lv)
+    assert len(seen) == 3 and desk.acts == []

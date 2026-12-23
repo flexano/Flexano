@@ -272,6 +272,8 @@ class Live:
         self.blind, self.last_sig, self.idle = 0, 0, 0  # Fensterzustand, bei dem die Liste nicht reicht · zuletzt gesehen · Schritte ohne Wirkung
         self.search: set[str] = set()
         self.seen_steps = 0
+        self.places: list[tuple] = []  # Fensterzustände seit der letzten Ansage: Kommt einer immer wieder, dreht sich die KI im Kreis
+        self.circle, self.missed, self.insist = False, 0, ""  # im Kreis · misslungene Schritte hintereinander · zuletzt abgelehntes Menü
         self.refused: set[str] = set()   # was der Nutzer seit seiner letzten Ansage abgelehnt hat
         self.switched: dict[str, int] = {}  # Schalter und Menüpunkte, die seit der letzten Ansage schon gedrückt wurden
         self.used = {"in": 0, "out": 0, "calls": 0}
@@ -333,7 +335,7 @@ class Live:
         self.halt = self.fresh = False
         self.offered, self.stage, self.denied = set(), 0, False
         self.listing, self.blind, self.last_sig, self.idle, self.search, self.seen_steps = None, 0, 0, 0, set(), 0
-        self.refused, self.switched = set(), {}
+        self.refused, self.switched, self.places, self.circle, self.missed, self.insist = set(), {}, [], False, 0, ""
         self.used = {"in": 0, "out": 0, "calls": 0}
         self.desk.expected = None
         self.wake.clear()
@@ -360,7 +362,7 @@ class Live:
         self.said.append(text)
         del self.said[:-12]
         self.turn += 1
-        self.refused, self.switched, self.search = set(), {}, set()
+        self.refused, self.switched, self.search, self.places, self.circle, self.missed, self.insist = set(), {}, set(), [], False, 0, ""
         self.fresh = True
         await self.note("du", text)
         if self.reply and not self.reply.done():
@@ -477,7 +479,7 @@ class Live:
                 except live_privat.Unknown:
                     return await self.stop(_t("Ein gesperrtes Programm (z. B. ein Passwort-Manager) läuft, und ich kann nicht feststellen, wo sein Fenster liegt. Deshalb schicke ich kein Bild. Schließ es und versuch es nochmal."))
                 still = last is not None and bool(self.history) and difference(last, img) < 0.002
-                if still:
+                if still and not self.history[-1].startswith("(Danach"):
                     self.history.append("(Danach hat sich nichts oder nur etwas Kleines geändert, z. B. ein paar Zeichen – sieh genau hin, bevor du etwas wiederholst.)")
                 last = img
                 self.preview = await asyncio.to_thread(lambda: jpeg(shrink(img, 960), 60))
@@ -605,14 +607,22 @@ class Live:
             if live_privat.blocked(w):
                 raise live_privat.Private
             sig = live_liste.signature(got)
-            self.idle = self.idle + 1 if still and sig == self.last_sig else 0
+            if self.steps > self.seen_steps:
+                self.idle = self.idle + 1 if still and sig == self.last_sig else 0
             if self.steps > self.seen_steps and self.last_sig and not still:
-                self.history.append("(Danach hat sich das Fenster geändert – der letzte Schritt hat also gewirkt.)")
+                if self.history[-1].startswith("- "):
+                    self.history[-1] += " → Fenster hat sich geändert, hat also gewirkt"
+            if self.steps > self.seen_steps or not self.places:
+                now = img.convert("L").resize((160, 90))
+                same = sum(s == sig and difference(i, now) < 0.005 for s, i in self.places)
+                self.places = [*self.places[-30:], (sig, now)]
+                self.circle = self.circle or same >= 2
+            self.circle = self.circle or self.missed >= 3
             self.last_sig, self.seen_steps = sig, self.steps
             if self.idle >= 2:  # zwei Schritte ohne Wirkung: genauer hinsehen, bis sich das Fenster ändert
                 self.blind, self.idle = sig, 0
-            usable = len(live_liste.choose(got["items"], set())[0]) >= 3 and not own(Element("", w.title, w.program, False, True, w.wm_class))
-            if usable and sig != self.blind:
+            usable = len(live_liste.choose(got["items"], set())[0]) >= 1 and not own(Element("", w.title, w.program, False, True, w.wm_class))
+            if usable and sig != self.blind and not self.circle:
                 await self._stage(2)
                 self.listing = got
                 data, why = await self._think_list(refs, got)
@@ -624,7 +634,7 @@ class Live:
                     self.blind = sig
                 self.listing = None
         if not models():
-            await self.stop(_t("Mit der Knopfliste komme ich hier nicht weiter ({grund}), und es fehlt ein KI-Modell, das Bilder versteht.", grund=why or (_t("die letzten Schritte haben nichts bewirkt") if got else _t("das Programm meldet keine Knöpfe"))))
+            await self.stop(_t("Mit der Knopfliste komme ich hier nicht weiter ({grund}), und es fehlt ein KI-Modell, das Bilder versteht.", grund=why or (_t("die letzten Schritte haben nicht weitergeführt") if got else _t("das Programm meldet keine Knöpfe"))))
             return None, why
         await self._stage(3)
         self.wait_s = 0.0
@@ -833,9 +843,14 @@ class Live:
             self.history.append("- " + line)
             self.steps += 1
             if line.startswith(("NICHT", "Ging nicht")):
+                self.missed += 1
+                self.seen_steps = self.steps  # nichts passiert: zählt nicht als Wirkung und nicht als Kreis
                 return False  # der Rest baut darauf auf: erst neu hinsehen, statt z. B. ins falsche Feld zu tippen
+            self.missed = 0
             if a.get("a") == "open":
                 return True  # neues Fenster: erst ansehen, bevor etwas hineingetippt wird
+            if a.get("n") is not None and self.listing and any(str(i["i"]) == str(a["n"]) and i["role"] == "menu" for i in self.listing["items"]):
+                return True  # Menü offen: erst seine Punkte ansehen – der nächste blinde Klick würde es nur wieder schließen
             await asyncio.sleep(0.05)
         del self.history[:-30]
         return True
@@ -872,6 +887,13 @@ class Live:
                 self.switched[key] = self.switched.get(key, 0) + 1
                 if self.switched[key] == 2:
                     return f"NICHT nochmal gemacht: „{target}“ hast du schon gedrückt, und es hat gewirkt. Ist der Auftrag damit erledigt, antworte nur mit done."
+            if kind == "click" and kind_name == "Menü":
+                again = f"Menü {target}" in self.switched and self.insist != target
+                self.switched[f"Menü {target}"], self.insist = 1, target if again else ""
+                if again:
+                    rest = [live_liste.clean(i["name"])[:40] for i in self.listing["items"] if i["role"] == "menu" and f"Menü {live_liste.clean(i['name'])}" not in self.switched]
+                    return (f"NICHT nochmal geöffnet: Im Menü „{target}“ warst du schon. Fehlte dort etwas, nimm ein anderes"
+                            + (f" (noch nicht probiert: {', '.join(rest[:10])})" if rest else "") + ". Brauchst du es wirklich nochmal, wiederhole den Klick.")
             conv, a = (lambda x, y: (int(x), int(y))), {**a, "x": listed["x"], "y": listed["y"]}
         if kind in ("click", "double", "right", "drag", "scroll"):
             x, y = conv(a["x"], a["y"])

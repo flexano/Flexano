@@ -1010,7 +1010,7 @@
  "Ein gesperrtes Programm (z. B. ein Passwort-Manager) läuft, und ich kann nicht feststellen, wo sein Fenster liegt. Deshalb schicke ich kein Bild. Schließ es und versuch es nochmal.": "A blocked program (e.g. a password manager) is running and I cannot tell where its window is. So I am not sending an image. Close it and try again.",
  "Vorne liegt ein gesperrtes Programm ({name}). Daraus schicke ich nichts an die KI. Hol ein anderes Fenster nach vorne und sag dann, wie es weitergehen soll.": "A blocked program is in front ({name}). I send nothing from it to the AI. Bring another window to the front, then tell me how to continue.",
  "Mit der Knopfliste komme ich hier nicht weiter ({grund}), und es fehlt ein KI-Modell, das Bilder versteht.": "I cannot get further with the button list ({grund}), and there is no AI model that understands images.",
- "die letzten Schritte haben nichts bewirkt": "the last steps had no effect",
+ "die letzten Schritte haben nicht weitergeführt": "the last steps led nowhere",
  "das Programm meldet keine Knöpfe": "the program reports no buttons",
  "Das hast du abgelehnt, deshalb höre ich hier auf. Sag mir, wie es stattdessen gehen soll.": "You declined that, so I am stopping here. Tell me how to do it instead.",
  "ziehen": "drag",
