@@ -1,0 +1,315 @@
+"""Live-Steuerung: Schleife, Not-Aus, Rückfragen und der Schutz vor Selbst-Freigaben – mit nachgebautem Bildschirm und Modell."""
+import asyncio
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from flexano import extras, live, providers, push, server
+from flexano.config import settings
+from flexano.live_desk import Element, draw
+
+
+class FakeDesk:
+    def __init__(self):
+        self.area, self.expected, self.last_input = (0, 0, 2000, 1000), None, 0.0
+        self.done, self.at, self.front, self.shown = [], Element("", "Editor", "notepad.exe", False, True), Element("", "Editor", "notepad.exe", False, True), []
+        self.n, self.moved, self.escaped, self.win = 0, False, False, 1
+
+    def capture(self):
+        self.n += 1
+        return Image.new("RGB", (400, 200), (self.n * 40 % 255, 0, 0))
+
+    def esc(self): return self.escaped
+    def taken_over(self): return self.moved
+    def element(self, x, y): return self.at
+    def focus(self): return self.front
+    def window(self): return self.win
+    def to_front(self, h): self.win = h
+    def minimize(self, h): self.done.append(("min", h))
+    def show(self, status="", marks=None): self.shown.append((status, marks or []))
+    def hide(self): self.shown.append(None)
+    def click(self, x, y, button="left", double=False): self._did("click", x, y, button, double)
+    def drag(self, *a): self._did("drag", *a)
+    def scroll(self, *a): self._did("scroll", *a)
+    def type(self, text): self._did("type", text)
+    def key(self, combo): self._did("key", combo)
+
+    def _did(self, *a):
+        self.last_input = time.time()
+        self.done.append(a)
+
+    @property
+    def acts(self): return [a for a in self.done if a[0] != "min"]
+
+
+@pytest.fixture
+def welt(monkeypatch):
+    """(Desk, Live, Antworten der KI, was die KI gesehen hat)"""
+    desk, answers, seen = FakeDesk(), [], []
+    monkeypatch.setattr(live, "models", lambda: ["test:bild"])
+
+    async def chat(ref, msgs, tools=None, temperature=None, max_tokens=None):
+        seen.append(msgs)
+        a = answers.pop(0) if answers else {"done": True}
+        if callable(a):
+            a = await a()
+        return providers.Reply(text=a if isinstance(a, str) else json.dumps(a), tool_calls=[], thinking="", model=ref, usage={}, stop="")
+    monkeypatch.setattr(providers, "chat", chat)
+    events = []
+
+    async def still(*a, **k):
+        events.append({"type": "push"})
+        await asyncio.sleep(30)  # eine langsame Push-Nachricht darf nichts aufhalten
+    monkeypatch.setattr(push, "send", still)
+
+    async def cast(ev):
+        events.append(ev)
+    lv = live.Live(cast, desk)
+    lv.events = events
+    old = settings.get("access.level")
+    yield desk, lv, answers, seen
+    settings.set("access.level", old)
+
+
+async def until(cond, seconds=6.0):
+    end = time.time() + seconds
+    while not cond():
+        assert time.time() < end, "Zeit abgelaufen"
+        await asyncio.sleep(0.01)
+
+
+def ended(lv):
+    return lv.state == "aus" and (lv.task is None or lv.task.done())
+
+
+def click(target="Datei", x=500, y=500, **k):
+    return {"a": "click", "x": x, "y": y, "target": target, **k}
+
+
+def test_macht_mehrere_schritte_auf_einmal(welt):
+    desk, lv, answers, seen = welt
+    answers += [{"say": "Los", "do": [click(), {"a": "type", "text": "Hallo", "target": "Text"}, {"a": "key", "keys": "ctrl+s"}]}, {"say": "Fertig", "done": True}]
+
+    async def go():
+        assert await lv.start("Schreib Hallo") == ""
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert desk.acts == [("click", 1000, 500, "left", False), ("type", "Hallo"), ("key", "ctrl+s")]
+    assert lv.steps == 3 and len(seen) == 2 and seen[0][1]["images"] and "Schreib Hallo" in seen[0][1]["content"]
+    assert lv.preview == "" and desk.shown[-1] is None  # kein Bild behalten, Rahmen weg
+
+
+def test_bildpunkte_oder_tausendstel(welt, monkeypatch):
+    desk, lv, answers, _ = welt
+    monkeypatch.setattr(live, "models", lambda: ["anthropic:claude-opus-5-5"])
+    answers += [{"do": [click(x=200, y=100), click(x=9999, y=5)]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert desk.acts == [("click", 1000, 500, "left", False)]  # Bild 400×200 auf 2000×1000; daneben wird nie geklickt
+
+
+@pytest.mark.parametrize("name,target,extra", [("Senden", "Weiter", {}), ("", "Jetzt kaufen", {}), ("", "Blauer Knopf", {"risk": "schickt die Mail ab"}),
+                                               ("Konto löschen", "Konto", {}), ("Allow", "ok", {}), ("Ja", "", {}), ("setup.exe", "Datei", {})])
+def test_heikles_fragt_und_nein_gilt(welt, name, target, extra):
+    desk, lv, answers, seen = welt
+    desk.at = Element(name, "Mail", "mail.exe", False, bool(name))
+    answers += [{"do": [click(target, **extra)]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: lv.state == "frage")
+        assert not desk.acts and lv.question["kind"] == "erlauben"
+        await lv.answer(False)
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts and "nicht erlaubt" in seen[1][1]["content"]
+
+
+def test_heikles_mit_erlaubnis(welt):
+    desk, lv, answers, _ = welt
+    answers += [{"do": [click("Senden")]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: lv.state == "frage")
+        await lv.answer(True)
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert len(desk.acts) == 1
+
+
+@pytest.mark.parametrize("name", ["Einstellungen", "Speichern", "Datei", "Weiter", "Suche", "Design", "Posteingang", "Dunkel", "Bilder", "Sendung ansehen"])
+def test_harmloses_fragt_nicht(welt, name):
+    _, lv, _, _ = welt
+    assert lv._risk({}, Element(name, "Fenster", "x.exe", False, True), name) == ""
+
+
+def test_tasten_und_eingaben(welt):
+    _, lv, _, _ = welt
+    chat, term = Element("Nachricht", "WhatsApp", "whatsapp.exe", False, True), Element("", "Terminal", "windowsterminal.exe", False, True)
+    note = Element("Text", "Editor", "notepad.exe", False, True)
+    assert lv._risk_keys("key", "enter", {}, chat) and lv._risk_keys("type", "Hi\n", {}, chat) and not lv._risk_keys("type", "Hi", {}, chat)
+    assert lv._risk_keys("type", "dir", {}, term) and lv._risk_keys("key", "win+r", {}, note)
+    assert lv._risk_keys("key", "delete", {}, Element("Urlaub.jpg", "Bilder", "explorer.exe", False, True))
+    assert not lv._risk_keys("key", "ctrl+s", {}, note) and not lv._risk_keys("key", "enter", {}, note)
+
+
+def test_passwort_und_eigenes_fenster_sind_tabu(welt):
+    desk, lv, answers, seen = welt
+    answers += [{"do": [{"a": "type", "text": "geheim", "target": "Feld"}]}, {"do": [{"a": "type", "text": "1234", "target": "PIN"}]}]
+    desk.front = Element("Feld", "Login", "x.exe", True, True)
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+        desk.front = Element("", "Editor", "x.exe", False, True)
+        desk.at = Element("Erlauben", "Flexano", "msedge.exe", False, True)
+        answers[:] = [{"do": [{"a": "type", "text": "1234", "target": "PIN"}, click("Weiter")]}]
+        await lv.start("y")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts and "gibt der Nutzer selbst ein" in seen[1][1]["content"] and "Flexano-Fenster" in seen[-1][1]["content"]
+
+
+def test_esc_stoppt_mitten_im_stapel(welt):
+    desk, lv, answers, _ = welt
+    answers += [{"do": [click(), {"a": "wait", "seconds": 5}, click()]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: desk.acts)
+        desk.escaped = True
+        t = time.time()
+        await until(lambda: ended(lv))
+        assert time.time() - t < 0.5
+        await asyncio.sleep(0.2)
+    asyncio.run(go())
+    assert len(desk.acts) == 1
+
+
+def test_maus_bewegt_macht_pause_und_weiter(welt):
+    desk, lv, answers, _ = welt
+    answers += [{"do": [click(), {"a": "wait", "seconds": 5}, click()]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: desk.acts)
+        desk.moved = True
+        await until(lambda: lv.state == "pause")
+        await asyncio.sleep(0.2)
+        assert len(desk.acts) == 1
+        desk.moved = False
+        await lv.say("weiter")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+
+
+def test_neue_ansage_unterbricht_das_denken(welt):
+    desk, lv, answers, seen = welt
+
+    async def slow():
+        await asyncio.sleep(30)
+    answers += [slow, {"do": [click("Rot")]}]
+
+    async def go():
+        await lv.start("Mach es blau")
+        await until(lambda: seen)
+        t = time.time()
+        await lv.say("Nein, rot")
+        await until(lambda: ended(lv))
+        assert time.time() - t < 4
+    asyncio.run(go())
+    assert "zählt am meisten): Nein, rot" in seen[1][1]["content"] and "Mach es blau" in seen[1][1]["content"] and len(desk.acts) == 1
+
+
+def test_stopp_gesprochen_und_rueckfrage(welt):
+    desk, lv, answers, seen = welt
+    answers += [{"ask": "Welche Datei?"}, {"do": [click()]}, {"ask": "Und jetzt?"}]
+
+    async def go():
+        await lv.start("Öffne die Datei")
+        await until(lambda: lv.state == "frage")
+        await lv.say("Die erste")
+        await until(lambda: len(seen) == 3 and lv.state == "frage")
+        await lv.say("Stopp!")
+        assert lv.state == "aus"
+    asyncio.run(go())
+    assert "Welche Datei?" in seen[1][1]["content"] and "Die erste" in seen[1][1]["content"]
+
+
+def test_zeigen_klickt_nie_und_wartet(welt):
+    desk, lv, answers, seen = welt
+    answers += [{"say": "Hier", "show": [{"x": 500, "y": 500, "text": "Hier klicken"}], "do": [click()]}, {"done": True}]
+
+    async def go():
+        await lv.start("Wo?", "zeigen")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts and any(s and s[1] and s[1][0]["x"] == 1000 for s in desk.shown)
+
+
+def test_kaputte_antworten_enden_verstaendlich(welt):
+    desk, lv, answers, _ = welt
+    answers += ["Ich kann das nicht"] * 3
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts and "Bild-Modell" in lv.log[-1]["text"]
+
+
+def test_zugriffsstufen(welt):
+    desk, lv, answers, _ = welt
+
+    async def go():
+        settings.set("access.level", "aus")
+        assert await lv.start("x") and lv.state == "aus"
+        settings.set("access.level", "nur_lesen")
+        assert await lv.start("x", "machen") and lv.state == "aus"
+        assert await lv.start("x", "zeigen") == ""
+        await lv.stop()
+        settings.set("access.level", "ohne_loeschen")
+        answers[:] = [{"do": [click("Datei löschen")]}]
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert not desk.acts
+
+
+def test_kann_sich_nicht_selbst_etwas_erlauben(welt, monkeypatch):
+    desk, lv, _, _ = welt
+    monkeypatch.setattr(live, "LIVE", lv)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    lv.state, desk.last_input = "laeuft", time.time() + 5
+    for path in ("/api/approvals/x", "/api/live/say", "/api/live/answer", "/api/extras"):
+        assert c.post(path, json={"ok": True, "text": "x"}).status_code == 409, path
+    assert c.get("/api/approvals").status_code == 200
+    assert c.post("/api/live/stop").status_code == 200 and lv.state == "aus"
+    assert c.post("/api/approvals/x", json={"ok": True}).status_code == 200
+
+
+def test_gesprochenes_ja_erlaubt_nichts(welt, monkeypatch):
+    desk, lv, _, _ = welt
+    monkeypatch.setattr(live, "LIVE", lv)
+    lv.state, lv.question = "frage", {"kind": "erlauben", "text": "Senden"}
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    r = c.post("/api/live/voice", json={"text": "Ja."}).json()
+    assert r["button"] and r["state"] == "frage"
+
+
+def test_ausgeschaltet_geht_nichts():
+    extras.set_enabled("live", False)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    assert c.get("/api/live").status_code == 403 and c.post("/api/live/start", json={"text": "x"}).status_code == 403
+
+
+def test_zeichnung_ist_durchsichtig():
+    im = draw((800, 450), "Flexano steuert", [{"x": 400, "y": 300, "text": "Hier klicken"}])
+    assert im.mode == "RGBA" and im.getpixel((200, 200))[3] == 0 and im.getpixel((1, 200))[3] > 100

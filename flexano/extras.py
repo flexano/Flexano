@@ -23,6 +23,8 @@ EXTRAS: dict[str, dict] = {
     "tv": {"title": "Fernseher", "desc": "Fire TV und Android TV steuern, „Mach Netflix an“", "tools": ("adb",)},
     "github": {"title": "GitHub", "desc": "Issues, Pull-Requests und rote Builds im Blick", "tools": ("github",)},
     "agents": {"title": "Team", "desc": "Eigene Agenten mit festen Rollen anlegen", "tools": ("agent_list", "agent_create")},
+    "live": {"title": "Live-Steuerung", "desc": "Sag, was du willst, und schau zu, wie Flexano deinen Bildschirm bedient oder dir zeigt, wo du klicken musst",
+             "tools": ("live_control",)},
     "plan": {"title": "Plan & Regeln", "desc": "Arbeitsplan, den Flexano selbstständig abarbeitet", "tools": ()},
     "browser": {"title": "Browser", "desc": "Flexano live beim Surfen zusehen und eingreifen", "tools": ()},
     "show": {"title": "Anzeige", "desc": "Alles, was Flexano dir gezeigt hat, an einem Ort", "tools": ()},

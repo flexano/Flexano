@@ -26,7 +26,7 @@ from .i18n import t as _t
 from . import agent as agent_mod, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, scheduler, store, telegram
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
-from . import extras
+from . import extras, live
 
 WEB = Path(__file__).parent / "web"
 _listeners: set[asyncio.Queue] = set()
@@ -262,6 +262,10 @@ async def auth(request: Request, call_next):
         if _logged_in(request):
             return await call_next(request)
         return JSONResponse({"error": _t("Entwickler-Schlüssel fehlt oder falsch (Dashboard → Werkstatt → Entwickeln mit …)")}, status_code=401)
+    # Klickt die Live-Steuerung gerade selbst, darf von diesem PC aus nichts freigegeben oder verstellt werden (Stopp geht immer)
+    if (loopback and not proxied and api and request.method not in ("GET", "HEAD") and live.own_click()
+            and p not in ("/api/live/stop", "/api/live/pause", "/api/live/voice", "/api/transcribe", "/api/voice/tts")):
+        return JSONResponse({"error": _t("Flexano klickt gerade selbst. Bewege kurz die Maus (dann macht es Pause) und versuch es nochmal.")}, status_code=409)
     if here and not settings.get("server.login_local"):
         return await call_next(request)  # am eigenen PC kein Login nötig (Fernzugriff braucht das Passwort)
     if api and p not in ("/api/login", "/api/handy/verbinden") and not p.startswith("/api/hook/"):
@@ -453,6 +457,8 @@ async def extras_set(body: dict):
         extras.set_enabled(str(body.get("id") or ""), bool(body.get("enabled")))
     except KeyError:
         raise HTTPException(404, _t("Diese Extra-Funktion gibt es nicht."))
+    if not extras.enabled("live"):
+        await live.get().stop()  # läuft sie gerade? Dann ist hier Schluss
     await broadcast({"type": "extras", "status": extras.status()})  # andere offene Fenster und das Handy ziehen gleich nach
     return {"ok": True, "status": extras.status()}
 
@@ -1659,4 +1665,5 @@ from .routen import einrichtung as _r_einrichtung  # noqa: E402,F401
 from .routen import medien as _r_medien  # noqa: E402,F401
 from .routen import projekte as _r_projekte  # noqa: E402,F401
 from .routen import handy as _r_handy  # noqa: E402,F401
+from .routen import live as _r_live  # noqa: E402,F401
 from .routen import assistent as _r_assistent  # noqa: E402,F401

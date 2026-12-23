@@ -1,0 +1,73 @@
+"""Server-Bereich: Live-Steuerung (Bildschirm sehen und bedienen).
+
+Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
+"""
+from __future__ import annotations
+
+from .. import extras, live
+from ..server import HTTPException, _t, app
+
+
+def _on():
+    if not extras.enabled("live"):
+        raise HTTPException(403, _t("Die Live-Steuerung ist ausgeschaltet (Einstellungen → Extra-Funktionen)."))
+
+
+@app.get("/api/live")
+async def live_state():
+    _on()
+    s = live.get()
+    return {**s.public(img=True), "models": live.models(), "problem": s.allowed() if s.state == "aus" else ""}
+
+
+@app.post("/api/live/start")
+async def live_start(body: dict):
+    _on()
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, _t("Sag mir erst, was ich tun soll."))
+    why = await live.get().start(text[:2000], str(body.get("mode") or "machen"))
+    if why:
+        raise HTTPException(409, why)
+    return live.get().public()
+
+
+@app.post("/api/live/say")
+async def live_say(body: dict):
+    await live.get().say(str(body.get("text") or "")[:2000])
+    return live.get().public()
+
+
+@app.post("/api/live/voice")
+async def live_voice(body: dict):
+    """Gesprochene Ansage – kommt vom Mikrofon und ist deshalb auch während Flexanos eigener Klicks erlaubt. Ein „Ja“ zählt hier nicht:
+    Freigaben gibt es nur per Knopf, sonst könnte ein Video im Hintergrund etwas erlauben."""
+    s, text = live.get(), str(body.get("text") or "")[:2000]
+    if s.state == "frage" and (s.question or {}).get("kind") == "erlauben" and live.YES.match(text):
+        return {**s.public(), "button": True}
+    await s.say(text)
+    return s.public()
+
+
+@app.post("/api/live/answer")
+async def live_answer(body: dict):
+    await live.get().answer(bool(body.get("ok")))
+    return {"ok": True}
+
+
+@app.post("/api/live/pause")
+async def live_pause():
+    await live.get().pause(_t("Pause."))
+    return live.get().public()
+
+
+@app.post("/api/live/resume")
+async def live_resume():
+    await live.get().resume()
+    return live.get().public()
+
+
+@app.post("/api/live/stop")
+async def live_stop():
+    await live.get().stop()
+    return live.get().public()

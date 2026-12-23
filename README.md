@@ -69,6 +69,7 @@ Flexano startet schlank. Alles Weitere schaltest du unter **Einstellungen → Ex
 | Fernseher | Fire TV und Android TV steuern, „Mach Netflix an“ |
 | GitHub | Issues, Pull-Requests und rote Builds im Blick, Fehler per KI beheben |
 | Team | eigene Agenten mit festen Rollen |
+| Live-Steuerung | Sag, was du willst, und Flexano bedient deinen Bildschirm, während du zuschaust – oder zeigt dir, wo du klicken musst |
 | Plan & Regeln | ein Arbeitsplan, den Flexano selbstständig abarbeitet |
 | Browser · Anzeige | live beim Surfen zusehen · alles Gezeigte an einem Ort |
 

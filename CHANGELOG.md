@@ -18,6 +18,15 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Zweites Netz:** Bekannte Schlüssel werden aus Werkzeug-Ergebnissen entfernt, bevor die KI sie sieht
 - „Immer erlauben“ merkt sich keine Programme mehr, die löschen oder beliebige andere Befehle starten
 
+**Neu: Live-Steuerung** (Extra-Funktion, erst einschalten)
+- **Mach es für mich:** Sag oder schreib, was du willst. Flexano sieht den Bildschirm, klickt und tippt selbst, und du kannst
+  jederzeit dazwischenreden. **Zeig es mir:** Flexano markiert, wo du klicken musst, und wartet auf dich
+- **Anhalten:** Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht Flexano sofort Pause
+- **Fragt vorher:** vor Senden, Kaufen, Löschen, Installieren, Zustimmen und Eingaben ins Terminal. Unter Windows zählt dafür der echte
+  Name des Knopfs, nicht nur, was die KI behauptet. Passwort-Felder füllt es nie aus, das eigene Dashboard bedient es nie
+- Braucht ein Modell, das Bilder versteht. Wie schnell und treffsicher es ist, hängt vom Modell ab. Bilder werden nicht gespeichert,
+  gehen aber laufend an den eingestellten Anbieter. Markierungen direkt auf dem Bildschirm gibt es unter Windows, sonst im Dashboard
+
 **Schlanker**
 - **Extra-Funktionen mit Schalter** (Einstellungen → Extra-Funktionen): Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub,
   Team, Plan & Regeln, Browser und Anzeige stehen nur noch im Menü, wenn du sie einschaltest. Neue Installationen starten schlank

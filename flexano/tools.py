@@ -902,7 +902,7 @@ def _target_host(name: str, args: dict) -> str:
 
 
 # ------------------------------------------------------------------ Zugriff & Rechte
-PC_TOOLS ={"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "tool_create", "extension_create"}
+PC_TOOLS ={"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "tool_create", "extension_create", "live_control"}
 WRITE_TOOLS = {"shell", "python", "write_file", "edit_file", "undo", "tool_create", "extension_create", "open_with"}
 PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "show", "open_with"}
 # Werkzeuge, die fremden Text ins Gespräch holen – und die, nach denen dann immer gefragt wird
@@ -1096,4 +1096,4 @@ async def smart_check(name: str, reason: str, args: dict) -> str:
 # Weitere Werkzeuge laden
 from . import tools_extra  # noqa: E402,F401
 from . import automation  # noqa: E402,F401
-from . import extras  # noqa: E402
+from . import extras, live  # noqa: E402,F401

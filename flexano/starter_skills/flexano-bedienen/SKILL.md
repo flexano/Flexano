@@ -22,7 +22,7 @@ Fragen wie „Was kannst du?“, „Wie stelle ich X ein?“, „Wo trage ich de
 - **Fähigkeiten-Check**: zeigt, ob die Modelle für Telefonieren, Sprechen, Bilder usw. reichen und was fehlt.
 - **Sprechen**: Stimme, Weckwort („Flexano“ oder ein eigener Name), Dazwischenreden, Stimmerkennung, Telefonieren.
 - **Kanäle**: Telegram, Discord, Signal, Matrix, E-Mail, ntfy. **Benachrichtigungen**: Push, wenn fertig.
-- **Extra-Funktionen**: Schalter für Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub, Team, Plan, Browser, Anzeige.
+- **Extra-Funktionen**: Schalter für Projekte, Galerie & Medien, 3D-Werkstatt, Fernseher, GitHub, Team, Live-Steuerung (Bildschirm live bedienen oder zeigen), Plan, Browser, Anzeige.
   Eingeschaltetes steht links im Menü, beim Ausschalten wird nichts gelöscht.
 - **Zugriff & Rechte**, **Tresor** (Passwörter), **Fernzugriff** (Handy), **Aussehen** (hell/dunkel automatisch).
 

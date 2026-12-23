@@ -1,0 +1,463 @@
+"""Bildschirm, Maus und Tastatur für die Live-Steuerung (live.py) – die Schicht direkt am Betriebssystem.
+
+Windows kann mehr als die anderen: Es sagt uns unabhängig von der KI, wie der Knopf unter der Maus wirklich heißt,
+ob ein Feld ein Passwort-Feld ist und welches Fenster vorne ist. Dort wird auch direkt auf den Bildschirm gezeichnet.
+macOS und Linux: gleiche Steuerung, Markierungen erscheinen im Dashboard-Bild.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import ctypes
+import math
+import os
+import queue
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+
+from . import osapi
+from .fehler import swallowed
+
+WIN = osapi.IS_WIN
+
+
+@dataclass
+class Element:
+    """Was an einer Stelle des Bildschirms wirklich liegt. known=False: Das System konnte es nicht sagen."""
+    name: str = ""
+    window: str = ""
+    program: str = ""
+    password: bool = False
+    known: bool = False
+
+
+# ================================================================== Windows
+if WIN:
+    from ctypes import wintypes as W
+
+    U, G, K = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32"), ctypes.WinDLL("kernel32")
+    OLE, OLEAUT = ctypes.WinDLL("ole32"), ctypes.WinDLL("oleaut32")
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+    U.WindowFromPoint.argtypes, U.WindowFromPoint.restype = [W.POINT], W.HWND
+    U.GetAncestor.argtypes, U.GetAncestor.restype = [W.HWND, W.UINT], W.HWND
+    U.GetForegroundWindow.restype = W.HWND
+    U.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
+    U.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
+    U.ShowWindow.argtypes = [W.HWND, ctypes.c_int]
+    U.SetForegroundWindow.argtypes = [W.HWND]
+    U.IsWindow.argtypes = [W.HWND]
+    U.DefWindowProcW.argtypes, U.DefWindowProcW.restype = [W.HWND, W.UINT, W.WPARAM, W.LPARAM], LRESULT
+    U.GetAsyncKeyState.restype = ctypes.c_short
+    U.GetDC.argtypes, U.GetDC.restype = [W.HWND], W.HDC
+    U.ReleaseDC.argtypes = [W.HWND, W.HDC]
+    U.DestroyWindow.argtypes = [W.HWND]
+    G.CreateCompatibleDC.argtypes, G.CreateCompatibleDC.restype = [W.HDC], W.HDC
+    G.SelectObject.argtypes, G.SelectObject.restype = [W.HDC, W.HGDIOBJ], W.HGDIOBJ
+    G.DeleteObject.argtypes, G.DeleteDC.argtypes = [W.HGDIOBJ], [W.HDC]
+    OLEAUT.SysFreeString.argtypes = [ctypes.c_void_p]
+
+    def _title(h) -> str:
+        b = ctypes.create_unicode_buffer(400)
+        U.GetWindowTextW(h, b, 400)
+        return b.value
+
+    def _program(h) -> str:
+        pid = W.DWORD()
+        U.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        try:
+            import psutil
+            return psutil.Process(pid.value).name().lower()
+        except Exception:
+            return ""
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort), ("d", ctypes.c_ubyte * 8)]
+
+    def _guid(s: str) -> _Guid:
+        g = _Guid()
+        OLE.CLSIDFromString(ctypes.c_wchar_p(s), ctypes.byref(g))
+        return g
+
+    def _com(ptr, index: int, *types):
+        """Methode Nr. index einer COM-Schnittstelle."""
+        table = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[index])
+
+    _UIA = threading.local()
+
+    def _uia():
+        if not getattr(_UIA, "ptr", None):
+            OLE.CoInitializeEx(None, 0)
+            p = ctypes.c_void_p()
+            clsid, iid = _guid("{FF48DBA4-60EF-4201-AA87-54103EEF594E}"), _guid("{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}")
+            if OLE.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(p)) or not p.value:
+                raise OSError("UI-Automation nicht verfügbar")
+            _UIA.ptr = p
+        return _UIA.ptr
+
+    def _describe(el: ctypes.c_void_p) -> tuple[str, bool]:
+        s, pw = ctypes.c_void_p(), W.BOOL()
+        _com(el, 23, ctypes.POINTER(ctypes.c_void_p))(el, ctypes.byref(s))       # CurrentName
+        name = ctypes.wstring_at(s.value) if s.value else ""
+        if s.value:
+            OLEAUT.SysFreeString(s)
+        ok = _com(el, 35, ctypes.POINTER(W.BOOL))(el, ctypes.byref(pw)) == 0      # CurrentIsPassword
+        _com(el, 2)(el)                                                            # Release
+        return name, bool(ok and pw.value)
+
+    def _uia_at(x: int, y: int) -> tuple[str, bool]:
+        p, el = _uia(), ctypes.c_void_p()
+        if _com(p, 7, W.POINT, ctypes.POINTER(ctypes.c_void_p))(p, W.POINT(x, y), ctypes.byref(el)) or not el.value:
+            raise OSError("kein Element")
+        return _describe(el)
+
+    def _uia_focus() -> tuple[str, bool]:
+        p, el = _uia(), ctypes.c_void_p()
+        if _com(p, 8, ctypes.POINTER(ctypes.c_void_p))(p, ctypes.byref(el)) or not el.value:
+            raise OSError("kein Fokus")
+        return _describe(el)
+
+
+_ASK = concurrent.futures.ThreadPoolExecutor(1, "live-element")
+
+
+def _ask(fn, *a):
+    """Hängende Programme dürfen uns nicht mit anhalten."""
+    global _ASK
+    try:
+        return _ASK.submit(fn, *a).result(1.2)
+    except concurrent.futures.TimeoutError:
+        _ASK = concurrent.futures.ThreadPoolExecutor(1, "live-element")
+        return None
+    except Exception:
+        return None
+
+
+# ================================================================== Der Schreibtisch
+class Desk:
+    def __init__(self):
+        self.area = (0, 0, 0, 0)     # links, oben, Breite, Höhe des Hauptbildschirms (Maus-Einheiten)
+        self.expected = None         # wo die Maus nach unserer letzten Bewegung stehen muss
+        self.last_input = 0.0        # wann wir zuletzt selbst geklickt/getippt haben
+        self.overlay = None
+        self.own_esc = False         # wir drücken gerade selbst Esc
+        if WIN:
+            try:  # echte Pixel, auch bei 125 % Skalierung – sonst klickt man daneben
+                ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
+            except Exception:
+                swallowed()
+
+    # ---------------------------------------------------------------- sehen
+    def capture(self):
+        """Hauptbildschirm als Pillow-Bild (wird nirgends gespeichert)."""
+        from PIL import Image
+        try:
+            import mss
+            with mss.mss() as s:
+                mons = s.monitors[1:] or s.monitors
+                m = next((x for x in mons if x["left"] == 0 and x["top"] == 0), mons[0])
+                self.area = (m["left"], m["top"], m["width"], m["height"])
+                shot = s.grab(m)
+                return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        except Exception:
+            if not osapi.IS_LINUX:
+                raise
+        fd, path = tempfile.mkstemp(suffix=".png")  # Wayland: nur über das System-Werkzeug
+        os.close(fd)
+        try:
+            osapi.screenshot(path)
+            with Image.open(path) as im:
+                im = im.convert("RGB")
+            self.area = (0, 0, *im.size)
+            return im
+        finally:
+            os.unlink(path)
+
+    def cursor(self) -> tuple[int, int]:
+        if WIN:
+            p = W.POINT()
+            U.GetCursorPos(ctypes.byref(p))
+            return p.x, p.y
+        if osapi.IS_LINUX:
+            from .pc import _x
+            d = _x()
+            try:
+                p = d.screen().root.query_pointer()
+                return p.root_x, p.root_y
+            finally:
+                d.close()
+        from pynput import mouse
+        x, y = mouse.Controller().position
+        return int(x), int(y)
+
+    def taken_over(self) -> bool:
+        """Hat der Mensch die Maus bewegt?"""
+        if not self.expected:
+            return False
+        x, y = self.cursor()
+        return math.hypot(x - self.expected[0], y - self.expected[1]) > 30
+
+    def esc(self) -> bool:
+        """Wurde Esc gedrückt? (Einzelne Abfrage – es wird nichts mitgelesen.)"""
+        try:
+            if WIN:
+                down = bool(U.GetAsyncKeyState(0x1B) & 0x8001)  # immer abfragen: das löscht auch die Notiz „wurde gedrückt“
+                return down and not self.own_esc
+            if osapi.IS_MAC:
+                import Quartz
+                return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateHIDSystemState, 53))
+            from Xlib import XK
+            from .pc import _x
+            d = _x()
+            try:
+                code = d.keysym_to_keycode(XK.XK_Escape)
+                return bool(d.query_keymap()[code // 8] & (1 << (code % 8)))
+            finally:
+                d.close()
+        except Exception:
+            return False
+
+    # ---------------------------------------------------------------- nachsehen, was da ist
+    def element(self, x: int, y: int) -> Element:
+        if not WIN:
+            return Element()
+        h = U.GetAncestor(U.WindowFromPoint(W.POINT(x, y)), 2)
+        got = _ask(_uia_at, x, y)
+        return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None)
+
+    def focus(self) -> Element:
+        """Fenster und Feld, in das gerade getippt würde."""
+        if not WIN:
+            return Element()
+        h = U.GetForegroundWindow()
+        got = _ask(_uia_focus)
+        return Element(got[0] if got else "", _title(h), _program(h), bool(got and got[1]), got is not None)
+
+    def window(self):
+        return U.GetForegroundWindow() if WIN else None
+
+    def to_front(self, h) -> None:
+        if WIN and h and U.IsWindow(h):
+            U.ShowWindow(h, 9) if U.IsIconic(W.HWND(h)) else None
+            U.SetForegroundWindow(h)
+
+    def minimize(self, h) -> None:
+        if WIN and h:
+            U.ShowWindow(h, 6)
+
+    # ---------------------------------------------------------------- handeln
+    def _go(self, x: int, y: int):
+        """Maus sichtbar gleiten lassen (kurz), damit man folgen kann."""
+        x0, y0 = self.cursor()
+        for i in range(1, 7):
+            p = (round(x0 + (x - x0) * i / 6), round(y0 + (y - y0) * i / 6))
+            self.expected = p
+            self._mouse("move", *p)
+            time.sleep(0.012)
+
+    def _mouse(self, action, x=None, y=None, button="left", amount=3):
+        self.last_input = time.time()
+        if osapi.IS_LINUX:
+            from .pc import _mouse
+            if action in ("scroll", "scroll_up"):
+                action, amount = "scroll", amount if action == "scroll_up" else -amount
+            return _mouse(action, x, y, {"left": 1, "middle": 2, "right": 3}[button], amount)
+        return osapi.mouse(action, x, y, button, amount)
+
+    def click(self, x: int, y: int, button="left", double=False):
+        self._go(x, y)
+        self._mouse("double" if double else "click", x, y, button)
+
+    def drag(self, x: int, y: int, x2: int, y2: int):
+        self._go(x, y)
+        if osapi.IS_LINUX:
+            osapi.nope("Ziehen mit der Maus")
+        from pynput import mouse
+        c = mouse.Controller()
+        c.press(mouse.Button.left)
+        try:
+            time.sleep(0.06)
+            self._go(x2, y2)
+            time.sleep(0.06)
+        finally:
+            c.release(mouse.Button.left)
+
+    def scroll(self, x: int, y: int, amount: int):
+        self._go(x, y)
+        self._mouse("scroll_up" if amount < 0 else "scroll", x, y, "left", abs(amount))
+
+    def type(self, text: str):
+        self.last_input = time.time()
+        if osapi.IS_LINUX:
+            from .pc import _type
+            _type(text)
+        else:
+            osapi.type_text(text)
+        self.last_input = time.time()
+
+    def key(self, combo: str):
+        self.last_input = time.time()
+        self.own_esc = "esc" in combo.lower()  # unser eigenes Esc ist kein Stopp
+        try:
+            if osapi.IS_LINUX:
+                from .pc import _press_combo
+                _press_combo(combo)
+            else:
+                osapi.key_combo(combo)
+            if self.own_esc:
+                time.sleep(0.05)
+                self.esc()
+        finally:
+            self.own_esc = False
+        self.last_input = time.time()
+
+    # ---------------------------------------------------------------- zeichnen
+    def show(self, status: str = "", marks: list[dict] | None = None):
+        """Rahmen, Status und Markierungen über allem. Klicks gehen hindurch; auf Bildschirmfotos ist es unsichtbar."""
+        if not WIN:
+            return
+        try:
+            if self.overlay is None:
+                self.overlay = Overlay()
+            self.overlay.put(self.area, status, marks or [])
+        except Exception:
+            swallowed()
+
+    def hide(self):
+        if self.overlay:
+            self.overlay.close()
+            self.overlay = None
+
+
+# ================================================================== Zeichnen auf dem Bildschirm (Windows)
+def draw(size: tuple[int, int], status: str, marks: list[dict]):
+    """Das durchsichtige Bild, das über den Bildschirm gelegt wird."""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h = size
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    unit = max(1.0, h / 1080)
+
+    def font(px):
+        for name in ("segoeuib.ttf", "DejaVuSans-Bold.ttf"):
+            try:
+                return ImageFont.truetype(name, round(px * unit))
+            except OSError:
+                continue
+        return ImageFont.load_default(round(px * unit))
+
+    acc = (31, 178, 208)
+    if status:
+        for i in range(round(7 * unit)):
+            d.rectangle((i, i, w - 1 - i, h - 1 - i), outline=(*acc, max(0, 230 - i * 30)))
+        f = font(15)
+        tw = d.textlength(status, font=f)
+        x0, y0, pad = (w - tw) / 2, 14 * unit, 16 * unit
+        d.rounded_rectangle((x0 - pad, y0, x0 + tw + pad, y0 + 34 * unit), 17 * unit, fill=(16, 24, 34, 240), outline=(*acc, 255), width=round(1.5 * unit))
+        d.text((w / 2, y0 + 17 * unit), status, font=f, fill=(255, 255, 255, 255), anchor="mm")
+    for n, m in enumerate(marks, 1):
+        x, y, r = m["x"], m["y"], 30 * unit
+        d.ellipse((x - r, y - r, x + r, y + r), outline=(255, 255, 255, 255), width=round(8 * unit))
+        d.ellipse((x - r, y - r, x + r, y + r), outline=(*acc, 255), width=round(5 * unit))
+        text = (f"{n}. " if len(marks) > 1 else "") + str(m.get("text") or "")[:90]
+        if text.strip():
+            f = font(17)
+            tw = d.textlength(text, font=f)
+            bx = min(max(x - tw / 2, 24 * unit), w - tw - 24 * unit)
+            by = y + r + 12 * unit if y + r + 60 * unit < h else y - r - 50 * unit
+            d.rounded_rectangle((bx - 14 * unit, by, bx + tw + 14 * unit, by + 38 * unit), 12 * unit, fill=(16, 24, 34, 245), outline=(*acc, 255), width=round(2 * unit))
+            d.text((bx + tw / 2, by + 19 * unit), text, font=f, fill=(255, 255, 255, 255), anchor="mm")
+    return im
+
+
+class Overlay:
+    """Ein durchklickbares Fenster in einem eigenen Thread."""
+    def __init__(self):
+        self.q: queue.Queue = queue.Queue()
+        self.error = ""
+        self.t = threading.Thread(target=self._run, name="live-overlay", daemon=True)
+        self.t.start()
+
+    def put(self, area, status, marks):
+        self.q.put((area, status, [{**m, "x": m["x"] - area[0], "y": m["y"] - area[1]} for m in marks]))
+
+    def close(self):
+        self.q.put(None)
+        self.t.join(2)
+
+    def _run(self):
+        try:
+            self._loop()
+        except Exception as e:
+            self.error = str(e)
+            swallowed()
+
+    def _loop(self):
+        class WC(ctypes.Structure):
+            _fields_ = [("style", W.UINT), ("proc", WNDPROC), ("a", ctypes.c_int), ("b", ctypes.c_int), ("inst", W.HINSTANCE), ("icon", W.HICON),
+                        ("cur", W.HANDLE), ("bg", W.HBRUSH), ("menu", W.LPCWSTR), ("name", W.LPCWSTR)]
+        proc = WNDPROC(lambda h, m, w, l: U.DefWindowProcW(h, m, w, l))
+        name = f"FlexanoLive{id(self)}"
+        wc = WC(proc=proc, name=name)
+        U.RegisterClassW(ctypes.byref(wc))
+        U.CreateWindowExW.restype = W.HWND
+        # durchsichtig, durchklickbar, immer oben, nicht in der Taskleiste, nimmt nie den Fokus
+        hwnd = W.HWND(U.CreateWindowExW(0x80000 | 0x20 | 0x8 | 0x80 | 0x8000000, name, "Flexano Live", 0x80000000, 0, 0, 1, 1, None, None, None, None))
+        if not hwnd.value:
+            raise OSError("Overlay-Fenster ging nicht auf")
+        if os.environ.get("FLEXANO_LIVE_SICHTBAR") != "1":  # (nur für Test-Fotos sichtbar)
+            U.SetWindowDisplayAffinity(hwnd, 0x11)  # für Bildschirmfotos unsichtbar, sonst sähe die KI ihre eigenen Pfeile
+        U.ShowWindow(hwnd, 8)
+        msg = W.MSG()
+        try:
+            while True:
+                while U.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    U.TranslateMessage(ctypes.byref(msg))
+                    U.DispatchMessageW(ctypes.byref(msg))
+                try:
+                    job = self.q.get(timeout=0.05)
+                    while not self.q.empty():
+                        job = self.q.get_nowait() if job is not None else job
+                        if job is None:
+                            break
+                except queue.Empty:
+                    continue
+                if job is None:
+                    return
+                self._paint(hwnd, *job)
+        finally:
+            U.DestroyWindow(hwnd)
+
+    def _paint(self, hwnd, area, status, marks):
+        from PIL import Image, ImageChops
+        left, top, w, h = area
+        if not w or not h:
+            return
+        r, g, b, a = draw((w, h), status, marks).split()
+        data = Image.merge("RGBA", (ImageChops.multiply(b, a), ImageChops.multiply(g, a), ImageChops.multiply(r, a), a)).tobytes()
+
+        class BI(ctypes.Structure):
+            _fields_ = [("size", W.DWORD), ("w", W.LONG), ("h", W.LONG), ("planes", W.WORD), ("bits", W.WORD), ("comp", W.DWORD), ("img", W.DWORD),
+                        ("xp", W.LONG), ("yp", W.LONG), ("used", W.DWORD), ("imp", W.DWORD), ("colors", W.DWORD * 3)]
+
+        class BLEND(ctypes.Structure):
+            _fields_ = [("op", ctypes.c_byte), ("flags", ctypes.c_byte), ("alpha", ctypes.c_ubyte), ("fmt", ctypes.c_byte)]
+        bi = BI(size=40, w=w, h=-h, planes=1, bits=32)
+        screen, bits = U.GetDC(None), ctypes.c_void_p()
+        dc = G.CreateCompatibleDC(screen)
+        G.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE, W.DWORD]
+        G.CreateDIBSection.restype = W.HBITMAP
+        bmp = G.CreateDIBSection(screen, ctypes.byref(bi), 0, ctypes.byref(bits), None, 0)
+        try:
+            ctypes.memmove(bits, data, len(data))
+            old = G.SelectObject(dc, bmp)
+            U.UpdateLayeredWindow.argtypes = [W.HWND, W.HDC, ctypes.c_void_p, ctypes.c_void_p, W.HDC, ctypes.c_void_p, W.DWORD, ctypes.c_void_p, W.DWORD]
+            U.UpdateLayeredWindow(hwnd, screen, ctypes.byref(W.POINT(left, top)), ctypes.byref(W.SIZE(w, h)), dc, ctypes.byref(W.POINT(0, 0)), 0,
+                                  ctypes.byref(BLEND(0, 0, 255, 1)), 2)
+            G.SelectObject(dc, old)
+        finally:
+            G.DeleteObject(bmp)
+            G.DeleteDC(dc)
+            U.ReleaseDC(None, screen)

@@ -364,6 +364,20 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .chip{border-radius:var(--r-pill)!important}
 
 /* ---------- Segment-Schalter & Pillen */
+.lvtop{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.lvtop .grow{flex:1}.lvspk{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}#lvAsk:empty{display:none}
+.lvgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px;align-items:stretch}
+.lvscreen{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center}
+.lvscreen.on{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+.lvscreen img{width:100%;height:100%;object-fit:contain;display:block}.lvscreen img.hide{display:none}
+.lvempty{padding:24px;max-width:520px;text-align:center;color:var(--muted);line-height:1.55}.lvempty b{display:block;color:var(--text);font-size:16px;margin-bottom:6px}.lvempty .row{justify-content:center;margin-top:14px;gap:8px}
+.lvstate{position:absolute;left:12px;top:12px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:12px;font-weight:600}.lvstate:empty{display:none}
+.lvside{display:flex;flex-direction:column;gap:10px;min-height:0;position:relative}
+.lvlog{flex:1 1 0;min-height:160px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.lvlog div{padding:7px 11px;border-radius:12px;background:var(--panel2);max-width:92%;align-self:flex-start;overflow-wrap:anywhere}.lvlog .du{align-self:flex-end;background:color-mix(in srgb,var(--accent) 18%,var(--panel))}.lvlog .frage{border:1px solid var(--warn)}
+.lvlog p{margin:auto;color:var(--muted);text-align:center}
+.lvask{background:var(--panel);border:1px solid var(--warn);border-radius:var(--r);padding:12px;font-size:13px;overflow-wrap:anywhere}.lvask .row{margin-top:10px;gap:8px}
+.lvbar{display:flex;gap:8px;margin-top:14px;align-items:center}.lvbar input{flex:1;min-width:0;height:44px}.lvbar .btn{height:44px}.lvbar #lvMic.on{background:var(--bad);color:#fff;border-color:transparent}.lvbar #lvMic.hear{box-shadow:0 0 0 4px color-mix(in srgb,var(--bad) 30%,transparent)}
+@media(max-width:900px){.lvgrid{grid-template-columns:minmax(0,1fr)}.lvlog{flex:none;height:210px}}
 .seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-pill);padding:3px;gap:2px}
 .seg button{all:unset;cursor:pointer;padding:6px 13px;border-radius:var(--r-pill);font-size:12.5px;font-weight:600;color:var(--muted);display:flex;gap:6px;align-items:center;transition:.15s}
 .seg button:hover{color:var(--text)}
@@ -926,6 +940,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <button class="nb hide" data-p="projekte" title="Projekte"><span class="nic"><svg class="ic"><use href="#i-rocket"/></svg></span><span class="lbl">Projekte</span></button>
   <button class="nb" data-p="notizen" title="Notizen"><span class="nic"><svg class="ic"><use href="#i-notebook-pen"/></svg></span><span class="lbl">Notizen</span></button>
   <button class="nb hide" data-p="tv" title="Fernseher"><span class="nic"><svg class="ic"><use href="#i-monitor"/></svg></span><span class="lbl">Fernseher</span></button>
+  <button class="nb hide" data-p="live" title="Live-Steuerung"><span class="nic"><svg class="ic"><use href="#i-zap"/></svg></span><span class="lbl">Live-Steuerung</span><span class="cnt hide" id="cntLive">an</span></button>
   <button class="nb hide" data-p="werkstatt3d" title="3D-Werkstatt"><span class="nic"><svg class="ic"><use href="#i-box"/></svg></span><span class="lbl">3D-Werkstatt</span></button>
   <button class="nb hide" data-p="github" title="GitHub"><span class="nic"><svg class="ic"><use href="#i-command"/></svg></span><span class="lbl">GitHub</span></button>
   <button class="nb hide" data-p="plan" title="Plan & Regeln"><span class="nic"><svg class="ic"><use href="#i-clipboard-list"/></svg></span><span class="lbl">Plan & Regeln</span></button>
@@ -1854,6 +1869,25 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <button class="advbtn" id="advBtn" onclick="toggleAdv()"><svg class="ic"><use href="#i-sliders-vertical"/></svg> Erweiterte Einstellungen <span class="small muted" style="font-weight:500">– für Profis und Sonderfälle</span><svg class="ic chev"><use href="#i-chevron-down"/></svg></button>
     <div class="hubgrid hide" id="hubAdv"></div>
   </div>
+</section>
+
+<!-- LIVE-STEUERUNG -->
+<section class="page" id="p-live" style="max-width:1400px">
+  <h1>Live-Steuerung</h1>
+  <p class="sub">Sag oder schreib, was du willst. Flexano bedient den Bildschirm, während du zuschaust – oder zeigt dir, wo du klicken musst.</p>
+  <div class="lvtop"><div class="seg" id="lvMode"><button data-v="machen" onclick="lvMode('machen')"><svg class="ic sm"><use href="#i-zap"/></svg> Mach es für mich</button><button data-v="zeigen" onclick="lvMode('zeigen')"><svg class="ic sm"><use href="#i-eye"/></svg> Zeig es mir</button></div>
+    <label class="lvspk" title="Flexano liest vor, was es tut"><span class="switch"><input type="checkbox" id="lvSpeak" onchange="lvSpeakSet(this.checked)"><i></i></span><span>Vorlesen</span></label>
+    <span class="grow"></span>
+    <button class="btn hide" id="lvPause" onclick="lvPause()"></button>
+    <button class="btn bad hide" id="lvStop" onclick="lvStop()"><svg class="ic sm"><use href="#i-square"/></svg> Stopp</button></div>
+  <div class="lvgrid">
+    <div class="lvscreen" id="lvScreen"><img id="lvImg" alt="" class="hide"><div class="lvempty" id="lvEmpty"></div><span class="lvstate" id="lvState"></span></div>
+    <div class="lvside"><div class="lvlog" id="lvLog" aria-live="polite"></div><div id="lvAsk"></div></div>
+  </div>
+  <div class="lvbar"><button class="btn" id="lvMic" onclick="lvMic()" title="Mikrofon an/aus" aria-label="Mikrofon an/aus"><svg class="ic"><use href="#i-mic"/></svg></button>
+    <input type="text" id="lvInput" maxlength="2000" placeholder="Zum Beispiel: Mach den Dunkelmodus an" onkeydown="if(event.key==='Enter'&&!event.isComposing)lvSend()">
+    <button class="btn pri" onclick="lvSend()" id="lvGo">Los</button></div>
+  <p class="muted small" id="lvInfo"></p>
 </section>
 
 <!-- EXTRA-FUNKTIONEN -->

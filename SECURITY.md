@@ -23,6 +23,9 @@ Du bekommst so schnell wie möglich eine Antwort; behoben wird in der nächsten 
 - Befehle laufen nur dann ohne Nachfrage, wenn Flexano sie vollständig versteht und jedes Programm darin freigegeben ist.
   An Flexanos eigene Schlüssel-Dateien kommen die KI-Werkzeuge nicht heran, und bekannte Schlüssel werden aus Ergebnissen
   entfernt. Eine echte Abschottung ist das nicht: Python-Code und Programme, die du erlaubst, laufen mit deinen Rechten.
+- **Live-Steuerung** (Extra-Funktion, standardmäßig aus): Dabei gehen laufend Bilder des ganzen Bildschirms an das eingestellte
+  Bild-Modell. Heikle Klicks fragen nach, erkannt am Namen des Knopfs (unter Windows vom System, sonst nur laut KI). Knöpfe ohne
+  klaren Namen und Tricks auf Webseiten können dem entgehen: Bleib dabei und stoppe mit Esc, wenn etwas nicht stimmt.
 - Keys und Tresor liegen verschlüsselt bzw. nur für dich lesbar in `~/.flexano` und kommen nie ins Repository oder in Sicherungen.
 - Was Flexano am PC darf, legst du selbst fest („Nachfragen“, „Klug“, „Voll“, „Nur lesen“).
 - **Apps** (Home Assistant & Co.) bekommen eigene Rechte: „Steuern“, „Vor Änderungen fragen“ (Standard) oder „Nur lesen“.
