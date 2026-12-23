@@ -21,6 +21,7 @@ class Anbieter:
         self.error = {}             # ref → Fehlertext (Limit, Störung …)
         self.lists = {"groq": ["qwen/qwen3.8-27b", "whisper-large-v3"]}
         self.calls = []
+        self.slow = {}              # ref → Sekunden, die der Test mit dem Testbild dauert
 
     async def chat(self, ref, messages, tools=None, temperature=None, max_tokens=None):
         self.calls.append(ref)
@@ -33,6 +34,7 @@ class Anbieter:
         if has_img and ref in self.blind:
             return Reply(text="Ich kann hier kein Bild erkennen.", model=ref)
         if has_img and "Zahl" in str(messages[-1].get("content")):
+            await asyncio.sleep(self.slow.get(ref, 0))
             return Reply(text="47", model=ref)
         return Reply(text='{"say":"ok","do":[],"done":true}' if has_img else "OK", model=ref)
 
@@ -51,13 +53,13 @@ def anbieter(monkeypatch):
     keyed = {"groq", "anthropic", "openrouter"}
     monkeypatch.setattr(settings, "providers", lambda: {k: {**v, "has_key": k in keyed} for k, v in real().items()})
     keep = copy.deepcopy(settings.get("models")), copy.deepcopy(settings.get("live"))
-    for d in (mw.SWITCHED, mw.DEAD, mw._LOCKS):
+    for d in (mw.SWITCHED, mw.DEAD, mw.SEARCH, mw.FAILED):
         d.clear()
     mw.NOTES.clear()
     yield a
     settings.set("models", keep[0])
     settings.set("live", keep[1])
-    for d in (mw.SWITCHED, mw.DEAD, mw._LOCKS):
+    for d in (mw.SWITCHED, mw.DEAD, mw.SEARCH, mw.FAILED):
         d.clear()
 
 
@@ -187,3 +189,47 @@ def test_gelernte_wechsel_gelten_auch_fuer_alte_sicherungen():
                                       ("Zeitüberschreitung nach 90 s", False), ("401: invalid api key", False)])
 def test_erkennt_abgeschaltete_modelle(msg, gone):
     assert mw.is_gone(msg) is gone
+
+
+def test_live_wartet_auf_die_suche_statt_abzubrechen(anbieter, monkeypatch):
+    """Die Suche dauert länger als die Wartezeit – die Live-Steuerung zeigt „Suche neues Modell …“ und wartet weiter."""
+    from PIL import Image
+
+    from test_live import FakeDesk
+    settings.set("live.models", [])
+    settings.set("models.vision", [OLD, NEW])
+    anbieter.slow[NEW] = 1.0
+    monkeypatch.setattr(live, "models", lambda: [OLD])
+    monkeypatch.setattr(live.Live._answer, "__defaults__", (0.3,))
+    desk = FakeDesk()
+    lv = live.Live(lambda ev: asyncio.sleep(0), desk)
+    lv.said = ["Mach was"]
+    data, _ = asyncio.run(lv._think(Image.new("RGB", (400, 200))))
+    texts = [m["text"] for m in lv.log]
+    assert data and lv.model == NEW and texts.index("Suche neues Modell …") < texts.index(next(t for t in texts if t.startswith("Modell gewechselt")))
+    assert any(st and st[0].startswith("Suche neues Modell") for st in desk.shown)
+
+
+def test_esc_stoppt_sofort_und_die_suche_laeuft_weiter(anbieter, monkeypatch):
+    from test_live import FakeDesk
+    settings.set("live.models", [])
+    settings.set("models.vision", [OLD, NEW])
+    anbieter.slow[NEW] = 1.5
+    monkeypatch.setattr(live, "models", lambda: [OLD])
+    desk = FakeDesk()
+    lv = live.Live(lambda ev: asyncio.sleep(0), desk)
+
+    async def go():
+        import time
+        await lv.start("Mach was")
+        while not mw.searching():
+            await asyncio.sleep(0.02)
+        t = time.time()
+        desk.escaped = True
+        while lv.state != "aus":
+            await asyncio.sleep(0.02)
+        stopped = time.time() - t
+        assert stopped < 0.5 and mw.searching() and not desk.acts  # gestoppt, aber die Suche läuft weiter
+        await asyncio.gather(*mw.SEARCH.values())
+    asyncio.run(go())
+    assert mw.SWITCHED[OLD] == NEW and settings.get("models.vision") == [NEW]

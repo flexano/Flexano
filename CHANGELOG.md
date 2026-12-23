@@ -37,6 +37,10 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   kostenpflichtigen, sondern sagt Bescheid
 - Bild-Modelle werden mit einem kleinen Testbild geprüft, nicht nur am Namen erkannt. Neues Bild-Modell bei Groq: Qwen 3.8 27B
 - Live-Steuerung: Bilder gehen quadratisch aufgefüllt ans Modell, damit Klicks auch bei breiten Bildschirmen in der Höhe stimmen
+- Live-Steuerung, zweiter Blick: Bei Modellen, die nicht nachweislich genau treffen, sieht Flexano vor dem Klick einen vergrößerten
+  Ausschnitt um die Stelle an und bestimmt sie genauer (Einstellung „Live-Steuerung: zweiter Blick“: auto, an, aus)
+- Sucht Flexano Ersatz für ein verschwundenes Modell, läuft die Suche im Hintergrund weiter, statt nach 45 Sekunden neu anzufangen.
+  Die Live-Steuerung zeigt solange „Suche neues Modell …“; Esc stoppt weiter sofort
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

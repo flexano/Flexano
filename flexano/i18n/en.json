@@ -3309,5 +3309,7 @@
  "Im Nur-Lesen-Modus kann ich nur zeigen, nicht selbst klicken. Wähle „Zeig es mir“ oder ändere die Zugriffsstufe.": "In read-only mode I can only show, not click. Choose “Show me” or change the access level.",
  "Es fehlt ein KI-Modell, das Bilder versteht (Einstellungen → Modelle & API-Keys).": "An AI model that understands images is missing (Settings → Models & API keys).",
  "Gehört:": "Heard:",
- "Jetzt starten": "Start now"
+ "Jetzt starten": "Start now",
+ "Suche neues Modell …": "Looking for a new model …",
+ "Suche neues Modell … · Esc = Stopp": "Looking for a new model … · Esc = stop"
 }

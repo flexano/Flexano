@@ -119,6 +119,19 @@ def square(img):
     return out
 
 
+def crop_around(img, x: float, y: float, side: int):
+    """Quadratischer Ausschnitt um (x, y) in Bildpunkten des Bilds, am Rand nach innen geschoben. Gibt (Ausschnitt, links, oben) zurück."""
+    side = min(side, img.width, img.height)
+    left = int(min(max(x - side / 2, 0), img.width - side))
+    top = int(min(max(y - side / 2, 0), img.height - side))
+    return img.crop((left, top, left + side, top + side)), left, top
+
+
+REFINE = """Das Bild ist ein vergrößerter Ausschnitt vom Bildschirm. Gesucht ist: „{target}“.
+Antworte NUR mit JSON: {{"x":…,"y":…}} – die Mitte dieses Elements als Zahlen von 0 bis 1000 innerhalb dieses Ausschnitts
+(0,0 = oben links, 1000 = ganz rechts bzw. ganz unten). Ist es nicht zu sehen: {{"x":null,"y":null}}."""
+
+
 def jpeg(img, quality: int) -> str:
     b = io.BytesIO()
     img.save(b, "JPEG", quality=quality)
@@ -168,6 +181,7 @@ class Live:
         self.said: list[str] = []     # Ansagen des Nutzers, die letzte zählt am meisten
         self.history: list[str] = []
         self.preview, self.steps, self.started, self.model = "", 0, 0.0, ""
+        self.shot = None  # letztes Bildschirmfoto in voller Größe (nur im Speicher, solange es läuft)
         self.task = self.watcher = self.thinking = self.pushing = None
         self.halt = self.fresh = False   # sofort anhalten / neue Ansage da
         self.wake = asyncio.Event()
@@ -276,7 +290,7 @@ class Live:
         for t in (self.thinking, self.task, self.watcher):
             if t and t is not asyncio.current_task():
                 t.cancel()
-        self.preview = ""   # kein Bild behalten
+        self.preview, self.shot = "", None   # kein Bild behalten
         self.desk.expected = None
         await asyncio.to_thread(self.desk.hide)
         if self.home and self.desk.last_input > self.started:
@@ -377,6 +391,7 @@ class Live:
     async def _think(self, img):
         from . import providers
         from .providers import ProviderError, extract_json_objects
+        self.shot = img  # volle Auflösung, nur für den zweiten Blick (_refine); wird nicht gespeichert
         small = await asyncio.to_thread(shrink, img, int(settings.get("live.width", 1280) or 1280))
         pics: dict = {}
 
@@ -401,7 +416,7 @@ class Live:
             finally:
                 providers.FAST_FAIL.reset(tok)
             try:
-                rep = await asyncio.wait_for(self.thinking, 45)
+                rep = await self._answer(self.thinking)
             except asyncio.TimeoutError:
                 err = f"{ref} braucht zu lange."
                 continue
@@ -430,6 +445,63 @@ class Live:
             err = f"{ref} hat kein JSON geliefert."
         return None, err
 
+    def _refine_on(self, ref: str) -> bool:
+        mode = settings.get("live.refine") or "auto"
+        return mode == "an" or (mode == "auto" and not pixels(ref) and ref not in (settings.get("live.precise") or []))
+
+    async def _refine(self, x: int, y: int, target: str) -> tuple[int, int]:
+        """Zweiter Blick: Ausschnitt um die Stelle vergrößert ansehen und die Mitte genauer bestimmen.
+        Klappt das nicht (kein Ziel, kein JSON, Fehler), bleibt es bei der ersten Stelle."""
+        from . import providers
+        from .providers import ProviderError, extract_json_objects
+        img, ref = self.shot, self.model
+        if img is None or not ref or not target.strip() or not self._refine_on(ref):
+            return x, y
+        left, top, w, h = self.desk.area
+        sx, sy = img.width / w, img.height / h
+        cut, cl, ct = crop_around(img, (x - left) * sx, (y - top) * sy, max(240, img.width // 5))
+        big = cut.resize((cut.width * 2, cut.height * 2))
+        msgs = [{"role": "user", "content": REFINE.format(target=target[:120]),
+                 "images": [{"mime": "image/jpeg", "data": await asyncio.to_thread(jpeg, big, 85)}]}]
+        tok = providers.FAST_FAIL.set(True)
+        try:
+            self.thinking = asyncio.create_task(providers.chat(ref, msgs, max_tokens=300))
+        finally:
+            providers.FAST_FAIL.reset(tok)
+        try:
+            rep = await self._answer(self.thinking, 15)
+        except (asyncio.TimeoutError, ProviderError):
+            return x, y
+        finally:
+            self.thinking = None
+        for o in extract_json_objects(rep.text):
+            if isinstance(o, dict) and isinstance(o.get("x"), (int, float)) and isinstance(o.get("y"), (int, float)):
+                fx, fy = float(o["x"]) / 1000, float(o["y"]) / 1000
+                if 0 <= fx <= 1 and 0 <= fy <= 1:
+                    return (left + min(w - 2, round((cl + fx * cut.width) / sx)), top + min(h - 2, round((ct + fy * cut.height) / sy)))
+        return x, y
+
+    async def _answer(self, task, limit: float = 45):
+        """Auf das Modell warten – höchstens limit Sekunden. Sucht Flexano gerade ein neues Modell (das alte gibt es nicht mehr),
+        gilt keine Grenze: Die Suche läuft weiter, auch im Hintergrund. Esc und Stopp wirken trotzdem sofort (stop() bricht ab)."""
+        from . import modellwechsel
+        start, told = time.time(), False
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.25)
+            if done:
+                if told:
+                    self.desk.show(_t("Flexano steuert · Esc = Stopp") if self.mode == "machen" else _t("Flexano zeigt es dir · Esc = Stopp"))
+                return task.result()
+            if modellwechsel.searching():
+                if not told:
+                    told = True
+                    self.desk.show(_t("Suche neues Modell … · Esc = Stopp"))
+                    await self.note("flexano", _t("Suche neues Modell …"))
+                continue
+            if time.time() - start > limit:
+                task.cancel()
+                raise asyncio.TimeoutError
+
     # ---------------------------------------------------------------- machen
     async def _do(self, data: dict, conv):
         acts = data.get("do") if isinstance(data.get("do"), list) else []
@@ -453,6 +525,9 @@ class Live:
             return "gewartet"
         if kind in ("click", "double", "right", "drag", "scroll"):
             x, y = conv(a["x"], a["y"])
+            if kind != "scroll":
+                x, y = await self._refine(x, y, target)
+                self._check()
             spots = [(x, y)] + ([conv(a["x2"], a["y2"])] if kind == "drag" else [])
             el = Element()
             for sx, sy in spots:  # beim Ziehen zählt auch, wo losgelassen wird (z. B. Papierkorb)
@@ -609,7 +684,7 @@ class Live:
         marks = []
         for m in (data.get("show") or [])[:3]:
             try:
-                x, y = conv(m["x"], m["y"])
+                x, y = await self._refine(*conv(m["x"], m["y"]), str(m.get("target") or m.get("text") or ""))
                 marks.append({"x": x, "y": y, "text": str(m.get("text") or "")[:90]})
             except (ValueError, TypeError, KeyError):
                 continue

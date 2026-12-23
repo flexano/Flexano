@@ -290,7 +290,7 @@ DEFAULTS: dict = {
     # Extra-Funktionen (extras.py): null = noch nicht entschieden → an, wenn sie schon benutzt wird, sonst aus
     "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "live": None, "plan": None,
                "browser": None, "show": None},
-    "live": {"models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280},
+    "live": {"models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": []},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True},
     "show": {"to_telegram": True},
     "ask": {"timeout": 600},
@@ -407,6 +407,7 @@ SCHEMA.update({
     "live.confirm": ("Live-Steuerung: Wann fragen?", "wichtig = vor Senden, Kaufen, Löschen, Installieren, Zustimmen … · jeder = vor jedem Klick und jedem Tippen.", "select", ["wichtig", "jeder"]),
     "live.max_minutes": ("Live-Steuerung: höchstens (Minuten)", "Danach hört Flexano von selbst auf. Auch Pausen zählen mit.", "number", None),
     "live.max_steps": ("Live-Steuerung: höchstens (Schritte)", "Schutz vor Endlosschleifen und hohen Kosten.", "number", None),
+    "live.refine": ("Live-Steuerung: zweiter Blick", "auto = bei Modellen, die nicht genau genug treffen, vor jedem Klick einen vergrößerten Ausschnitt ansehen (etwas langsamer, trifft besser) · an = immer · aus = nie.", "select", ["auto", "an", "aus"]),
     "live.width": ("Live-Steuerung: Bildbreite", "Mehr Bildpunkte = trifft kleine Knöpfe besser, ist aber langsamer und teurer (üblich: 1280).", "number", None),
     "browser.path": ("Browser-Programm", "Leer = automatisch (Chrome, Chromium, Brave, Edge). Flexano nutzt ein EIGENES Profil – dein normaler Browser bleibt unberührt.", "text", None),
     "browser.visible": ("Browser-Fenster sichtbar", "An = Flexano öffnet ein echtes Fenster auf dem Bildschirm. Aus = unsichtbar, live im Dashboard unter „Browser“.", "bool", None),

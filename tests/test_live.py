@@ -69,9 +69,11 @@ def welt(monkeypatch):
         events.append(ev)
     lv = live.Live(cast, desk)
     lv.events = events
-    old = settings.get("access.level")
+    old, refine = settings.get("access.level"), settings.get("live.refine")
+    settings.set("live.refine", "aus")  # der zweite Blick hat eigene Tests
     yield desk, lv, answers, seen
     settings.set("access.level", old)
+    settings.set("live.refine", refine)
 
 
 async def until(cond, seconds=6.0):
@@ -437,3 +439,52 @@ def test_dashboard_zeigt_gesprochenes_vor_dem_start():
     from pathlib import Path
     js = (Path(live.__file__).parent / "web" / "js" / "35-live.js").read_text("utf-8")
     assert "lvPend(r.confirm)" in js and "lvPendCancel" in js and "LVWAIT" in js
+
+
+# ------------------------------------------------------------------ Zweiter Blick: Ausschnitt vergrößert, Stelle genauer
+def test_ausschnitt_bleibt_im_bild():
+    im = Image.new("RGB", (400, 200))
+    cut, left, top = live.crop_around(im, 390, 5, 120)
+    assert cut.size == (120, 120) and (left, top) == (280, 0)
+    cut, left, top = live.crop_around(im, 200, 100, 999)
+    assert cut.size == (200, 200) and (left, top) == (100, 0)
+
+
+def test_zweiter_blick_verschiebt_den_klick(welt):
+    desk, lv, answers, seen = welt
+    settings.set("live.refine", "auto")
+    answers += [{"do": [click("Speichern")]}, {"x": 750, "y": 500}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    # erste Stelle (1000, 500) → Ausschnitt 200×200 ab (100, 0) im 400×200-Bild → 750/500 davon = (250, 100) → Bildschirm (1250, 500)
+    assert desk.acts == [("click", 1250, 500, "left", False)]
+    assert "vergrößerter Ausschnitt" in seen[1][0]["content"] and "Speichern" in seen[1][0]["content"]
+    sent = Image.open(__import__("io").BytesIO(__import__("base64").b64decode(seen[1][0]["images"][0]["data"])))
+    assert sent.size == (400, 400)
+
+
+@pytest.mark.parametrize("second", [{"x": None, "y": None}, "kein JSON", {"x": 4000, "y": 10}])
+def test_zweiter_blick_ohne_ergebnis_bleibt_bei_der_ersten_stelle(welt, second):
+    desk, lv, answers, _ = welt
+    settings.set("live.refine", "an")
+    answers += [{"do": [click("Speichern")]}, second]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert desk.acts == [("click", 1000, 500, "left", False)]
+
+
+def test_zweiter_blick_nur_wenn_noetig(welt, monkeypatch):
+    _, lv, _, _ = welt
+    settings.set("live.refine", "auto")
+    assert lv._refine_on("groq:qwen/qwen3.8-27b") and not lv._refine_on("anthropic:claude-opus-5-5")  # Bildpunkt-Modelle treffen selbst
+    settings.set("live.precise", ["groq:qwen/qwen3.8-27b"])
+    assert not lv._refine_on("groq:qwen/qwen3.8-27b")  # gemessen genau genug
+    settings.set("live.precise", [])
+    settings.set("live.refine", "aus")
+    assert not lv._refine_on("groq:qwen/qwen3.8-27b")

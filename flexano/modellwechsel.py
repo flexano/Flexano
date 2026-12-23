@@ -30,7 +30,8 @@ PASSING = re.compile(r"^(429|402|408|409|5\d\d)\b|rate.?limit|quota|too many|per
 ROLES = ("free_main", "free_fast", "free_checker", "premium", "vision")
 SWITCHED: dict[str, str] = {}             # alt → neu (in diesem Lauf)
 DEAD: dict[str, float] = {}               # Modelle, die gerade „gibt es nicht“ gemeldet haben
-_LOCKS: dict[str, asyncio.Lock] = {}
+SEARCH: dict[str, asyncio.Task] = {}    # laufende Suchen: altes Modell → Aufgabe
+FAILED: dict[str, tuple] = {}            # vergebliche Suchen: altes Modell → (wann, Meldung)
 BUSY: contextvars.ContextVar = contextvars.ContextVar("flexano_modellwechsel", default=False)  # kein Wechsel im Wechsel
 NOTES: list = []                          # zuletzt gemeldete Wechsel (für Tests und das Dashboard)
 
@@ -198,55 +199,67 @@ async def discover(old: str, vision: bool, needed_free: bool) -> list[str]:
     return [r for r in out if not needed_free or _free(r)]
 
 
+def searching() -> bool:
+    """Sucht Flexano gerade irgendwo Ersatz für ein verschwundenes Modell?"""
+    return any(not t.done() for t in SEARCH.values())
+
+
 async def recover(old: str, err: Exception, call) -> tuple[object, str]:
     """old gibt es nicht mehr. call(ref) erledigt den eigentlichen Auftrag mit einem anderen Modell.
-    Gibt (Antwort, neues Modell) zurück oder wirft den ursprünglichen Fehler (mit verständlichem Text)."""
+    Die Suche läuft als eigene Aufgabe: Bricht der Auftrag ab (Esc, Stopp), sucht sie im Hintergrund weiter, und alle
+    gleichzeitigen Aufträge warten auf dieselbe Suche. Gibt (Antwort, neues Modell) zurück oder wirft einen verständlichen Fehler."""
     from .providers import ProviderError
-    lock = _LOCKS.setdefault(old, asyncio.Lock())
-    async with lock:
-        if old in SWITCHED:  # anderer Auftrag hat schon Ersatz gefunden
-            new = current(old)
-            return await call(new), new
+    if old in SWITCHED:  # anderer Auftrag hat schon Ersatz gefunden
+        new = current(old)
+        return await call(new), new
+    failed = FAILED.get(old)
+    if failed and time.time() - failed[0] < 600:  # gerade erst vergeblich gesucht
+        raise ProviderError(failed[1], retryable=True) from err
+    task = SEARCH.get(old)
+    if task is None or task.done():
         DEAD[old] = time.time()
         if not await _really_gone(old, str(err)):
             raise err
-        vision = call.vision
-        tok = BUSY.set(True)
-        paid_option = ""
-        try:
-            tried = set()
-            for ref in configured(old, vision):
-                if not allowed_cost(old, ref):
-                    paid_option = paid_option or ref
-                    continue
-                tried.add(ref)
-                if vision and not await vision_test(ref):
-                    continue
-                try:
-                    rep = await call(ref)
-                except ProviderError as e:
-                    if is_gone(str(e)):
-                        DEAD[ref] = time.time()
-                    continue
-                return rep, _done(old, ref)
-            for ref in (await discover(old, vision, needed_free=_free(old)))[:8]:
-                if ref in tried:
-                    continue
-                tried.add(ref)
-                if not await (vision_test(ref) if vision else text_test(ref)):
-                    continue
-                try:
-                    rep = await call(ref)
-                except ProviderError:
-                    continue
-                return rep, _done(old, ref)
-        finally:
-            BUSY.reset(tok)
-        hint = (f" Kostenpflichtiger Ersatz wäre {short(paid_option)} – das stelle ich nur um, wenn du es willst (Modelle & Keys)."
-                if paid_option else "")
-        msg = f"Das Modell {short(old)} gibt es beim Anbieter nicht mehr, und ich habe keinen kostenlosen Ersatz gefunden.{hint}"
-        _note(msg, "warn")
-        raise ProviderError(msg, retryable=True) from err
+        task = SEARCH.get(old)
+        if old in SWITCHED:
+            new = current(old)
+            return await call(new), new
+        if task is None or task.done():
+            task = asyncio.get_running_loop().create_task(_search(old, bool(call.vision)), name=f"modellsuche {short(old)}")
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())  # Fehler gilt als abgeholt, auch wenn keiner mehr wartet
+            SEARCH[old] = task
+    new = await asyncio.shield(task)  # Abbruch beendet nur das Warten, nicht die Suche
+    return await call(new), new
+
+
+async def _search(old: str, vision: bool) -> str:
+    """Ersatz finden und testen. Erst danach wird umgestellt."""
+    from .providers import ProviderError
+    tok = BUSY.set(True)
+    paid_option = ""
+    try:
+        tried = set()
+        for ref in configured(old, vision):
+            if not allowed_cost(old, ref):
+                paid_option = paid_option or ref
+                continue
+            tried.add(ref)
+            if await (vision_test(ref) if vision else text_test(ref)):
+                return _done(old, ref)
+        for ref in (await discover(old, vision, needed_free=_free(old)))[:8]:
+            if ref in tried:
+                continue
+            tried.add(ref)
+            if await (vision_test(ref) if vision else text_test(ref)):
+                return _done(old, ref)
+    finally:
+        BUSY.reset(tok)
+    hint = (f" Kostenpflichtiger Ersatz wäre {short(paid_option)} – das stelle ich nur um, wenn du es willst (Modelle & Keys)."
+            if paid_option else "")
+    msg = f"Das Modell {short(old)} gibt es beim Anbieter nicht mehr, und ich habe keinen kostenlosen Ersatz gefunden.{hint}"
+    FAILED[old] = (time.time(), msg)
+    _note(msg, "warn")
+    raise ProviderError(msg, retryable=True)
 
 
 async def _really_gone(ref: str, msg: str) -> bool:
