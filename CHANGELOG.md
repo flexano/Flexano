@@ -45,6 +45,9 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   aufzugeben. Fehler werden kurz genannt („qwen3.8-27b: Limit“) statt als rohe Meldung
 - Linux: Flexanos eigene Mausbewegung galt fälschlich als „Du hast die Maus genommen“ (jeder Zwischenschritt dauert dort einige
   Millisekunden). Jetzt prüft Flexano am Ende jeder Bewegung, ob die Maus am Ziel steht – greift jemand ein, wird nicht geklickt
+- Das eigene Fenster erkennt Flexano unter Linux nur noch an der Fensterklasse, sonst am Titel genau „Flexano“ – ein Chat oder eine
+  Datei, deren Titel mit „Flexano“ beginnt, gilt nicht mehr als Flexano-Fenster. Enter in KI-Chats (Claude, Gemini, Copilot …)
+  wird wie in anderen Chats vorher nachgefragt. Programme startet die Live-Steuerung bevorzugt über die Super-/Windows-Taste
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

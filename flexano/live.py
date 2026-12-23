@@ -35,7 +35,7 @@ RISKY = re.compile(
     r"installier|\binstall|\buninstall|erlaub|zulassen|\ballow|genehmig|approve|zustimm|\bstimme zu|akzeptier|accept|\bagree|bestätig|confirm|"
     r"unterschreib|\bsign\b|kündig|cancel subscription|\babmelden|log ?out|sign ?out|registrier|sign ?up|konto (erstell|anleg)|create account|"
     r"herunterfahren|neu starten|neustart|shut ?down|\brestart|\bmerge\b|\bpush\b|\bdeploy|als administrator|run as admin|\.(exe|msi|bat|cmd|ps1|dmg)\b|\bsetup\b|^(ja|yes)$", re.I)
-CHAT = re.compile(r"whatsapp|telegram|discord|slack|teams|outlook|signal|messenger|thunderbird|gmail|mail\b|instagram|chatgpt", re.I)
+CHAT = re.compile(r"whatsapp|telegram|discord|slack|teams|outlook|signal|messenger|thunderbird|gmail|mail\b|instagram|chatgpt|claude|gemini|copilot|element|threema|wire\b", re.I)
 TERMINAL = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "bash.exe", "wsl.exe", "mintty.exe",
             "regedit.exe", "mmc.exe",
             # Linux: Prozessname oder Fensterklasse
@@ -43,7 +43,9 @@ TERMINAL = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "ope
             "lxterminal", "qterminal", "tilix", "terminator", "kitty", "alacritty", "wezterm", "wezterm-gui", "foot", "footclient", "urxvt",
             "rxvt", "st", "sakura", "guake", "tilda", "terminology", "kgx", "gnome-console", "ptyxis", "blackbox", "cool-retro-term",
             "dconf-editor", "gparted", "synaptic", "timeshift-gtk"}
-OWN = re.compile(r"^flexano\b", re.I)
+# Titel des Dashboards: genau „Flexano“ (oder eine Flexano-Seite), höchstens mit Browsernamen dahinter – nicht jedes Fenster,
+# dessen Titel mit „Flexano“ anfängt (z. B. ein Chat oder eine Datei über Flexano)
+OWN = re.compile(r"^flexano( 3d-werkbank)?( [-–—] (google chrome|chromium|microsoft edge|mozilla firefox|firefox|brave|opera|vivaldi|safari))?$", re.I)
 FILES = {"explorer.exe", "nemo", "nautilus", "thunar", "dolphin", "caja", "pcmanfm", "pcmanfm-qt"}  # Dateimanager: Entf löscht Dateien
 # Linux: Programme, die nur nach Passwörtern fragen (Schlüsselbund, Admin-Rechte, SSH)
 SECRET = re.compile(r"gcr-prompter|pinentry|ssh-askpass|ksshaskpass|polkit|lxpolkit|kdesu|gksu|keepass|bitwarden|1password|seahorse|kwalletd", re.I)
@@ -71,7 +73,13 @@ NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
 
 def own(el: Element) -> bool:
     """Ist das Flexanos eigenes Fenster (Dashboard, auch als Browser-Tab)?"""
-    return bool(OWN.match(el.window)) or "flexano" in el.wm_class.split()
+    if el.wm_class:  # Linux: die Fensterklasse ist eindeutig, der Titel kann alles Mögliche sein
+        return "flexano" in el.wm_class.split() or (bool(OWN.match(el.window.strip())) and _browser(el.wm_class))
+    return bool(OWN.match(el.window.strip()))
+
+
+def _browser(wm_class: str) -> bool:
+    return bool(re.search(r"chrome|chromium|firefox|brave|opera|vivaldi|edge|navigator", wm_class, re.I))
 
 
 def terminal(el: Element) -> bool:
@@ -196,6 +204,7 @@ Möglich:
 {{{{"a":"type","text":"…","target":"Name des Felds"}}}} (vorher ins Feld klicken)
 {{{{"a":"key","keys":"ctrl+s"}}}} · {{{{"a":"scroll","x":…,"y":…,"amount":5}}}} (minus = nach oben) · {{{{"a":"wait","seconds":1}}}}
 Setze "risk":"was passiert" bei jedem Schritt, der etwas sendet, kauft, bestellt, löscht, veröffentlicht, installiert oder zustimmt (auch Enter in einem Chat). Der Nutzer wird dann gefragt.
+Programme öffnest du am zuverlässigsten über die Tastatur: {{{{"a":"key","keys":"super"}}}}, dann den Namen tippen, dann Enter.
 Passwörter, PINs und Kartendaten gibst du nie ein: Bitte den Nutzer über "ask". Fenster mit dem Titel „Flexano“ fasst du nicht an.
 Hat ein Schritt nichts bewirkt, wiederhole ihn nicht blind, sondern probiere einen anderen Weg.
 Beispiel: {{{{"say":"Ich öffne die Einstellungen.","do":[{{{{"a":"click","x":100,"y":200,"target":"Einstellungen"}}}}],"done":false,"ask":""}}}}"""

@@ -177,6 +177,8 @@ def test_tasten_und_eingaben(welt):
     assert lv._risk_keys("type", "dir", {}, term) and lv._risk_keys("key", "win+r", {}, note)
     assert lv._risk_keys("key", "delete", {}, Element("Urlaub.jpg", "Bilder", "explorer.exe", False, True))
     assert not lv._risk_keys("key", "ctrl+s", {}, note) and not lv._risk_keys("key", "enter", {}, note)
+    claude = Element("", "Flexano Modellwechsel — Claude", "claude-desktop", False, True, "com.anthropic.claude com.anthropic.claude")
+    assert lv._risk_keys("key", "enter", {}, claude) and lv._risk_keys("type", "Taschenrechner\n", {}, claude)
 
 
 def test_passwort_und_eigenes_fenster_sind_tabu(welt):
@@ -371,6 +373,10 @@ def test_linux_eigenes_fenster_an_der_fensterklasse(welt):
     asyncio.run(go())
     assert not desk.acts and seen[1][1]["content"].count("Flexano-Fenster") == 2
     assert live.own(lx(window="Flexano – Google Chrome", program="chrome")) and not live.own(lx(window="Meine Flexano-Notizen", program="xed"))
+    assert live.own(lx(window="Flexano - Google Chrome", program="chrome", wm_class="google-chrome google-chrome"))  # als Tab im Browser
+    for title in ("Flexano Modellwechsel und Mikrofon-Bestätigung — Claude", "Flexano – Notizen.txt", "Flexano"):
+        assert not live.own(lx(window=title, program="claude-desktop", wm_class="com.anthropic.claude com.anthropic.claude")), title
+    assert live.own(Element("", "Flexano", "msedge.exe", False, True)) and not live.own(Element("", "Flexano Ideen – Word", "winword.exe", False, True))
 
 
 def test_linux_hilfsprozess_haengt_nicht_mit(tmp_path, monkeypatch):
