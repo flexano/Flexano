@@ -290,6 +290,27 @@ class Desk:
         U.EnumWindows(ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)(each), 0)
         return out
 
+    def popups(self) -> list:
+        """Offene Menüs und Aufklapplisten wie windows(). Unter Windows stehen sie schon dort."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            return live_linux.popups()
+        return []
+
+    def bars(self) -> list:
+        """Leisten am Bildschirmrand als (x, y, Breite, Höhe)."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            return live_linux.bars()
+        if not WIN:
+            return []
+        out = []  # UNGETESTET auf echtem Windows
+        for cls in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+            h, r = U.FindWindowW(cls, None), W.RECT()
+            if h and U.GetWindowRect(W.HWND(h), ctypes.byref(r)):
+                out.append((r.left, r.top, r.right - r.left, r.bottom - r.top))
+        return out
+
     def to_front(self, h) -> None:
         if osapi.IS_LINUX and h:
             from . import live_linux

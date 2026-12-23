@@ -4,7 +4,8 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
-from .. import extras, live, micanzeige
+from .. import extras, live, live_privat, micanzeige
+from ..config import settings
 from ..server import HTTPException, Request, _t, app
 
 
@@ -17,7 +18,24 @@ def _on():
 async def live_state():
     _on()
     s = live.get()
-    return {**s.public(img=True), "models": live.models(), "problem": s.allowed() if s.state == "aus" else ""}
+    return {**s.public(img=True), "models": live.models(), "problem": s.allowed() if s.state == "aus" else "",
+            "blocked": live_privat.entries()}
+
+
+@app.post("/api/live/blocked")
+async def live_blocked(body: dict):
+    """Programm sperren (add) oder wieder freigeben (remove). Passwort-Manager sind fest gesperrt und stehen nicht in der Liste."""
+    _on()
+    cur, add, rem = live_privat.entries(), str(body.get("add") or "").strip()[:80], str(body.get("remove") or "")
+    known = True
+    if add:
+        if len(live_privat.norm(add)) < 3:
+            raise HTTPException(400, _t("Der Name ist zu kurz."))
+        known = bool(live.live_apps.find(add, strict=True)) if live.live_apps.supported() else True
+        if live_privat.norm(add) not in map(live_privat.norm, cur):
+            cur.append(add)
+    settings.set("live.blocked", [x for x in cur if x != rem])
+    return {"blocked": live_privat.entries(), "known": known}
 
 
 @app.post("/api/live/start")

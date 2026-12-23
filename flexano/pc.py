@@ -341,6 +341,8 @@ async def act(a: dict, ctx=None) -> str:
         return f"Medien-Taste: {v or 'play/pause'}"
     if act_ in ("look", "screenshot"):
         f = await screenshot()
+        from .live_privat import hide_in_file
+        await asyncio.to_thread(hide_in_file, f)  # gesperrte Programme (z. B. Passwort-Manager) schwärzen
         w, h = screen_size()
         if act_ == "screenshot":
             try:

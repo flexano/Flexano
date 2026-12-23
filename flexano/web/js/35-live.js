@@ -1,6 +1,7 @@
 // Flexano Dashboard – Teil: Live-Steuerung (Bildschirm sehen und bedienen, live.py)
 // ================================================================ LIVE-STEUERUNG
 let LV = { state: "aus", mode: "machen", log: [], question: null }, LVMODE = "machen", LVSPOKEN = 0, LVMICS = null, LVMODELS = [], LVPROBLEM = "";
+let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
 const LVWAIT = 4000;
 try { LVMODE = localStorage.getItem("flexano-live-mode") === "zeigen" ? "zeigen" : "machen"; } catch (e) {}
@@ -9,7 +10,20 @@ function lvSpeakOn() { try { return localStorage.getItem("flexano-live-speak") =
 function lvSpeakSet(on) { try { localStorage.setItem("flexano-live-speak", on ? "1" : "0"); } catch (e) {} }
 async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
-  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; lvEvent(r);
+  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvEvent(r);
+}
+function lvBlockDraw() {
+  $("lvBlocked").innerHTML = `<span class="lvchip" title="${t("Fest eingestellt")}">${ic("lock-keyhole", "ic sm")} ${t("Passwort-Manager (immer)")}</span>`
+    + LVBLOCKED.map((n, i) => `<span class="lvchip">${esc(n)}<button onclick="lvBlockDel(${i})" aria-label="${esc(t("{name} freigeben", { name: n }))}">${ic("x", "ic sm")}</button></span>`).join("");
+}
+async function lvBlockAdd() {
+  const i = $("lvBlockIn"), v = i.value.trim(); if (!v) return i.focus();
+  const r = await api("POST", "/api/live/blocked", { add: v }); LVBLOCKED = r.blocked; i.value = ""; lvBlockDraw();
+  $("lvBlockMsg").textContent = r.known ? "" : t("„{name}“ steht nicht im Startmenü. Gesperrt ist jetzt jedes Fenster, das so heißt.", { name: v });
+}
+async function lvBlockDel(i) {
+  const n = LVBLOCKED[i]; if (!await fxConfirm(t("„{name}“ freigeben? Bilder und Knopfnamen daraus dürfen dann wieder an den KI-Anbieter.", { name: n }), { ok: t("Freigeben") })) return;
+  LVBLOCKED = (await api("POST", "/api/live/blocked", { remove: n })).blocked; $("lvBlockMsg").textContent = ""; lvBlockDraw();
 }
 function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };

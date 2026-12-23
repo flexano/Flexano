@@ -28,6 +28,9 @@ class FakeDesk:
     def element(self, x, y): return self.at
     def focus(self): return self.front
     def window(self): return self.win
+    def windows(self): return []
+    def popups(self): return []
+    def bars(self): return []
     def to_front(self, h): self.win = h
     def minimize(self, h): self.done.append(("min", h))
     def show(self, status="", marks=None): self.shown.append((status, marks or []))

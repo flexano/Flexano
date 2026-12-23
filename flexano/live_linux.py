@@ -147,6 +147,52 @@ def at(x: int, y: int) -> Win:
         d.close()
 
 
+def _no_shadow(d, win, rect):
+    """Fenster mit eigenem Rahmen (GTK) zählen ihren durchsichtigen Schatten mit – abziehen."""
+    ext = _prop(d, win, "_GTK_FRAME_EXTENTS")
+    if ext is None or len(ext) != 4:
+        return rect
+    left, right, top, bottom = (int(e) for e in ext)
+    return rect[0] + left, rect[1] + top, rect[2] - left - right, rect[3] - top - bottom
+
+
+def popups() -> list[tuple[Win, tuple[int, int, int, int]]]:
+    """Menüs, Aufklapplisten und Hinweise: Sie liegen über allem und stehen nicht in der Fensterliste."""
+    d = _display()
+    try:
+        root, out = d.screen().root, []
+        for win in root.query_tree().children:
+            try:
+                a = win.get_attributes()
+                if a.map_state != 2 or not a.override_redirect:
+                    continue
+                w = _describe(d, win.id)
+                if w.wm_class or w.pid:
+                    g = win.get_geometry()
+                    out.append((w, (g.x, g.y, g.width, g.height)))
+            except Exception:
+                continue
+        return out
+    finally:
+        d.close()
+
+
+def bars() -> list[tuple[int, int, int, int]]:
+    """Leisten am Bildschirmrand: alles, was nicht zur Arbeitsfläche gehört."""
+    d = _display()
+    try:
+        s = d.screen()
+        area = _prop(d, s.root, "_NET_WORKAREA")
+        if area is None or len(area) < 4:
+            return []
+        x, y, w, h = (int(v) for v in list(area)[:4])
+        big_w, big_h = s.width_in_pixels, s.height_in_pixels
+        rects = [(0, 0, big_w, y), (0, y + h, big_w, big_h - y - h), (0, 0, x, big_h), (x + w, 0, big_w - x - w, big_h)]
+        return [r for r in rects if r[2] > 0 and r[3] > 0]
+    finally:
+        d.close()
+
+
 def windows() -> list[tuple[Win, tuple[int, int, int, int]]]:
     """Alle nicht minimierten Fenster dieser Arbeitsfläche mit ihrer Fläche (x, y, Breite, Höhe), das oberste zuerst.
     Wirft einen Fehler, wenn das nicht geht (Wayland): Wer hier fragt, will es sicher wissen."""
@@ -167,7 +213,7 @@ def windows() -> list[tuple[Win, tuple[int, int, int, int]]]:
                 desk = _prop(d, win, "_NET_WM_DESKTOP")
                 if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
                     continue
-                out.append((_describe(d, int(wid)), _frame_rect(d, win, root)))
+                out.append((_describe(d, int(wid)), _no_shadow(d, win, _frame_rect(d, win, root))))
             except Exception:
                 continue  # gerade geschlossen
         return out

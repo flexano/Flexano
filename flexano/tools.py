@@ -658,6 +658,8 @@ async def t_desktop(a, ctx):
                 if shutil.which(cmd[0]):
                     await run(*cmd)
                     if f.exists():
+                        from . import live_privat
+                        await asyncio.to_thread(live_privat.hide_in_file, f)
                         return f"Screenshot gespeichert: {f}"
             return "Kein Screenshot-Programm gefunden (gnome-screenshot, grim oder scrot installieren)."
         if act == "clipboard_get":
@@ -722,6 +724,8 @@ async def _desktop_other(act: str, val: str) -> str:
         if act == "screenshot":
             f = _path(f"screenshot_{int(time.time())}.png")
             await T(osapi.screenshot, str(f))
+            from . import live_privat
+            await T(live_privat.hide_in_file, f)
             return f"Screenshot gespeichert: {f}"
         if act == "clipboard_get":
             return await T(osapi.clipboard_get)

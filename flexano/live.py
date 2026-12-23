@@ -8,7 +8,7 @@ Sicherheit – alles hier im Programm geprüft, nicht der KI überlassen:
 · Senden, Kaufen, Löschen, Installieren, Erlauben … fragt vorher. Unter Windows und Linux zählt dafür der echte Name des Knopfs.
 · Passwort-Felder füllt es nie aus. Das eigene Dashboard bedient es nie (sonst könnte es sich selbst etwas erlauben).
 · Programme öffnet es nur aus dem Startmenü (live_apps.py): heikle und solche, die der Nutzer nicht selbst genannt hat, nur per Knopf.
-· Bilder werden nicht gespeichert; sie gehen nur an das eingestellte Bild-Modell.
+· Bilder werden nicht gespeichert; sie gehen nur an das eingestellte Bild-Modell. Gesperrte Programme sind darauf schwarz (live_privat.py).
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ import io
 import re
 import time
 
-from . import live_apps, live_fest, store
+from . import live_apps, live_fest, live_privat, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
@@ -424,7 +424,12 @@ class Live:
                 if not models():
                     return await self.stop(self.allowed())
                 await self._stage(3)
-                img = await self._settled()
+                if await self._private():
+                    continue
+                try:
+                    img = await self._settled()
+                except live_privat.Unknown:
+                    return await self.stop(_t("Ein gesperrtes Programm (z. B. ein Passwort-Manager) läuft, und ich kann nicht feststellen, wo sein Fenster liegt. Deshalb schicke ich kein Bild. Schließ es und versuch es nochmal."))
                 if last is not None and self.history and difference(last, img) < 0.002:
                     self.history.append("(Danach hat sich nichts oder nur etwas Kleines geändert, z. B. ein paar Zeichen – sieh genau hin, bevor du etwas wiederholst.)")
                 last = img
@@ -474,6 +479,14 @@ class Live:
         what = _t("Flexano steuert · Esc = Stopp") if self.mode == "machen" else _t("Flexano zeigt es dir · Esc = Stopp")
         return f"{what} · {_t(STAGES[self.stage])}" if self.stage else what
 
+    async def _private(self) -> bool:
+        """Liegt ein gesperrtes Programm vorne? Dann geht nichts an die KI, und der Nutzer sagt, wie es weitergeht."""
+        name = live_privat.blocked(await asyncio.to_thread(self.desk.focus))
+        if not name:
+            return False
+        await self._ask_user(_t("Vorne liegt ein gesperrtes Programm ({name}). Daraus schicke ich nichts an die KI. Hol ein anderes Fenster nach vorne und sag dann, wie es weitergehen soll.", name=name))
+        return True
+
     async def _stage(self, n: int):
         if self.stage != n:
             self.stage = n
@@ -519,11 +532,11 @@ class Live:
 
     async def _settled(self):
         """Bild holen, sobald sich nichts mehr groß bewegt – höchstens 0,8 Sekunden warten."""
-        img = await asyncio.to_thread(self.desk.capture)
+        img = await asyncio.to_thread(live_privat.capture, self.desk)
         if self.history:
             for _ in range(5):
                 await asyncio.sleep(0.12)
-                new = await asyncio.to_thread(self.desk.capture)
+                new = await asyncio.to_thread(live_privat.capture, self.desk)
                 calm = difference(img, new) < 0.01
                 img = new
                 if calm:
@@ -702,6 +715,8 @@ class Live:
             el = Element()
             for sx, sy in spots:  # beim Ziehen zählt auch, wo losgelassen wird (z. B. Papierkorb)
                 e = await asyncio.to_thread(self.desk.element, sx, sy)
+                if live_privat.blocked(e):
+                    return "NICHT gemacht: Dort liegt ein gesperrtes Programm, das bedienst du nicht."
                 if own(e):
                     return "NICHT gemacht: Das ist das Flexano-Fenster, das darfst du nicht bedienen."
                 el = Element(f"{el.name} {e.name}".strip(), e.window, e.program, e.password or el.password, e.known, e.wm_class)
@@ -726,6 +741,8 @@ class Live:
             text = str(a.get("text") if kind == "type" else a.get("keys") or a.get("text") or "")
             if not text:
                 raise ValueError("Text fehlt")
+            if self.stage != 1 and live_privat.blocked(el):  # feste Befehle (Stufe 1) kommen direkt vom Nutzer und bleiben auf dem PC
+                return "NICHT gemacht: Vorne liegt ein gesperrtes Programm, dort gibst du nichts ein."
             if own(el):
                 return "NICHT gemacht: Vorne ist das Flexano-Fenster, dort darfst du nichts eingeben."
             if kind == "type" and (secret(el) or PASSWORD.search(target) or PASSWORD.search(el.name)):
@@ -939,12 +956,12 @@ class Live:
                 self._check()
             return
         await asyncio.sleep(0.3)
-        base = await asyncio.to_thread(self.desk.capture)
+        base = await asyncio.to_thread(live_privat.capture, self.desk)
         end = time.time() + 300
         while time.time() < end:  # warten, bis sich auf dem Bildschirm etwas tut
             await asyncio.sleep(0.6)
             self._check()
-            if difference(base, await asyncio.to_thread(self.desk.capture)) > 0.006:
+            if difference(base, await asyncio.to_thread(live_privat.capture, self.desk)) > 0.006:
                 await asyncio.sleep(0.4)
                 return
         raise Halt

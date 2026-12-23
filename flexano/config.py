@@ -290,7 +290,7 @@ DEFAULTS: dict = {
     # Extra-Funktionen (extras.py): null = noch nicht entschieden → an, wenn sie schon benutzt wird, sonst aus
     "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "live": None, "plan": None,
                "browser": None, "show": None},
-    "live": {"models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": []},
+    "live": {"models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": []},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True},
     "show": {"to_telegram": True},
     "ask": {"timeout": 600},
@@ -406,6 +406,7 @@ SCHEMA.update({
     "chat.show_model": ("Modell bei jeder Antwort zeigen", "Klein unter jeder Antwort steht, welches KI-Modell geantwortet hat (und wie viele Helfer beim Planen und Prüfen mitgemacht haben). Während der Arbeit siehst du, mit welchem Modell Flexano gerade denkt.", "bool", None),
     "chat.show_details": ("Arbeitsschritte ausgeklappt zeigen", "Die technischen Details (Werkzeuge, Prüfer) gleich offen anzeigen.", "bool", None),
     "live.confirm": ("Live-Steuerung: Wann fragen?", "wichtig = vor Senden, Kaufen, Löschen, Installieren, Zustimmen … · jeder = vor jedem Klick und jedem Tippen.", "select", ["wichtig", "jeder"]),
+    "live.blocked": ("Live-Steuerung: gesperrte Programme", "Aus diesen Programmen geht weder Bild noch Knopfliste an einen KI-Anbieter (Namen mit Komma). Passwort-Manager sind immer gesperrt.", "list", None),
     "live.max_minutes": ("Live-Steuerung: höchstens (Minuten)", "Danach hört Flexano von selbst auf. Auch Pausen zählen mit.", "number", None),
     "live.max_steps": ("Live-Steuerung: höchstens (Schritte)", "Schutz vor Endlosschleifen und hohen Kosten.", "number", None),
     "live.refine": ("Live-Steuerung: zweiter Blick", "auto = bei Modellen, die nicht genau genug treffen, vor jedem Klick einen vergrößerten Ausschnitt ansehen (etwas langsamer, trifft besser) · an = immer · aus = nie.", "select", ["auto", "an", "aus"]),
