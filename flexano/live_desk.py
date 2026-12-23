@@ -22,6 +22,10 @@ from .fehler import swallowed
 WIN = osapi.IS_WIN
 
 
+class TakenOver(Exception):
+    """Der Mensch hat die Maus genommen, während Flexano sie bewegen wollte – dann wird nicht geklickt."""
+
+
 @dataclass
 class Element:
     """Was an einer Stelle des Bildschirms wirklich liegt. known=False: Das System konnte es nicht sagen."""
@@ -144,6 +148,7 @@ class Desk:
         self.last_input = 0.0        # wann wir zuletzt selbst geklickt/getippt haben
         self.overlay = None
         self.own_esc = False         # wir drücken gerade selbst Esc
+        self.moving = False          # Flexano bewegt die Maus gerade selbst (dann vergleicht der Wächter nicht)
         self.atspi = None            # Linux: Hilfsprozess für Knopfnamen (live_linux.Atspi)
         if WIN:
             try:  # echte Pixel, auch bei 125 % Skalierung – sonst klickt man daneben
@@ -195,9 +200,13 @@ class Desk:
         return int(x), int(y)
 
     def taken_over(self) -> bool:
-        """Hat der Mensch die Maus bewegt?"""
-        if not self.expected:
+        """Hat der Mensch die Maus bewegt? Während Flexanos eigener Bewegung nicht fragen: Unter Linux dauert ein Schritt
+        einige Millisekunden, und die Maus hängt kurz hinter dem Ziel her. Geprüft wird dann am Ende der Bewegung (_go)."""
+        if not self.expected or self.moving:
             return False
+        return self._off()
+
+    def _off(self) -> bool:
         x, y = self.cursor()
         return math.hypot(x - self.expected[0], y - self.expected[1]) > 30
 
@@ -280,13 +289,22 @@ class Desk:
 
     # ---------------------------------------------------------------- handeln
     def _go(self, x: int, y: int, steps: int = 6, pause: float = 0.012):
-        """Maus sichtbar gleiten lassen (kurz), damit man folgen kann."""
-        x0, y0 = self.cursor()
-        for i in range(1, steps + 1):
-            p = (round(x0 + (x - x0) * i / steps), round(y0 + (y - y0) * i / steps))
-            self.expected = p
-            self._mouse("move", *p)
-            time.sleep(pause)
+        """Maus sichtbar gleiten lassen (kurz), damit man folgen kann. Steht die Maus vorher oder nachher nicht dort, wo Flexano
+        sie hingesetzt hat, hat der Mensch eingegriffen: TakenOver, und es wird nicht geklickt."""
+        if self.expected and self._off():
+            raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
+        self.moving = True
+        try:
+            x0, y0 = self.cursor()
+            for i in range(1, steps + 1):
+                p = (round(x0 + (x - x0) * i / steps), round(y0 + (y - y0) * i / steps))
+                self._mouse("move", *p)
+                self.expected = p
+                time.sleep(pause)
+        finally:
+            self.moving = False
+        if self._off():
+            raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
 
     def _mouse(self, action, x=None, y=None, button="left", amount=3):
         self.last_input = time.time()

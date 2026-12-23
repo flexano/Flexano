@@ -43,6 +43,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   Die Live-Steuerung zeigt solange „Suche neues Modell …“; Esc stoppt weiter sofort
 - Live-Steuerung bei Limits: Flexano wartet die vom Anbieter genannte Zeit (höchstens eine Minute) und macht dann weiter, statt
   aufzugeben. Fehler werden kurz genannt („qwen3.8-27b: Limit“) statt als rohe Meldung
+- Linux: Flexanos eigene Mausbewegung galt fälschlich als „Du hast die Maus genommen“ (jeder Zwischenschritt dauert dort einige
+  Millisekunden). Jetzt prüft Flexano am Ende jeder Bewegung, ob die Maus am Ziel steht – greift jemand ein, wird nicht geklickt
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

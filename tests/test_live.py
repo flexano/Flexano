@@ -536,3 +536,80 @@ def test_gruende_sind_kurz():
         == "nemotron-3.5-super-vl-120b-a12b: Anbieter gestört (503)"
     assert live.reason("x:y", asyncio.TimeoutError()) == "y: zu langsam"
     assert live.retry_after("Please try again in 1m2.5s") == 30.0 and live.retry_after("try again in 450ms") == 0.75 and live.retry_after("nichts") == 3.0
+
+
+# ------------------------------------------------------------------ Eigene Bewegung ≠ Übernahme (Linux: jeder Schritt dauert)
+class SlowMouse:
+    """Echter Desk, nur die Maus ist nachgebaut: jede Bewegung braucht 60 ms, die Maus hängt so lange am alten Punkt."""
+    def __init__(self, monkeypatch):
+        from flexano.live_desk import Desk
+        self.pos, self.done, self.human = (0, 0), [], None
+        self.desk = Desk()
+        monkeypatch.setattr(self.desk, "cursor", lambda: self.human or self.pos)
+        monkeypatch.setattr(self.desk, "_mouse", self.mouse)
+
+    def mouse(self, action, x=None, y=None, button="left", amount=3):
+        if action == "move":
+            time.sleep(0.06)
+            self.pos = (x, y)
+            if len([d for d in self.done if d == "move"]) == 2 and self.human_at_third:
+                self.human = (5, 900)  # der Mensch greift mitten in der Bewegung zu
+        self.done.append(action)
+
+    human_at_third = False
+
+
+def test_eigene_langsame_bewegung_ist_keine_uebernahme(monkeypatch):
+    import threading
+    m = SlowMouse(monkeypatch)
+    alarms, stop = [], threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            alarms.append(m.desk.taken_over())
+            time.sleep(0.004)
+    t = threading.Thread(target=watch)
+    t.start()
+    try:
+        m.desk.click(1000, 600)
+    finally:
+        stop.set()
+        t.join()
+    assert len(alarms) > 50 and not any(alarms) and m.done[-1] == "click" and m.desk.expected == (1000, 600)
+
+
+def test_eingriff_waehrend_der_bewegung_klickt_nicht(monkeypatch):
+    from flexano.live_desk import TakenOver
+    m = SlowMouse(monkeypatch)
+    m.human_at_third = True
+    with pytest.raises(TakenOver):
+        m.desk.click(1000, 600)
+    assert "click" not in m.done and m.desk.taken_over()
+
+
+def test_eingriff_vor_der_bewegung_klickt_nicht(monkeypatch):
+    from flexano.live_desk import TakenOver
+    m = SlowMouse(monkeypatch)
+    m.desk.click(500, 500)
+    m.human = (40, 40)
+    with pytest.raises(TakenOver):
+        m.desk.click(800, 300)
+    assert m.done.count("click") == 1
+
+
+def test_live_macht_pause_wenn_die_maus_unterwegs_genommen_wird(welt, monkeypatch):
+    from flexano.live_desk import TakenOver
+    desk, lv, answers, _ = welt
+
+    def grabbed(*a, **k):
+        raise TakenOver("erwartet (1000, 500), Maus bei (5, 900)")
+    monkeypatch.setattr(desk, "click", grabbed)
+    answers += [{"do": [click(), {"a": "type", "text": "Hallo", "target": "Feld"}]}]
+
+    async def go():
+        await lv.start("x")
+        await until(lambda: lv.state == "pause")
+        await asyncio.sleep(0.2)
+        await lv.stop()
+    asyncio.run(go())
+    assert not desk.acts and any("Maus genommen" in m["text"] for m in lv.log)

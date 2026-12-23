@@ -21,7 +21,7 @@ from . import store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
-from .live_desk import Desk, Element
+from .live_desk import Desk, Element, TakenOver
 from .tools import S, TOOLS, tool
 
 MODES = ("machen", "zeigen")
@@ -558,6 +558,11 @@ class Live:
             self._check()
             try:
                 line = await self._act(a, conv)
+            except TakenOver as e:
+                store.log(f"Live: Maus-Übernahme beim Bewegen erkannt – {e}")
+                self.history.append(f"- NICHT gemacht (Nutzer hat die Maus genommen): {str(a)[:120]}")
+                await self.pause(_t("Du hast die Maus genommen, deshalb mache ich Pause."))
+                raise Halt
             except (ValueError, TypeError, KeyError) as e:
                 line = f"Ging nicht: {str(a)[:120]} ({e})"
             self.history.append("- " + line)
