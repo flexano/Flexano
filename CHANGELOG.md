@@ -48,6 +48,11 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - Das eigene Fenster erkennt Flexano unter Linux nur noch an der Fensterklasse, sonst am Titel genau „Flexano“ – ein Chat oder eine
   Datei, deren Titel mit „Flexano“ beginnt, gilt nicht mehr als Flexano-Fenster. Enter in KI-Chats (Claude, Gemini, Copilot …)
   wird wie in anderen Chats vorher nachgefragt. Programme startet die Live-Steuerung bevorzugt über die Super-/Windows-Taste
+- Mikrofon bleibt an: Einmal drücken, dann hört Flexano durchgehend zu, bis du nochmal drückst – in der Live-Steuerung, unter
+  „Sprechen“ und im Chat. „Stopp“ oder „Nein“ verwirft einen gerade gehörten Live-Auftrag. Fällt die Spracherkennung dreimal
+  hintereinander aus, geht das Mikrofon aus
+- Aufträge wie „Schalte die Untertitel ein“ wurden als Erkennungsfehler verworfen. Endete ein Live-Auftrag ohne einen Klick, blieb
+  das Flexano-Fenster minimiert
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt
   und lässt sich abbrechen; während Flexano arbeitet, gelten Ansagen weiter sofort
 

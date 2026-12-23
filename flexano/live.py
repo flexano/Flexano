@@ -58,14 +58,21 @@ YES = re.compile(r"^\W*(ja|ja bitte|erlauben|mach das|okay|ok|yes|allow)\W*$", r
 FILLER = re.compile(r"^\W*((ja|jo|jap|jep|jaja|äh+|ähm+|öh+m?|hm+|mhm+|m+hm+|aha|okay|ok|o\.k\.|gut|genau|so|also|na|naja|ach|oh|ah|tja|hallo|hey|"
                     r"danke|danke schön|bitte|super|toll|richtig|stimmt|klar|alles klar|cool|yes|yeah|yep|uh|uhm|um|right)\W*)+$", re.I)
 # Was die Spracherkennung bei Stille oder Rauschen gern erfindet
-GHOST = re.compile(r"untertitel|amara\.org|vielen dank für(s| das) zu(schauen|hören)|thanks? for watching|bis zum nächsten mal|"
+GHOST = re.compile(r"^\W*untertitel(ung)?(\W*$|\s+(der amara|von|des (zdf|swr|wdr|ndr|br|mdr)|im auftrag|für funk)\b)|amara\.org|"
+                   r"vielen dank für(s| das) zu(schauen|hören)|thanks? for watching|^\W*bis zum nächsten mal\W*$|"
                    r"abonnier(t|en) (den|meinen) kanal", re.I)
+
+
+def ghost(text: str) -> bool:
+    """Hat die Spracherkennung das nur erfunden (Stille, Rauschen)?"""
+    t = (text or "").strip()
+    return len(t) < 90 and bool(GHOST.search(t))
 
 
 def filler(text: str) -> bool:
     """Kein Auftrag, nur Füllsel oder Erkennungs-Geister."""
     t = (text or "").strip()
-    return not t or bool(FILLER.match(t)) or (len(t) < 90 and bool(GHOST.search(t)))
+    return not t or bool(FILLER.match(t)) or ghost(t)
 
 
 NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
@@ -333,7 +340,7 @@ class Live:
         self.preview, self.shot = "", None   # kein Bild behalten
         self.desk.expected = None
         await asyncio.to_thread(self.desk.hide)
-        if self.home and self.desk.last_input > self.started:
+        if self.home:  # Flexano hat sein Fenster selbst weggelegt – also auch ohne einen einzigen Klick wieder herholen
             self.desk.to_front(self.home)
         self.home = None
         store.log(f"Live-Steuerung beendet: {why[:120]} ({self.steps} Schritte)")

@@ -110,10 +110,37 @@ function wavFrom(chunks, rate) {
   dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, "data"); dv.setUint32(40, n * 2, true);
   new Int16Array(buf, 44).set(pcm); return new Blob([buf], { type: "audio/wav" });
 }
+/** Hört durchgehend zu und gibt jeden gesprochenen Abschnitt als WAV weiter, sobald kurz Ruhe ist (Live-Steuerung und Chat).
+ *  Läuft im Takt des Tons, nicht über einen Timer: Der würde bei minimiertem Fenster vom Browser gebremst und Sätze verpassen. */
+function listenOn(stream, { pause = 0.55, max = 15, onChunk, onLevel }) {
+  const ac = new AudioContext(), src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(2048, 1, 1);
+  const L = { talking: false, noise: 0.008 };
+  let pre = [], buf = [], loudS = 0, still = 0, len = 0, min = 1;
+  const cut = (use) => { const chunks = buf; buf = []; pre = []; L.talking = false; if (use && loudS >= 0.2) onChunk(wavFrom(chunks, ac.sampleRate)); };
+  proc.onaudioprocess = (e) => {
+    const d = new Float32Array(e.inputBuffer.getChannelData(0)), dt = d.length / ac.sampleRate; let s = 0; for (const x of d) s += x * x;
+    const rms = Math.sqrt(s / d.length), loud = !VSPEAKING && rms > Math.max(0.012, L.noise * 3);  // was Flexano selbst vorliest, zählt nicht
+    if (!loud) L.noise = L.noise * 0.97 + Math.min(rms, 0.05) * 0.03;
+    onLevel?.(rms, loud);
+    if (!L.talking) {
+      pre.push(d); if (pre.length > 8) pre.shift();  // der Anfang des ersten Wortes soll nicht fehlen
+      if (loud) { L.talking = true; buf = [...pre]; loudS = dt; still = len = 0; min = rms; }
+      return;
+    }
+    buf.push(d); len += dt; min = Math.min(min, rms);
+    if (loud) { loudS += dt; still = 0; } else still += dt;
+    if (still > pause) cut(true);
+    else if (len > max) { L.noise = Math.max(L.noise, min); cut(true); }  // nie leise geworden: Dauergeräusch, ab jetzt überhören
+  };
+  src.connect(proc); proc.connect(ac.destination);
+  L.stop = (use) => { proc.onaudioprocess = null; if (L.talking) cut(use); stream.getTracks().forEach((x) => x.stop()); ac.close().catch(() => {}); };
+  return L;
+}
 let VSAYING = "", VLASTQ = "", VNOTYOU = false;
 let VPLAY = null, VPHIST = [], VCOUP = 0.15, VCOUP_NOW = 0, VSAY_T0 = 0;
 function playRms() { if (!VPLAY) return 0; const b = new Float32Array(VPLAY.fftSize); VPLAY.getFloatTimeDomainData(b); let r = 0; for (const x of b) r += x * x; return Math.sqrt(r / b.length); }
-let VPEAK = 0, VFORCE = false, VNOSPEECH = 0;
+let VPEAK = 0, VFORCE = false, VMIN = 1, VFAILS = 0;
+let VTALK = false;  // Dauer-Gespräch: einmal antippen, dann hört Flexano zu, bis du nochmal antippst
 let VSPEAKING = false, RUN_ACTIVE = false, RUN_ABORT = null, VCANCEL = false, VECHO = 0, VBARGED = false, VPENDING = [], SAY_DONE = null;
 const STOPWORDS = /^\s*(stopp|stop|halt|abbrechen|aufhören|hör auf|sei still|ruhe|lass es|vergiss es)\b/i;
 async function micOn() {
@@ -145,15 +172,11 @@ async function micOn() {
     if (!VREC) {
       if (!busy) VNOISE = VNOISE * 0.98 + rms * 0.02;
       pre.push(d); if (pre.length > 8) pre.shift();
-      if (rms > thr) { VREC = true; VBUF = [...pre]; VSPEECH = 0; VSIL = 0; VPEAK = rms; VFORCE = false; VBARGED = false; if (!busy && (VMODE === "listen" || VMODE === "follow")) vState("hear", t("Ich höre …")); }
-      else if (VMODE === "direct" && !busy) {  // angetippt, aber nichts gesagt → nach 8 s aufhören
-        VNOSPEECH += d.length / VCTX.sampleRate;
-        if (VNOSPEECH > 8) { VNOSPEECH = 0; vState("idle", t("Bereit"), t("Nichts gehört – tipp nochmal an, wenn du sprechen willst")); if (!WAKE) micOff(); }
-      }
+      if (rms > thr) { VREC = true; VBUF = [...pre]; VSPEECH = 0; VSIL = 0; VPEAK = rms; VMIN = 1; VFORCE = false; VBARGED = false; if (!busy && (VMODE === "listen" || VMODE === "follow")) vState("hear", t("Ich höre …")); }
       return;
     }
     VBUF.push(d); const dt = d.length / VCTX.sampleRate;
-    VPEAK = Math.max(VPEAK * 0.999, rms);
+    VPEAK = Math.max(VPEAK * 0.999, rms); VMIN = Math.min(VMIN, rms);
     // „Still“ = deutlich leiser als deine eigene Stimme eben (nicht nur unter einer festen Schwelle)
     const loud = rms > Math.max(thr, VPEAK * 0.2);
     if (loud) { VSPEECH += dt; VSIL = 0; } else { VSIL += dt; if (!busy) VNOISE = VNOISE * 0.97 + rms * 0.03; }
@@ -163,7 +186,8 @@ async function micOn() {
       else { stopSpeaking(); vState("hear", t("Ich höre …"), t("Du hast unterbrochen – sprich ruhig weiter")); } }
     if (RUN_ACTIVE && !VSPEAKING && VSPEECH > 0.35 && VMODE === "think") vState("hear", t("Ich höre …"), check ? t("Ich prüfe gleich, ob du mich meinst") : t("Ich baue es gleich ein"));
     const total = VBUF.length * dt;
-    if (VFORCE || VSIL > 0.8 || total > 30) { VREC = false; VFORCE = false; VNOSPEECH = 0; const chunks = VBUF; VBUF = [];
+    if (VFORCE || VSIL > 0.8 || total > 30) { VREC = false; VFORCE = false; const chunks = VBUF; VBUF = [];
+      if (total > 30 && !busy) VNOISE = Math.max(VNOISE, VMIN);  // nie leise geworden: Dauergeräusch, ab jetzt überhören
       if (VMODE === "answer" && ANSWER_CB) { const cb = ANSWER_CB; ANSWER_CB = null; if (VSPEECH > 0.25) cb(chunks, VCTX.sampleRate); else ANSWER_CB = cb; return; }
       if (VSPEECH > 0.35) { if (check && (VSPEAKING || RUN_ACTIVE || VBARGED)) maybeMeant(chunks, VCTX.sampleRate); else if (RUN_ACTIVE) interject(chunks, VCTX.sampleRate); else utterance(chunks, VCTX.sampleRate, VBARGED || busy); }
       else if (VBARGED) duck(false);
@@ -235,17 +259,19 @@ async function voiceStopRun() {
 function micOff() { try { VPROC?.disconnect(); VCTX?.close(); VSTREAM?.getTracks().forEach((t) => t.stop()); } catch (e) {} VSTREAM = null; VCTX = null; VPROC = null; VREC = false; }
 function wakeHint() { return t("Sag „{name}, …“", { name: (VOPT?.wake_names || ["Flexano"])[0] }); }
 async function utterance(chunks, rate, forceDirect = false) {
-  const direct = forceDirect || VMODE === "direct" || VMODE === "follow" || (VMODE === "hear" && Date.now() < VFOLLOW);
+  const direct = forceDirect || VTALK || VMODE === "direct" || VMODE === "follow" || (VMODE === "hear" && Date.now() < VFOLLOW);
   VBUSY = true; vState("think", t("Verstehe …"), "");
   let r = null;
-  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "sprache.wav"); r = await api("POST", "/api/voice/hear?mode=" + (direct ? "direct" : "wake"), fd); }
-  catch (e) { toast(t("Sprache:") + " " + e.message); }
+  try { const fd = new FormData(); fd.append("file", wavFrom(chunks, rate), "sprache.wav"); r = await api("POST", "/api/voice/hear?mode=" + (direct ? "direct" : "wake"), fd); VFAILS = 0; }
+  catch (e) { VFAILS++; toast(t("Sprache:") + " " + e.message); }
   VBUSY = false;
-  if (CALLMODE && (r?.not_you || !r || !r.text?.trim())) return afterTurn();
+  if (VTALK && VFAILS >= 3) { VFAILS = 0; toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); return voiceEnd(); }
+  if ((CALLMODE || VTALK) && (r?.not_you || !r || !r.text?.trim())) return afterTurn();
   if (r?.not_you) { if (WAKE) vState("listen", t("Höre zu …"), t("Andere Stimme – ignoriert")); else vState("idle", t("Bereit"), t("Andere Stimme – ignoriert")); return; }
   if (!r || !r.wake || !r.text.trim()) return WAKE ? vState("listen", t("Höre zu …"), wakeHint()) : vState("idle", t("Bereit"), t("Antippen und sprechen"));
   if (STOPWORDS.test(r.command || r.text)) { stopSpeaking(); vLog("u", r.text); return afterTurn(); }
   if (CALLMODE && HANGUP.test(r.command || r.text)) { vLog("u", r.text); await say(t("Alles klar, tschüss!")); return hangUp(); }
+  if (VTALK && TALKEND.test(r.command || r.text)) { vLog("u", r.text); await say(t("Alles klar, tschüss!")); return voiceEnd(); }
   if (!r.command.trim()) { await say(t("Ja?")); VFOLLOW = Date.now() + 8000; return vState("follow", t("Ich höre …"), t("Sag deinen Wunsch")); }
   vLog("u", r.command);
   try { await ask(r.command); } catch (e) { if (e.name !== "AbortError") toast(t("Sprache:") + " " + e.message); }
@@ -254,6 +280,7 @@ async function utterance(chunks, rate, forceDirect = false) {
 function afterTurn() {
   if (RUN_ACTIVE || VSPEAKING) return;  // ein neuer Durchgang läuft schon (z. B. nach Unterbrechung)
   if (CALLMODE) { VFOLLOW = Date.now() + 36e5; return vState("follow", t("Ich höre zu …"), t("Sprich einfach – „Auflegen“ beendet den Anruf")); }
+  if (VTALK) { VFOLLOW = Date.now() + 36e5; return vState("follow", t("Ich höre zu …"), t("Rede einfach weiter – nochmal antippen beendet das Gespräch")); }
   const fu = (+(VOPT?.settings?.followup_seconds ?? 8)) * 1000;
   if (fu && (WAKE || VMODE !== "idle")) { VFOLLOW = Date.now() + fu; vState("follow", t("Noch etwas?"), t("Einfach weiterreden – ohne Weckwort")); setTimeout(() => { if (VMODE === "follow" && Date.now() >= VFOLLOW && !RUN_ACTIVE && !VSPEAKING) { if (WAKE) vState("listen", t("Höre zu …"), wakeHint()); else { micOff(); vState("idle", t("Bereit"), t("Antippen und sprechen")); } } }, fu + 200); }
   else if (WAKE) vState("listen", t("Höre zu …"), wakeHint()); else { micOff(); vState("idle", t("Bereit"), t("Antippen und sprechen")); }
@@ -334,25 +361,31 @@ async function voiceQuestion(ev) {
   const hit = opts.findIndex((o) => heard.toLowerCase().includes(o.toLowerCase())); if (hit >= 0) ans = String(hit + 1);
   if (ans) { vLog("u", heard); await api("POST", "/api/questions/" + ev.id, { answer: ans }).catch(() => {}); document.querySelectorAll("#q-" + ev.id).forEach((e) => e.remove()); }
 }
+const TALKEND = /^\W*((ok|okay|danke|gut|alles klar)\W+)*(auflegen|leg auf|tschüss|tschau|ciao|bye|bis dann|bis später|gespräch beenden|mikrofon aus)(\W+flexano)?\W*$/i;
+function voiceBadge() { $("cntVoice").classList.toggle("hide", !WAKE && !VTALK); }
+/** Kugel antippen: Dauer-Gespräch an. Nochmal: Satz fertig bzw. Flexano unterbrechen – und wenn gerade niemand redet, Gespräch aus. */
 async function voiceTap() {
   if (!VOPT) await loadVoice();
   if (VSPEAKING) { stopSpeaking(); return; }
   if (RUN_ACTIVE) { return voiceStopRun(); }
   if (VREC && VSPEECH > 0.3) { VFORCE = true; return; }  // nochmal antippen = „ich bin fertig“
+  if (VTALK) return voiceEnd();
+  lvMicOff(); chatMicOff();  // immer nur ein Mikrofon-Gespräch gleichzeitig
   try { await micOn(); } catch (e) { return toast(t("Kein Mikrofon:") + " " + e.message); }
-  VNOSPEECH = 0;
-  vState("direct", t("Ich höre …"), t("Sprich jetzt – tipp nochmal, wenn du fertig bist"));
+  VTALK = true; VFAILS = 0; voiceBadge();
+  VSTREAM.getAudioTracks()[0].onended = () => { if (VTALK) { toast(t("Das Mikrofon ist weg – abgesteckt?")); voiceEnd(); } };
+  vState("direct", t("Ich höre zu …"), t("Rede einfach – ich höre zu, bis du nochmal antippst"));
 }
 /** Alles beenden: Sprechen, laufende Aufgabe, Zuhören und Mikrofon. */
 async function voiceEnd() {
-  stopSpeaking();
+  VTALK = false; stopSpeaking();
   if (RUN_ACTIVE) { try { await voiceStopRun(); } catch (e) {} }
-  if (WAKE) { WAKE = false; $("wakeOn").checked = false; $("cntVoice").classList.add("hide"); try { localStorage.setItem("flexano-wake", "0"); } catch (e) {} }
-  VREC = false; VBUF = []; VFORCE = false; micOff();
+  if (WAKE) { WAKE = false; $("wakeOn").checked = false; try { localStorage.setItem("flexano-wake", "0"); } catch (e) {} }
+  voiceBadge(); VREC = false; VBUF = []; VFORCE = false; micOff();
   vState("idle", t("Bereit"), t("Antippen und sprechen"));
 }
 async function wakeToggle(on) {
-  WAKE = on; $("cntVoice").classList.toggle("hide", !on); try { localStorage.setItem("flexano-wake", on ? "1" : "0"); } catch (e) {}
+  WAKE = on; VTALK = false; voiceBadge(); try { localStorage.setItem("flexano-wake", on ? "1" : "0"); } catch (e) {}
   if (on) { if (!VOPT) await loadVoice(); try { await micOn(); vState("listen", t("Höre zu …"), wakeHint()); toast("👂 " + t("Ich höre auf „{name}“", { name: VOPT.wake_names[0] })); } catch (e) { WAKE = false; $("wakeOn").checked = false; toast(t("Kein Mikrofon:") + " " + e.message); } }
   else { micOff(); vState("idle", t("Bereit"), t("Antippen und sprechen")); }
 }

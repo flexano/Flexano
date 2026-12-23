@@ -256,6 +256,7 @@ function useCount(p) { try { return (JSON.parse(localStorage.getItem("flexano-us
 function show(p) {
   if (!PAGES[p]) p = "home";
   if (p !== "extras") EXWANT = "";
+  if (p !== "chat") chatMicOff(true);  // woanders sieht man nicht, dass das Chat-Mikrofon zuhört
   if (extraLocked(p)) { EXWANT = p; if ($("exSearch")) $("exSearch").value = ""; p = "extras"; }  // ausgeschaltet → dort hin, wo man es einschaltet
   if (HUB_PAGES.has(p)) { try { const c = JSON.parse(localStorage.getItem("flexano-use") || "{}"); c[p] = (c[p] || 0) + 1; localStorage.setItem("flexano-use", JSON.stringify(c)); } catch (e) {} }
   document.querySelectorAll("nav button[data-p]").forEach((b) => b.classList.toggle("on", b.dataset.p === p || (b.dataset.p === "hub" && HUB_PAGES.has(p))));

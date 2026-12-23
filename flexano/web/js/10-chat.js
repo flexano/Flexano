@@ -142,34 +142,40 @@ function drawAttach() {
 function toggleIncog() { INCOG = !INCOG; $("incogBtn").classList.toggle("on", INCOG); $("incogBar").style.display = INCOG ? "block" : "none"; if (INCOG) newChat(); toast(INCOG ? "🕶 " + t("Inkognito an") : t("Inkognito aus")); }
 function toggleSpeak() { SPEAK = !SPEAK; $("speakBtn").classList.toggle("on", SPEAK); try { localStorage.setItem("flexano-speak", SPEAK ? "1" : "0"); } catch (e) {} if (!SPEAK) { speechSynthesis.cancel(); NATIVE_TTS?.stop(); } }
 function speak(text) { if (!VOPT) api("GET", "/api/voice/options").then((o) => { VOPT = o; say(text); }); else say(text); }
-let REC = null, RECCANCEL = false, RECT = null, RECA = null;
+let CMIC = null;
+/** Mikrofon im Chat: einmal drücken, dann hört es zu, bis du nochmal drückst. Nach jeder kurzen Pause landet der Text im Feld
+ *  (oder wird gleich gesendet, wenn „Spracheingabe sofort senden“ an ist). */
 async function toggleMic(cancel) {
-  if (REC) { RECCANCEL = !!cancel; REC.stop(); return; }
+  if (CMIC) { chatMicOff(!cancel); if (cancel) toast(t("Aufnahme verworfen")); return; }
   if (cancel) return;
   try {
-    const stream = await getMic({ audio: true });
-    const chunks = []; REC = new MediaRecorder(stream); RECCANCEL = false;
-    const t0 = Date.now(); $("recBar").classList.add("on"); $("micBtn").classList.add("on"); $("micBtn").innerHTML = ic("square", "ic sm");
-    try {  // Pegel-Anzeige
-      const ac = new AudioContext(), an = ac.createAnalyser(); an.fftSize = 64; ac.createMediaStreamSource(stream).connect(an); RECA = ac;
-      const bars = [...document.querySelectorAll("#recWave i")], buf = new Uint8Array(an.frequencyBinCount);
-      RECT = setInterval(() => { an.getByteFrequencyData(buf); bars.forEach((b, i) => (b.style.height = 3 + (buf[i + 2] || 0) / 255 * 15 + "px")); const s = Math.floor((Date.now() - t0) / 1000); $("recTime").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 80);
-    } catch (e) {}
-    REC.ondataavailable = (e) => chunks.push(e.data);
-    REC.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop()); REC = null; clearInterval(RECT); try { RECA?.close(); } catch (e) {}
-      $("recBar").classList.remove("on"); $("micBtn").classList.remove("on"); $("micBtn").innerHTML = ic("mic");
-      if (RECCANCEL) return toast(t("Aufnahme verworfen"));
-      const fd = new FormData(); fd.append("file", new Blob(chunks, { type: "audio/webm" }), "sprache.webm");
-      $("input").placeholder = t("Erkenne Sprache …");
-      try {
-        const r = await api("POST", "/api/transcribe", fd);
-        $("input").value = ($("input").value + " " + r.text).trim(); $("input").dispatchEvent(new Event("input"));
-        if (get("chat.voice_autosend") && r.text.trim()) send(); else $("input").focus();
-      } catch (e) {} finally { inputHint(t("Schreib Flexano eine Nachricht …"), t("Nachricht an Flexano …")); }
-    };
-    REC.start();
+    const stream = await getMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    lvMicOff(); if (VTALK) voiceEnd();  // immer nur ein Mikrofon-Gespräch gleichzeitig
+    const m = CMIC = { queue: Promise.resolve(), fails: 0, drop: false }, t0 = Date.now(), bars = [...document.querySelectorAll("#recWave i")];
+    $("recBar").classList.add("on"); $("micBtn").classList.add("on"); $("micBtn").innerHTML = ic("square", "ic sm");
+    m.ear = listenOn(stream, { pause: 1.2, max: 60, onLevel: (rms) => {
+      bars.forEach((b, i) => { b.style.height = i < bars.length - 1 ? bars[i + 1].style.height : 3 + Math.min(1, rms * 8) * 15 + "px"; });
+      const s = Math.floor((Date.now() - t0) / 1000); $("recTime").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }, onChunk: (wav) => {
+      const fd = new FormData(); fd.append("file", wav, "sprache.wav");
+      m.queue = m.queue.then(async () => {
+        if (m.drop) return;
+        $("input").placeholder = t("Erkenne Sprache …");
+        let r; try { r = await api("POST", "/api/transcribe", fd); m.fails = 0; }
+        catch (e) { if (++m.fails >= 3 && CMIC === m) { chatMicOff(); toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); } return; }
+        finally { inputHint(t("Schreib Flexano eine Nachricht …"), t("Nachricht an Flexano …")); }
+        const text = (r.text || "").trim(); if (!text || m.drop) return;
+        $("input").value = ($("input").value + " " + text).trim(); $("input").dispatchEvent(new Event("input"));
+        if (get("chat.voice_autosend")) send(); else $("input").focus();  // nicht warten: weiterreden geht auch, während Flexano antwortet
+      }).catch(() => {});
+    } });
+    stream.getAudioTracks()[0].onended = () => { if (CMIC === m) { chatMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };
   } catch (e) { toast(t("Kein Mikrofon-Zugriff:") + " " + e.message); }
+}
+function chatMicOff(keepLast = false) {
+  const m = CMIC; CMIC = null; if (!m) return;
+  m.drop = !keepLast; m.ear.stop(keepLast);
+  $("recBar").classList.remove("on"); $("micBtn").classList.remove("on"); $("micBtn").innerHTML = ic("mic");
 }
 function exportChat() {
   if (!CHATLOG.length) return toast(t("Noch nichts zum Exportieren."));

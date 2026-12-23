@@ -46,6 +46,8 @@ async def live_voice(body: dict):
     if s.state == "frage" and (s.question or {}).get("kind") == "erlauben" and live.YES.match(text):
         return {**s.public(), "button": True}
     if s.state == "aus":
+        if live.STOP.match(text) or live.NO.match(text):  # „Stopp“/„Nein“ ist kein Auftrag, bricht aber einen gerade angezeigten ab
+            return {**s.public(), "ignored": True, "cancel": True}
         # Nichts läuft: Gesprochenes startet nie direkt. Füllsel fallen weg, sonst zeigt das Dashboard den Text kurz an
         # (zum Abbrechen) und startet erst danach über /api/live/start.
         return {**s.public(), "ignored": True} if live.filler(text) else {**s.public(), "confirm": text}

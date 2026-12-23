@@ -619,3 +619,50 @@ def test_live_macht_pause_wenn_die_maus_unterwegs_genommen_wird(welt, monkeypatc
         await lv.stop()
     asyncio.run(go())
     assert not desk.acts and any("Maus genommen" in m["text"] for m in lv.log)
+
+
+# ------------------------------------------------------------------ Dauer-Mikrofon
+@pytest.mark.parametrize("text", ["Schalte die Untertitel ein", "Mach Untertitel für das Video an", "Untertitel aus", "Lass den Wecker bis zum nächsten Mal aus"])
+def test_echte_auftraege_sind_keine_geister(text):
+    assert not live.ghost(text) and not live.filler(text)
+
+
+@pytest.mark.parametrize("text", ["Untertitel im Auftrag des ZDF für funk, 2017", "Untertitelung des ZDF, 2020", "Untertitel von Stephanie Geiges", "Untertitel"])
+def test_erfundene_untertitel_bleiben_geister(text):
+    assert live.ghost(text)
+
+
+@pytest.mark.parametrize("text", ["Stopp!", "Abbrechen", "Nein."])
+def test_stopp_ohne_laufenden_auftrag_startet_nichts(text):
+    from fastapi.testclient import TestClient
+
+    r = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5)).post("/api/live/voice", json={"text": text}).json()
+    assert r.get("cancel") and r.get("ignored") and not r.get("confirm")
+
+
+def test_transcribe_laesst_geister_weg(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from flexano import voice
+    said = ["Untertitel der Amara.org-Community", "Schalte die Untertitel ein"]
+
+    async def stt(*a, **k):
+        return said.pop(0)
+    monkeypatch.setattr(voice, "stt", stt)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+    got = [c.post("/api/transcribe", files={"file": ("a.wav", b"x")}).json()["text"] for _ in range(2)]
+    assert got == ["", "Schalte die Untertitel ein"]
+
+
+def test_fenster_kommt_auch_ohne_klick_zurueck(welt, monkeypatch):
+    desk, lv, answers, _ = welt
+    front = []
+    monkeypatch.setattr(desk, "to_front", front.append)
+    answers += [{"done": True}]
+
+    async def go():
+        await lv.start("x")
+        lv.home = 77  # wie nach dem Minimieren des Dashboards
+        await until(lambda: ended(lv))
+    asyncio.run(go())
+    assert front == [77] and lv.home is None

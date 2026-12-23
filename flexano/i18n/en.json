@@ -1856,7 +1856,6 @@
  "Rechnet": "Calculating",
  "Rechte": "Permissions",
  "Rechte einstellen": "Set Permissions",
- "Rede einfach mit Flexano. Einmal antippen – oder „Dauerhaft zuhören“ einschalten: dann hört Flexano im Hintergrund, ob sein Name gerufen wird („Flexano, …“), und antwortet mit Stimme.": "Just talk to Flexano. Tap once – or turn on “Always listen”: then Flexano listens in the background for its name (“Flexano, …”) and answers by voice.",
  "Redest du dazwischen, hört Flexano sofort auf zu sprechen; während es arbeitet, wird deine Ergänzung gleich eingebaut; „Stopp“ bricht ab.": "If you speak up, Flexano stops talking immediately; while it’s working, your addition is incorporated right away; “Stop” cancels.",
  "Redest du dazwischen, verstummt Flexano sofort. Während es arbeitet, wird deine Ergänzung gleich eingebaut. „Stopp“ bricht ab.": "If you speak up, Flexano falls silent immediately. While it’s working, your addition is incorporated right away. “Stop” cancels.",
  "Regelmäßig prüfen": "Check Regularly",
@@ -3313,5 +3312,11 @@
  "Suche neues Modell …": "Looking for a new model …",
  "Suche neues Modell … · Esc = Stopp": "Looking for a new model … · Esc = stop",
  "Kurz warten – Limit beim Anbieter ({s} s) …": "Waiting briefly – provider limit ({s} s) …",
- "Das Bild-Modell antwortet gerade nicht ({grund}). Unter „Modelle & Keys“ kannst du ein anderes wählen.": "The image model isn't answering right now ({grund}). You can pick another one under “Models & Keys”."
+ "Das Bild-Modell antwortet gerade nicht ({grund}). Unter „Modelle & Keys“ kannst du ein anderes wählen.": "The image model isn't answering right now ({grund}). You can pick another one under “Models & Keys”.",
+ "Rede einfach mit Flexano. Einmal antippen, dann hört es zu, bis du nochmal antippst. Oder „Dauerhaft zuhören“ einschalten: dann hört Flexano im Hintergrund, ob sein Name gerufen wird („Flexano, …“), und antwortet mit Stimme.": "Just talk to Flexano. Tap once and it keeps listening until you tap again. Or turn on “Always listen”: then Flexano listens in the background for its name (“Flexano, …”) and answers by voice.",
+ "Spracherkennung geht gerade nicht – Mikrofon ist aus.": "Speech recognition isn't working right now – microphone is off.",
+ "Das Mikrofon ist weg – abgesteckt?": "The microphone is gone – unplugged?",
+ "Rede einfach weiter – nochmal antippen beendet das Gespräch": "Just keep talking – tap again to end the conversation",
+ "Rede einfach – ich höre zu, bis du nochmal antippst": "Just talk – I'll listen until you tap again",
+ "Mikrofon ist an – klicken schaltet es aus": "Microphone is on – click to turn it off"
 }

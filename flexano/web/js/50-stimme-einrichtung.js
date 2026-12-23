@@ -108,6 +108,7 @@ async function acceptCall(incoming) {
     <div class="small muted">${t("Einfach reden – du kannst jederzeit dazwischenreden.")}</div></div>`);
   const t0 = Date.now(); clearInterval(window.__callT); window.__callT = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); if ($("callTime")) $("callTime").textContent = String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); }, 1000);
   if (!VOPT) await loadVoice();
+  lvMicOff(); chatMicOff(); VTALK = false; voiceBadge();
   CALLMODE = true; VSID = null; $("voiceLog").innerHTML = "";
   try { await micOn(); } catch (e) { toast(t("Mikrofon:") + " " + e.message); return hangUp(); }
   if (CALLID) api("POST", "/api/call/" + CALLID, { state: "läuft" }).catch(() => {});

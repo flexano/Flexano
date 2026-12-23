@@ -80,6 +80,9 @@ async def voice_hear(file: UploadFile = File(...), mode: str = "wake"):
         text = await voice_mod.stt(audio, name)
     except Exception as e:
         raise HTTPException(400, str(e)[:300])
+    from .. import live
+    if live.ghost(text):
+        text = ""
     if mode == "wake":
         wake, cmd = voice_mod.find_wake(text)
         return {"text": text, "wake": wake, "command": cmd}

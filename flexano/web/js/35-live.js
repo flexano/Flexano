@@ -14,9 +14,7 @@ async function loadLive() {
 function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
-  $("cntLive")?.classList.toggle("hide", LV.state === "aus");
-  if (LV.state === "aus" && LVMICS && !LVMICS.keep) lvMicOff();
-  if (LV.state !== "aus" && LVMICS) LVMICS.keep = false;
+  lvBadge();
   if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
   lvDraw();
 }
@@ -54,6 +52,7 @@ async function lvTell(text, voice) {
   if (LV.state !== "aus" || voice) {
     const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", { text });
     if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken."));
+    if (r.cancel) lvPendCancel();  // „Stopp“ oder „Nein“, solange der Auftrag noch angezeigt wird
     if (r.confirm) lvPend(r.confirm);  // gesprochen, während nichts läuft: erst zeigen, dann starten
     return;
   }
@@ -62,9 +61,15 @@ async function lvTell(text, voice) {
 }
 function lvPend(text) {
   if (LVPEND) { clearTimeout(LVPEND.timer); text = LVPEND.text + " " + text; }  // weitergesprochen: anhängen, neu zählen
-  LVPEND = { text: text.slice(0, 2000), timer: setTimeout(lvPendGo, LVWAIT) };
+  LVPEND = { text: text.slice(0, 2000), timer: setTimeout(lvPendDue, LVWAIT) };
+  if (!$("p-live").classList.contains("on")) show("live");  // nie unsichtbar loslegen
   lvDraw();
   $("lvAsk").scrollIntoView({ block: "center", behavior: "smooth" });  // auf dem Handy liegt es sonst unter der Leiste
+}
+function lvPendDue() {  // Zeit um – aber nicht, solange du noch redest oder das Fenster gar nicht zu sehen ist
+  if (!LVPEND) return;
+  if (document.hidden || LVMICS?.ear.talking || LVMICS?.busy) { LVPEND.timer = setTimeout(lvPendDue, 400); return; }
+  lvPendGo();
 }
 function lvPendCancel() { if (!LVPEND) return; clearTimeout(LVPEND.timer); LVPEND = null; lvDraw(); }
 async function lvPendGo() { const p = LVPEND; if (!p) return; clearTimeout(p.timer); LVPEND = null; lvDraw(); if (LV.state === "aus") await lvBegin(p.text); else await lvTell(p.text, true); }
@@ -78,38 +83,29 @@ async function lvSend() { const i = $("lvInput"), v = i.value; if (!v.trim()) re
 async function lvStop() { await api("POST", "/api/live/stop"); }
 async function lvPause() { await api("POST", LV.state === "pause" ? "/api/live/resume" : "/api/live/pause"); }
 async function lvAnswer(ok) { await api("POST", "/api/live/answer", { ok }); }
-// Mikrofon: hört durchgehend zu und schickt jeden Satz sofort los, sobald du kurz Luft holst – so fängt Flexano an, während du noch erklärst.
+// Mikrofon: einmal drücken, dann hört es durchgehend zu – auch nach einem fertigen Auftrag –, bis du nochmal drückst. Jeder Satz geht
+// sofort los, sobald du kurz Luft holst; so fängt Flexano an, während du noch erklärst.
 async function lvMic() {
   if (LVMICS) return lvMicOff();
   try {
     const stream = await getMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    const ac = new AudioContext(), an = ac.createAnalyser(), buf = new Float32Array(1024); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
-    const m = LVMICS = { stream, ac, keep: LV.state === "aus", noise: 0.008, queue: Promise.resolve() };
-    const begin = () => {
-      const chunks = [], rec = new MediaRecorder(stream); m.rec = rec; m.t0 = Date.now(); m.loud = 0; m.last = 0;
-      rec.ondataavailable = (e) => chunks.push(e.data);
-      rec.onstop = () => {
-        if (rec.send) { const fd = new FormData(); fd.append("file", new Blob(chunks, { type: rec.mimeType || "audio/webm" }), "live.webm");
-          m.queue = m.queue.then(async () => { const r = await api("POST", "/api/transcribe", fd); if (LVMICS === m) await lvTell(r.text, true); }).catch(() => {}); }
-        if (LVMICS === m) begin();
-      };
-      rec.start();
-    };
-    begin();
-    m.iv = setInterval(() => {
-      an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; const rms = Math.sqrt(s / buf.length), now = Date.now();
-      const loud = !VSPEAKING && rms > Math.max(0.012, m.noise * 3);  // was Flexano selbst vorliest, zählt nicht
-      if (loud) { m.loud++; m.last = now; } else m.noise = m.noise * 0.97 + Math.min(rms, 0.05) * 0.03;
-      $("lvMic").classList.toggle("hear", loud);
-      if (m.rec.state !== "recording") return;
-      if (m.loud >= 5 && (now - m.last > 550 || now - m.t0 > 15000)) { m.rec.send = true; m.rec.stop(); }
-      else if (m.loud < 5 && now - m.t0 > 5000 && now - m.last > 550) m.rec.stop();  // nur Stille: verwerfen
-    }, 40);
-    $("lvMic").classList.add("on"); $("lvMic").innerHTML = ic("mic");
+    chatMicOff(); if (VTALK) voiceEnd();  // immer nur ein Mikrofon-Gespräch gleichzeitig
+    const m = LVMICS = { queue: Promise.resolve(), busy: 0, fails: 0 };
+    m.ear = listenOn(stream, { onLevel: (r, loud) => $("lvMic").classList.toggle("hear", loud), onChunk: (wav) => {
+      const fd = new FormData(); fd.append("file", wav, "live.wav"); m.busy++;
+      m.queue = m.queue.then(async () => {
+        if (LVMICS !== m) return;
+        let r; try { r = await api("POST", "/api/transcribe", fd); m.fails = 0; }
+        catch (e) { if (++m.fails >= 3 && LVMICS === m) { lvMicOff(); toast(t("Spracherkennung geht gerade nicht – Mikrofon ist aus.")); } return; }
+        if (LVMICS === m) await lvTell(r.text, true);
+      }).catch(() => {}).finally(() => m.busy--);
+    } });
+    stream.getAudioTracks()[0].onended = () => { if (LVMICS === m) { lvMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };
+    $("lvMic").classList.add("on"); $("lvMic").title = t("Mikrofon ist an – klicken schaltet es aus"); lvBadge();
   } catch (e) { toast(t("Kein Mikrofon-Zugriff:") + " " + e.message); }
 }
 function lvMicOff() {
   const m = LVMICS; LVMICS = null; if (!m) return;
-  clearInterval(m.iv); try { m.rec.stop(); } catch (e) {} m.stream.getTracks().forEach((x) => x.stop()); m.ac.close().catch(() => {});
-  $("lvMic").classList.remove("on", "hear");
+  m.ear.stop(false); $("lvMic").classList.remove("on", "hear"); $("lvMic").title = t("Mikrofon an/aus"); lvBadge();
 }
+function lvBadge() { $("cntLive")?.classList.toggle("hide", LV.state === "aus" && !LVMICS); }

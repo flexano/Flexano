@@ -453,6 +453,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .composer .hint{font-size:11.5px;color:var(--muted);padding:6px 6px 0}
 .rec{display:none;align-items:center;gap:10px;padding:6px 10px;border-radius:var(--r-pill);background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);font-size:12.5px;font-weight:650}
 .rec.on{display:inline-flex}
+@media(max-width:700px){.rec.on~.pill,.rec.on~div .pill{display:none}}/* Handy: Senden muss erreichbar bleiben */
 .rec .dotr{width:9px;height:9px;border-radius:50%;background:var(--bad);animation:pulse 1s infinite}
 .rec .wave{display:flex;gap:2px;align-items:center;height:16px}.rec .wave i{width:3px;border-radius:2px;background:var(--bad);height:4px;transition:height .08s}
 @keyframes pulse{50%{opacity:.35}}
@@ -1743,7 +1744,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 
 <section class="page" id="p-voice" style="max-width:1200px">
   <h1>Sprechen</h1>
-  <p class="sub">Rede einfach mit Flexano. Einmal antippen – oder „Dauerhaft zuhören“ einschalten: dann hört Flexano im Hintergrund, ob sein Name gerufen wird („Flexano, …“), und antwortet mit Stimme.</p>
+  <p class="sub">Rede einfach mit Flexano. Einmal antippen, dann hört es zu, bis du nochmal antippst. Oder „Dauerhaft zuhören“ einschalten: dann hört Flexano im Hintergrund, ob sein Name gerufen wird („Flexano, …“), und antwortet mit Stimme.</p>
   <div class="grid2" style="align-items:start">
     <div class="card" style="text-align:center;padding:30px 20px">
       <div class="orb idle" id="orb" onclick="voiceTap()" title="Antippen und sprechen"><div class="og"></div><div class="oa"></div><div class="oc"><div class="ob b1"></div><div class="ob b2"></div><div class="ob b3"></div><div class="os"></div><div class="oi"></div></div><div class="or"></div><div class="or r2"></div><div class="op"><i></i><i></i><i></i></div></div>
