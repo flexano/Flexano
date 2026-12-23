@@ -23,6 +23,7 @@ class FakeDesk:
         return Image.new("RGB", (400, 200), (self.n * 40 % 255, 0, 0))
 
     def esc(self): return self.escaped
+    def cursor(self): return (1234, 567)
     def taken_over(self): return self.moved
     def element(self, x, y): return self.at
     def focus(self): return self.front
@@ -211,7 +212,7 @@ def test_esc_stoppt_mitten_im_stapel(welt):
     assert len(desk.acts) == 1
 
 
-def test_maus_bewegt_macht_pause_und_weiter(welt):
+def test_maus_bewegt_macht_pause_und_weiter(welt, monkeypatch):
     desk, lv, answers, _ = welt
     answers += [{"do": [click(), {"a": "wait", "seconds": 5}, click()]}]
 
@@ -225,7 +226,11 @@ def test_maus_bewegt_macht_pause_und_weiter(welt):
         desk.moved = False
         await lv.say("weiter")
         await until(lambda: ended(lv))
+    logged = []
+    monkeypatch.setattr(live.store, "log", lambda msg, level="info": logged.append(msg))
     asyncio.run(go())
+    assert any(m.startswith("Live: click bei (1000, 500)") for m in logged)
+    assert any("Maus-Übernahme erkannt" in m and "stand bei (1234, 567)" in m for m in logged)
 
 
 def test_neue_ansage_unterbricht_das_denken(welt):

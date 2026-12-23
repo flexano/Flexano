@@ -341,6 +341,11 @@ class Live:
                 if self.desk.esc():
                     return await self.stop(_t("Mit Esc gestoppt."))
                 if self.state == "laeuft" and self.mode == "machen" and self.desk.taken_over():
+                    try:  # für die Fehlersuche: wohin Flexano die Maus gesetzt hatte und wo sie wirklich stand
+                        store.log(f"Live: Maus-Übernahme erkannt – Flexano hatte sie auf {self.desk.expected} gesetzt, "
+                                  f"sie stand bei {await asyncio.to_thread(self.desk.cursor)}")
+                    except Exception:
+                        swallowed()
                     await self.pause(_t("Du hast die Maus genommen, deshalb mache ich Pause."))
                 if time.time() - self.started > limit:
                     return await self.stop(_t("Zeitlimit erreicht. Sag einfach nochmal Bescheid, dann geht es weiter."))
@@ -584,6 +589,7 @@ class Live:
                 if why and not await self._allow(why, el.name or target, (x, y)):
                     return f"NICHT gemacht, der Nutzer hat es nicht erlaubt: {why}"
             self._check()
+            store.log(f"Live: {kind} bei ({x}, {y}) – {target[:60]}")
             if kind == "scroll":
                 n = max(-20, min(20, int(a.get("amount") or 5)))
                 await asyncio.to_thread(self.desk.scroll, x, y, n)
