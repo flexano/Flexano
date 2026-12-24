@@ -36,6 +36,8 @@ class App:
     generic: list[str] = field(default_factory=list)  # Oberbegriffe: „Webbrowser“
     file: str = ""
     risky: bool = False
+    wm: str = ""    # Fensterklasse laut Startmenü-Eintrag
+    exe: str = ""   # Name der gestarteten Datei
 
 
 _CACHE: dict = {"ts": 0.0, "apps": []}
@@ -91,6 +93,15 @@ def _translated(e, key: str, lang: str) -> list[str]:
     return list(dict.fromkeys(x for x in (own, base) if x))
 
 
+def _exe(cmd: str) -> str:
+    """Programmdatei – nur, wenn der Eintrag sie direkt und ohne besonderes Profil oder Web-App startet."""
+    try:
+        parts = [p for p in shlex.split(cmd) if not p.startswith("%")]
+    except ValueError:
+        return ""
+    return "" if not parts or any(p.startswith(("--app", "--class", "--profile")) for p in parts) else os.path.basename(parts[0])
+
+
 def _exec_risky(cmd: str) -> bool:
     try:
         parts = shlex.split(cmd)
@@ -104,7 +115,21 @@ def _exec_risky(cmd: str) -> bool:
     return prog in RISKY_EXEC or prog.endswith((".sh", ".py", ".pl"))
 
 
+def _own_terminal() -> str:
+    """Das im System eingestellte Terminal. Mint trägt GNOME Terminal nur für GNOME und Unity ein, benutzt es unter Cinnamon aber selbst."""
+    for schema in ("org.cinnamon.desktop.default-applications.terminal", "org.mate.applications-terminal", "org.gnome.desktop.default-applications.terminal"):
+        try:
+            r = subprocess.run(["gsettings", "get", schema, "exec"], capture_output=True, text=True, timeout=3)
+            if r.returncode == 0 and r.stdout.strip(" '\n"):
+                name = os.path.basename(r.stdout.strip(" '\n"))
+                return os.path.basename(os.path.realpath(shutil.which(name) or name)).removesuffix(".wrapper") if name == "x-terminal-emulator" else name
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return ""
+
+
 def _linux() -> list[App]:
+    own_terminal = _own_terminal()
     desks, lang, seen, out = {d for d in (os.environ.get("XDG_CURRENT_DESKTOP") or "").split(":") if d}, _lang(), set(), []
     for d in _dirs():
         for f in sorted(d.rglob("*.desktop")) if d.is_dir() else []:
@@ -121,14 +146,14 @@ def _linux() -> list[App]:
             seen.add(fid)  # auch ein ausgeblendeter eigener Eintrag verdeckt den vom System
             only, never = ({x for x in e.get(k, "").split(";") if x} for k in ("OnlyShowIn", "NotShowIn"))
             if (e.get("Type", "Application") != "Application" or "true" in (e.get("NoDisplay", "").lower(), e.get("Hidden", "").lower())
-                    or (desks and ((only and not only & desks) or never & desks)) or not e.get("Exec", "").strip()
+                    or (desks and ((only and not only & desks) or never & desks) and not (own_terminal and e.get("Exec", "").strip() == own_terminal)) or not e.get("Exec", "").strip()
                     or (e.get("TryExec") and not shutil.which(e["TryExec"]))):
                 continue
             names = _translated(e, "Name", lang) or [f.stem]
             cats = {c.lower() for c in e.get("Categories", "").split(";") if c}
             risky = (bool(cats & RISKY_CATEGORY) or e.get("Terminal", "").lower() == "true" or _exec_risky(e["Exec"])
                      or any(RISKY_NAME.search(n) for n in (*names, fid)))
-            out.append(App(fid, names[0], names, _translated(e, "GenericName", lang), str(f), risky))
+            out.append(App(fid, names[0], names, _translated(e, "GenericName", lang), str(f), risky, e.get("StartupWMClass", "").strip(), _exe(e["Exec"])))
     return out
 
 
@@ -184,6 +209,16 @@ def find(query: str, pool: list[App] | None = None, strict: bool = False) -> lis
         if hits:
             return hits
     return []
+
+
+def belongs(app: App, win) -> bool:
+    """Gehört dieses offene Fenster (live_linux.Win) zu diesem Startmenü-Eintrag?"""
+    have = {norm(x) for x in (win.program, *win.wm_class.split()) if x}
+    stem = app.id.removesuffix(".desktop")
+    want = {norm(stem), norm(app.wm), norm(app.exe)} - {""}
+    if app.exe in ("google-chrome", "google-chrome-stable", "chromium", "firefox") and not app.wm:
+        want.discard(norm(app.exe))
+    return bool(have & want) or bool(app.exe) and norm(app.exe + " server") in have
 
 
 def named(query: str, app: App, said: list[str]) -> bool:

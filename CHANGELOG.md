@@ -25,6 +25,11 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   selbst – sofort, ohne KI und ohne Limit. Alles andere bekommt zuerst ein Textmodell: Es sieht kein Bild, sondern eine kurze Liste der
   sichtbaren, passenden Knöpfe und Felder, und nennt nur die Nummer. Die genaue Stelle kommt vom System. Erst wenn das nicht reicht,
   sieht das Bild-Modell den Bildschirm. Den Verbrauch zeigt Flexano bei jedem Schritt (Knopfliste unter Windows noch ungetestet). Oben rechts im Bild steht, welche Stufe gerade arbeitet. Die Schutzregeln gelten in jeder Stufe
+- **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
+  Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
+  Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **Einstellbar:** Maus benutzen oder Knöpfe direkt auslösen (Windows: nur mit Maus), Mikrofon nach einem Auftrag, Zeit zum Abbrechen
+- **„Fertig“ nur, wenn es stimmt:** Geht kein Fenster auf oder wirkt ein Klick nicht erkennbar, sagt Flexano das
 - **Kein Klick auf Verdacht:** Bild-Modelle zielen ungenau. Ein Klick aus dem Bild geht nur, wenn das System an der Stelle genau das gesuchte
   Element bestätigt. Sonst zeigt dir Flexano die Stelle und klickt erst nach „Erlauben“ – und nur, wenn dort dann noch dasselbe liegt
 - **Gesperrte Programme:** Aus ihnen geht nichts an einen KI-Anbieter – im Bild sind sie schwarz, auch bei Bildschirmfotos aus dem Chat.

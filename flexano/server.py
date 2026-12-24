@@ -1146,8 +1146,12 @@ async def upload(file: UploadFile = File(...), knowledge: int = 0):
 
 
 @app.post("/api/transcribe")
-async def transcribe(file: UploadFile = File(...)):
+async def transcribe(file: UploadFile = File(...), live_only: bool = False):
+    """live_only: Mikrofon der Live-Steuerung – steht sie auf „Nur lokal“, bleibt die Aufnahme auf diesem PC."""
     try:
+        if live_only and live.live_lokal.on():
+            text = await live.hear(await file.read())
+            return {"text": "" if live.ghost(text) else text}
         from . import voice
         text = await voice.stt(await file.read(), file.filename or "audio.webm")
         return {"text": "" if live.ghost(text) else text}  # bei Dauer-Mikrofon kommt das oft: erfundene „Untertitel …“

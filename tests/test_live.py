@@ -695,7 +695,7 @@ def test_pause_oder_ansage_beim_warten_auf_das_limit_bricht_nicht_ab(welt, was):
             await lv.say("Nimm das andere")
         await until(lambda: ended(lv), 3)
     asyncio.run(go())
-    assert lv.log[-1]["text"] == "Fertig." and len(seen) == 2
+    assert lv.state == "aus" and "nichts gemacht" in lv.log[-1]["text"] and len(seen) == 2  # kein falsches „Fertig“
 
 
 def test_zweiter_blick_wartet_kurzes_limit_ab(welt):

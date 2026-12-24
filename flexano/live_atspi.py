@@ -352,6 +352,22 @@ def check(token: int, i: int) -> dict:
     return {**d, "x": x, "y": y, "hit": _hit(acc, x, y)}
 
 
+def press(token: int, i: int) -> dict:
+    """Element auslösen, als wäre es angeklickt worden – über das Programm selbst, ohne Maus. Felder bekommen den Fokus."""
+    if not check(token, i).get("ok"):
+        return {"ok": False}
+    acc = LIST["items"][i - 1]
+    try:
+        if _role(acc) in TEXT_ROLES or _role(acc) in PASSWORD_ROLES:
+            return {"ok": bool(acc.get_component_iface().grab_focus())}
+        act = acc.get_action_iface()
+        names = [(act.get_action_name(n) or "").lower() for n in range(act.get_n_actions())]
+        best = next((n for w in ("click", "press", "activate", "toggle", "jump", "select", "open") for n, x in enumerate(names) if w in x), 0 if names else None)
+        return {"ok": best is not None and bool(act.do_action(best))}
+    except Exception:
+        return {"ok": False}
+
+
 def _on_focus(event):
     try:
         if event.detail1:
@@ -371,6 +387,8 @@ def handle(req: dict) -> dict:
         return listing(pid, title)
     if op == "check":
         return check(int(req["token"]), int(req["i"]))
+    if op == "press":
+        return press(int(req["token"]), int(req["i"]))
     if op == "ping":
         return {"ok": True}
     return {"ok": False, "error": "unbekannt"}

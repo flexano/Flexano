@@ -31,14 +31,17 @@ SAME = [{"speichern", "sichern", "save"}, {"schließen", "beenden", "close", "qu
         {"einstellungen", "optionen", "voreinstellungen", "settings", "preferences", "options"}, {"neu", "neue", "neuer", "neues", "erstellen", "hinzufügen", "new", "create", "add"},
         {"löschen", "entfernen", "papierkorb", "delete", "remove"}, {"zurück", "back"}, {"weiter", "nächste", "next", "continue"}, {"ansicht", "anzeige", "view"},
         {"anmelden", "einloggen", "login", "sign"}, {"dunkel", "dunkelmodus", "dark", "design", "thema", "erscheinungsbild", "theme", "appearance"},
-        {"drucken", "print"}, {"laden", "aktualisieren", "reload", "refresh"}, {"bearbeiten", "ändern", "edit"}, {"abspielen", "play", "wiedergabe"}, {"senden", "schicken", "send"}]
+        {"drucken", "print"}, {"laden", "aktualisieren", "reload", "refresh"}, {"bearbeiten", "ändern", "edit"}, {"abspielen", "play", "wiedergabe"}, {"senden", "schicken", "abschicken", "absenden", "send"}]
 
 
 def models() -> list[str]:
     """Textmodelle für Stufe 2, ausdrücklich eingetragen („live.text_models“) – nie von selbst ein anderer Anbieter."""
+    from . import live_lokal
     from .agent import _usable
     from .features import budget_status, is_free_model
     refs = _usable(settings.get("live.text_models"))
+    if live_lokal.on():
+        refs = [r for r in dict.fromkeys([*refs, *_usable(settings.get("models.local"))]) if live_lokal.here(r)]
     try:
         if budget_status()["over"]:
             refs = [r for r in refs if is_free_model(r)]

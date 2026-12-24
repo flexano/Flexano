@@ -290,7 +290,7 @@ DEFAULTS: dict = {
     # Extra-Funktionen (extras.py): null = noch nicht entschieden → an, wenn sie schon benutzt wird, sonst aus
     "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "live": None, "plan": None,
                "browser": None, "show": None},
-    "live": {"models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": [],
+    "live": {"brain": "lokal", "mouse": True, "mic_after": "an", "voice_wait": 1, "models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": [],
              "text_models": ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"]},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True},
     "show": {"to_telegram": True},
@@ -368,7 +368,7 @@ SCHEMA.update({
     "voice.barge_in": ("Dazwischenreden erlaubt", "Redest du dazwischen, hört Flexano sofort auf zu sprechen; während es arbeitet, wird deine Ergänzung gleich eingebaut; „Stopp“ bricht ab.", "bool", None),
     "voice.speak_answers": ("Antworten im Sprechmodus vorlesen", "", "bool", None),
     "voice.followup_seconds": ("Nachfragen ohne Weckwort (Sekunden)", "So lange kannst du nach einer Antwort einfach weiterreden.", "number", None),
-    "voice.mic_off_minutes": ("Mikrofon ausschalten nach (Minuten ohne Sprache)", "Hört Flexano so lange nichts Gesprochenes, geht das Mikrofon von selbst aus (1 bis 120). Das Weckwort-Zuhören bleibt an, bis du es ausschaltest.", "number", None),
+    "voice.mic_off_minutes": ("Mikrofon ausschalten nach (Minuten ohne Sprache)", "Hört Flexano so lange nichts Gesprochenes, geht das Mikrofon von selbst aus (1 bis 120, 0 = nie). Das Weckwort-Zuhören bleibt an, bis du es ausschaltest.", "number", None),
     "voice.local_stt_model": ("Lokales Erkennungsmodell", "tiny = sehr schnell, ungenauer · base = gut · small = genauer, langsamer (für schwache PCs: base).", "select", ["base", "tiny", "small"]),
     "media.image": ("Bilder erstellen mit", "auto = beste verfügbare Möglichkeit.", "select", ["auto", "pollinations", "pollinations_key", "nvidia", "gemini", "openai"]),
     "media.music": ("Musik erstellen mit", "auto = Pollinations (mit Key) → Google Lyria → selbst komponiert (lokal).", "select", ["auto", "pollinations_key", "gemini", "lokal"]),

@@ -220,6 +220,7 @@ class Desk:
         self.overlay = None
         self.own_esc = False         # wir drücken gerade selbst Esc
         self.moving = False          # Flexano bewegt die Maus gerade selbst (dann vergleicht der Wächter nicht)
+        self._conn, self._hold, self._owner = None, False, 0  # Linux: Verbindung während einer Mausbewegung
         self.atspi = None            # Linux: Hilfsprozess für Knopfnamen (live_linux.Atspi)
         if WIN:
             try:  # echte Pixel, auch bei 125 % Skalierung – sonst klickt man daneben
@@ -259,6 +260,9 @@ class Desk:
             U.GetCursorPos(ctypes.byref(p))
             return p.x, p.y
         if osapi.IS_LINUX:
+            if self._hold and threading.get_ident() == self._owner:
+                p = self._link().screen().root.query_pointer()
+                return p.root_x, p.root_y
             from .pc import _x
             d = _x()
             try:
@@ -446,20 +450,39 @@ class Desk:
             raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
         self.moving = True
         try:
+            self._owner, self._hold = threading.get_ident(), True  # eine Verbindung für die ganze Bewegung – eine neue pro Schritt kostete eine halbe Sekunde je Klick
             x0, y0 = self.cursor()
             for i in range(1, steps + 1):
+                if i > 1 and self._off():
+                    raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
                 p = (round(x0 + (x - x0) * i / steps), round(y0 + (y - y0) * i / steps))
                 self._mouse("move", *p)
                 self.expected = p
                 time.sleep(pause)
+            if self._off():
+                raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
         finally:
-            self.moving = False
-        if self._off():
-            raise TakenOver(f"erwartet {self.expected}, Maus bei {self.cursor()}")
+            self.moving = self._hold = False
+            d, self._conn = self._conn, None
+            if d is not None:
+                d.close()
+
+    def _link(self):
+        """X11-Verbindung der laufenden Bewegung."""
+        if self._conn is None:
+            from .pc import _x
+            self._conn = _x()
+        return self._conn
 
     def _mouse(self, action, x=None, y=None, button="left", amount=3):
         self.last_input = time.time()
         if osapi.IS_LINUX:
+            if action == "move" and self._hold:
+                from Xlib import X
+                from Xlib.ext import xtest
+                d = self._link()
+                xtest.fake_input(d, X.MotionNotify, x=int(x), y=int(y))
+                return d.sync()
             from .pc import _mouse
             if action in ("scroll", "scroll_up"):
                 action, amount = "scroll", amount if action == "scroll_up" else -amount
@@ -501,6 +524,15 @@ class Desk:
         self._go(x, y)
         self._mouse("scroll_up" if amount < 0 else "scroll", x, y, "left", abs(amount))
 
+    def press(self, listing: dict, i: int) -> bool:
+        """Element i auslösen (Feld: Fokus setzen), ohne die Maus zu bewegen. False: Das Programm kann das nicht."""
+        if not osapi.IS_LINUX:  # Windows: noch nicht gebaut
+            return False
+        self.last_input = time.time()
+        ok = bool(self._ax().ask(op="press", token=listing["token"], i=i))
+        self.last_input = time.time()
+        return ok
+
     def type(self, text: str):
         self.last_input = time.time()
         if osapi.IS_LINUX:
@@ -529,6 +561,17 @@ class Desk:
     # ---------------------------------------------------------------- zeichnen
     def show(self, status: str = "", marks: list[dict] | None = None):
         """Rahmen, Status und Markierungen über allem. Klicks gehen hindurch; auf Bildschirmfotos ist es unsichtbar."""
+        if osapi.IS_LINUX:  # unter Linux nur Markierungen und Nummern; der Status steht im Dashboard
+            if not marks and self.overlay is None:
+                return
+            try:
+                from .live_linux import Signs
+                if self.overlay is None:
+                    self.overlay = Signs()
+                self.overlay.put(marks or [])
+            except Exception:
+                swallowed()
+            return
         if not WIN:
             return
         try:
@@ -573,6 +616,10 @@ def draw(size: tuple[int, int], status: str, marks: list[dict]):
         d.rounded_rectangle((x0 - pad, y0, x0 + tw + pad, y0 + 34 * unit), 17 * unit, fill=(16, 24, 34, 240), outline=(*acc, 255), width=round(1.5 * unit))
         d.text((w / 2, y0 + 17 * unit), status, font=f, fill=(255, 255, 255, 255), anchor="mm")
     for n, m in enumerate(marks, 1):
+        if m.get("n"):  # Nummernschild
+            d.rectangle((m["x"], m["y"], m["x"] + 26 * unit, m["y"] + 18 * unit), fill=(16, 24, 34, 255), outline=(*acc, 255))
+            d.text((m["x"] + 13 * unit, m["y"] + 9 * unit), str(m["n"]), font=font(12), fill=(255, 255, 255, 255), anchor="mm")
+            continue
         x, y, r = m["x"], m["y"], 30 * unit
         d.ellipse((x - r, y - r, x + r, y + r), outline=(255, 255, 255, 255), width=round(8 * unit))
         d.ellipse((x - r, y - r, x + r, y + r), outline=(*acc, 255), width=round(5 * unit))

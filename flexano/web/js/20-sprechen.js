@@ -115,7 +115,7 @@ function wavFrom(chunks, rate) {
 const MICID = Math.random().toString(36).slice(2);
 let MICSEEN = 0, MICTICK = 0, MICBEAT = 0, MICSHOWN = "", MICTITLE = "";
 function micWhere() { return LVMICS ? t("Live-Steuerung") : CMIC ? t("Chat") : !VSTREAM ? "" : CALLMODE ? t("Anruf") : VTALK || !WAKE ? t("Sprechen") : t("wartet auf „{name}“", { name: (VOPT?.wake_names || ["Flexano"])[0] }); }
-function micLimit() { return Math.min(120, Math.max(1, +get("voice.mic_off_minutes") || 10)); }
+function micLimit() { const n = get("voice.mic_off_minutes"); return n === 0 ? 0 : Math.min(120, Math.max(1, +n || 10)); }  // 0 = nie von selbst aus
 function micHeard() { MICSEEN = Date.now(); }  // etwas Gesprochenes erkannt (Geräusche zählen nicht)
 function micUi() {
   const w = micWhere(), wake = VSTREAM && WAKE && !VTALK && !CALLMODE && !LVMICS && !CMIC;
@@ -125,14 +125,14 @@ function micUi() {
   MICSHOWN = w; $("micBar").classList.toggle("on", !!w); if (!w) return;
   document.title = "🔴 " + t("Mikrofon ist an") + " – Flexano";
   const left = Math.max(1, Math.ceil((MICSEEN + micLimit() * 60000 - Date.now()) / 60000));
-  $("micBarT").textContent = w + (wake ? "" : " · " + t("ohne Sprache aus in {n} Min.", { n: left }));
+  $("micBarT").textContent = w + (wake || !micLimit() ? "" : " · " + t("ohne Sprache aus in {n} Min.", { n: left }));
 }
 function micTick() {
   const now = Date.now(); if (now - MICTICK < 1000) return; MICTICK = now;
   micUi(); if (!MICSHOWN) return;
   if (now - MICBEAT > 4000) { MICBEAT = now; api("POST", "/api/mic", { id: MICID, on: true }).catch(() => {}); }
   if (WAKE && VSTREAM && !VTALK && !CALLMODE && !LVMICS && !CMIC) return;  // Weckwort: soll dauerhaft zuhören
-  if (now - MICSEEN > micLimit() * 60000) { const n = micLimit(), wake = WAKE; micAllOff(wake); toast(t("Mikrofon aus: {n} Minuten nichts gehört.", { n }), 8000); }
+  if (micLimit() && now - MICSEEN > micLimit() * 60000) { const n = micLimit(), wake = WAKE; micAllOff(wake); toast(t("Mikrofon aus: {n} Minuten nichts gehört.", { n }), 8000); }
 }
 /** Alle Mikrofone aus. keepWake: das Weckwort-Zuhören bleibt an. */
 function micAllOff(keepWake) {

@@ -4,9 +4,12 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
-from .. import extras, live, live_privat, micanzeige
+from .. import extras, hoeren, live, live_privat, micanzeige
 from ..config import settings
 from ..server import HTTPException, Request, _t, app
+
+
+OPTS = {"brain": ("lokal", "cloud"), "mouse": (True, False), "mic_after": ("an", "aus"), "voice_wait": (0, 1, 3), "mic_off_minutes": (10, 60, 0)}
 
 
 def _on():
@@ -19,7 +22,30 @@ async def live_state():
     _on()
     s = live.get()
     return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
-            "blocked": live_privat.entries()}
+            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(),
+            "opts": {k: settings.get(f"live.{k}") for k in ("brain", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
+
+
+@app.post("/api/live/opts")
+async def live_opts(body: dict):
+    """Schalter auf der Live-Seite."""
+    _on()
+    for k, ok in OPTS.items():
+        if k in body:
+            if body[k] not in ok or isinstance(body[k], bool) != isinstance(ok[0], bool):
+                raise HTTPException(400, _t("Diesen Wert gibt es nicht."))
+            settings.set("voice.mic_off_minutes" if k == "mic_off_minutes" else f"live.{k}", body[k])
+    return await live_state()
+
+
+@app.post("/api/live/warm")
+async def live_warm():
+    _on()
+    try:
+        await live.warm()
+    except Exception as e:
+        raise HTTPException(400, _t("Spracherkennung: {e}", e=e))
+    return {"ok": True}
 
 
 @app.post("/api/live/blocked")

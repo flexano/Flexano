@@ -372,3 +372,90 @@ class Atspi:
             p.wait(0.5)
         except Exception:
             p.kill()
+
+
+class Signs:
+    """Nummern und Hinweise direkt auf dem Bildschirm (X11): ein Fenster nur in Form der Schilder. Klicks gehen hindurch, es bekommt nie den Fokus."""
+    def __init__(self):
+        self.q: queue.Queue = queue.Queue()
+        self.t = threading.Thread(target=self._run, name="live-schilder", daemon=True)
+        self.t.start()
+
+    def put(self, marks: list[dict]):
+        self.q.put(marks)
+
+    def close(self):
+        self.q.put(None)
+        self.t.join(2)
+
+    def _run(self):
+        try:
+            self._loop()
+        except Exception:
+            swallowed()
+
+    @staticmethod
+    def pictures(marks: list[dict], size: tuple[int, int]) -> list:
+        """[(x, y, Bild)] – Nummern klein an der Ecke des Elements, Hinweise groß darunter."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        def font(px):
+            try:
+                return ImageFont.truetype("DejaVuSans-Bold.ttf", px)
+            except OSError:
+                return ImageFont.load_default(px)
+        out = []
+        for m in marks:
+            text = str(m.get("n") or m.get("text") or "")[:60]
+            f = font(12 if m.get("n") else 17)
+            w, h = round(f.getlength(text)) + (8 if m.get("n") else 28), 18 if m.get("n") else 36
+            im = Image.new("RGB", (w, h), (16, 24, 34))
+            d = ImageDraw.Draw(im)
+            d.rectangle((0, 0, w - 1, h - 1), outline=(31, 178, 208), width=1 if m.get("n") else 2)
+            d.text((w / 2, h / 2), text, font=f, fill="white", anchor="mm")
+            x, y = (m["x"], m["y"]) if m.get("n") else (m["x"] - w // 2, m["y"] + 22)
+            out.append((max(0, min(int(x), size[0] - w)), max(0, min(int(y), size[1] - h)), im))
+            if not m.get("n"):
+                dot = Image.new("RGB", (14, 14), (229, 72, 77))
+                out.append((int(m["x"]) - 7, int(m["y"]) - 7, dot))
+        return out
+
+    def _loop(self):
+        from Xlib import X
+        from Xlib.ext import shape
+        d = _display()
+        try:
+            s = d.screen()
+            win = s.root.create_window(0, 0, s.width_in_pixels, s.height_in_pixels, 0, s.root_depth, X.InputOutput, X.CopyFromParent,
+                                       override_redirect=1, event_mask=X.ExposureMask)
+            win.set_wm_name("Flexano Hinweise")
+            win.set_wm_class("flexano-hinweise", "flexano-hinweise")
+            win.shape_rectangles(shape.SO.Set, shape.SK.Input, 0, 0, 0, [])
+            gc, pics, shown = win.create_gc(), [], False
+            while True:
+                try:
+                    got = self.q.get(timeout=0.3)
+                    if got is None:
+                        break
+                    pics = self.pictures(got, (s.width_in_pixels, s.height_in_pixels))
+                    if pics:
+                        win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, 0, 0, 0, [(x, y, im.width, im.height) for x, y, im in pics])
+                        if not shown:
+                            win.map()
+                        shown = True
+                    elif shown:
+                        win.unmap()
+                        shown = False
+                except queue.Empty:
+                    pass
+                while d.pending_events():
+                    d.next_event()
+                if shown:
+                    win.raise_window()
+                    for x, y, im in pics:
+                        win.put_pil_image(gc, x, y, im)
+                d.flush()
+            win.destroy()
+            d.flush()
+        finally:
+            d.close()

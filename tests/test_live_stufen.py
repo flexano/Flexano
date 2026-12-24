@@ -68,6 +68,7 @@ def test_stufe1_braucht_kein_modell(welt, menue, monkeypatch):
     monkeypatch.setattr(live, "models", lambda: [])
     run(lv, desk, "Speichern", menue)
     assert desk.acts == [("key", "ctrl+s")]
+    monkeypatch.setitem(live.settings.data["live"], "brain", "cloud")
     assert lv.allowed("Räum auf")
 
 

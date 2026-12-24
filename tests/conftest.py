@@ -8,6 +8,8 @@ import pytest
 os.environ.setdefault("FLEXANO_LANG", "de")
 os.environ.setdefault("FLEXANO_TEST_HOME", tempfile.mkdtemp(prefix="flexano-test-"))
 os.environ["FLEXANO_HOME"] = os.environ["FLEXANO_TEST_HOME"]  # nie der echte Datenordner
+for _k in ("DISPLAY", "WAYLAND_DISPLAY"):  # nie der echte Bildschirm: Ein Test darf niemals die Maus des Nutzers bewegen
+    os.environ.pop(_k, None)
 
 
 @pytest.fixture(autouse=True)

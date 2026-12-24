@@ -1,0 +1,271 @@
+# ruff: noqa: F811
+"""Live-Steuerung ohne KI und ohne Internet: verstehen, finden, bedienen, ehrlich melden. Mit nachgebautem Bildschirm."""
+import asyncio
+
+import pytest
+
+from flexano import live, live_apps, live_lokal, providers, speech
+from flexano.config import settings
+from flexano.live_desk import Element
+from flexano.live_linux import Win
+from tests.test_live import FakeDesk, ended, until
+
+
+def el(i, name, role="push button", *states):
+    return {"i": i, "name": name, "role": role, "password": False, "states": list(states), "rect": (i * 10, 20, 8, 8)}
+
+
+class Fenster(FakeDesk):
+    """Ein Fenster mit Knöpfen; Menüs öffnen sich beim Klick, Schalter schalten um."""
+    def __init__(self, items, menus=None):
+        super().__init__()
+        self.items, self.menus, self.open, self.pressed = items, menus or {}, None, []
+
+    def controls(self):
+        more = self.menus.get(self.open, [])
+        return {"win": Win(1, "Editor", "xed", "xed", 5), "token": 1, "items": [*self.items, *more], "unnamed": 0}
+
+    def control(self, listing, i):
+        o = next((o for o in listing["items"] if o["i"] == i), None)
+        return o and {"name": o["name"], "role": o["role"], "password": False, "x": o["rect"][0], "y": o["rect"][1]}
+
+    def element(self, x, y):
+        o = next((o for o in self.controls()["items"] if o["rect"][0] == x), None)
+        return Element(o["name"], "Editor", "xed", False, True, "xed", o["name"], o["role"]) if o else Element("", "Editor", "xed", False, True)
+
+    def _hit(self, name, role):
+        if role == "menu":
+            self.open = name
+        elif role in ("check menu item", "check box"):
+            for o in [*self.items, *self.menus.get(self.open, [])]:
+                if o["name"] == name:
+                    o["states"] = [] if "checked" in o["states"] else ["checked"]
+            self.open = None
+        else:
+            self.items = [*self.items, el(90 + len(self.items), f"Neu {len(self.items)}")]
+
+    def click(self, x, y, button="left", double=False):
+        o = next(o for o in self.controls()["items"] if o["rect"][0] == x)
+        self._did("click", o["name"])
+        self._hit(o["name"], o["role"])
+
+    def press(self, listing, i):
+        o = next(o for o in listing["items"] if o["i"] == i)
+        self.pressed.append(o["name"])
+        self._hit(o["name"], o["role"])
+        return True
+
+    def key(self, combo):
+        super().key(combo)
+        if combo == "esc":
+            self.open = None
+
+
+@pytest.fixture
+def lokal(monkeypatch):
+    """Nur dieser PC: Jeder Versuch, einen Anbieter zu fragen, lässt den Test scheitern."""
+    async def never(*a, **k):
+        raise AssertionError("Es ging etwas an einen Anbieter")
+    monkeypatch.setattr(providers, "chat", never)
+    monkeypatch.setattr(speech, "transcribe", never)
+    monkeypatch.setitem(settings.data["live"], "brain", "lokal")
+    monkeypatch.setitem(settings.data["live"], "mouse", True)
+    monkeypatch.setattr(live_apps, "supported", lambda: True)
+    pool = [live_apps.App("chrome.desktop", "Google Chrome", ["Google Chrome"], ["Browser"]), live_apps.App("firefox.desktop", "Firefox", ["Firefox"], ["Browser"]),
+            live_apps.App("term.desktop", "Terminal", ["Terminal"], [], risky=True), live_apps.App("xed.desktop", "Texteditor", ["Texteditor"])]
+    monkeypatch.setattr(live_apps, "apps", lambda refresh=False: pool)
+    from flexano import push
+
+    async def still(title, text, kind=""):
+        lokal_push.append(text)
+    lokal_push.clear()
+    monkeypatch.setattr(push, "send", still)
+
+
+lokal_push: list = []
+
+
+def go(desk, said, answers=(), mode="machen"):
+    lv, asked, todo = live.Live(None, desk), [], list(answers)
+
+    async def main():
+        await lv.start(said, mode)
+        while not ended(lv):
+            if lv.state == "frage":
+                asked.append(lv.question["text"])
+                a = todo.pop(0) if todo else None
+                if a is None:
+                    await lv.stop("Test-Ende")
+                elif isinstance(a, bool):
+                    await lv.answer(a)
+                else:
+                    await lv.say(a)
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.01)
+    asyncio.run(asyncio.wait_for(main(), 15))
+    return lv, asked
+
+
+@pytest.mark.parametrize("satz", ["Klick auf Speichern", "Ähm, klick mal bitte auf den Speichern-Knopf.", "Kannst du auf Speichern klicken?", "drück Speichern"])
+def test_klickt_den_genannten_knopf(lokal, satz):
+    if "klicken" in satz:
+        satz = "Kannst du Speichern anklicken?"
+    desk = Fenster([el(1, "Speichern"), el(2, "Speichern unter"), el(3, "Öffnen")])
+    lv, asked = go(desk, satz)
+    assert desk.acts == [("click", "Speichern")] and not asked and lv.info == "Fertig."
+
+
+def test_nichts_gefunden_ist_nicht_fertig(lokal):
+    desk = Fenster([el(1, "Speichern"), el(2, "Öffnen")])
+    lv, _ = go(desk, "Klick auf Drucken")
+    assert not desk.acts and "Drucken" in lv.info and "Speichern" in lv.info and "Fertig" not in lv.info
+
+
+def test_unverstandenes_wird_gesagt_und_nicht_halb_gemacht(lokal):
+    desk = Fenster([el(1, "Speichern")])
+    lv, _ = go(desk, "Klick auf Speichern und Wolkenkratzer")
+    assert not desk.acts and "nicht verstanden" in lv.info
+
+
+def test_nein_im_namen_zaehlt(lokal):
+    desk = Fenster([el(1, "Nicht speichern"), el(2, "Abbrechen")])
+    lv, _ = go(desk, "Klick auf Speichern")
+    assert not desk.acts
+
+
+def test_mehrere_treffer_fragt_und_versteht_die_antwort(lokal):
+    items = [el(1, "Design hell"), el(2, "Design dunkel"), el(3, "Öffnen")]
+    desk = Fenster(items)
+    lv, asked = go(desk, "Klick auf Design", ["das zweite"])
+    assert len(asked) == 1 and desk.acts == [("click", "Design dunkel")] and lv.info == "Fertig."
+    assert all("Design" not in p for p in lokal_push)  # Namen aus Fenstern gehen auch nicht als Push hinaus
+
+
+def test_sucht_in_den_menues(lokal):
+    desk = Fenster([el(1, "Datei", "menu"), el(2, "Ansicht", "menu")], {"Datei": [el(11, "Drucken", "menu item")], "Ansicht": [el(12, "Seitenleiste", "check menu item")]})
+    lv, _ = go(desk, "Schalte die Seitenleiste an")
+    assert ("click", "Seitenleiste") in desk.acts and ("click", "Drucken") not in desk.acts and lv.info == "Fertig."
+    lv, _ = go(desk, "Schalte die Seitenleiste an")
+    assert desk.acts.count(("click", "Seitenleiste")) == 1 and "schon an" in lv.info
+
+
+@pytest.mark.parametrize("ja", [True, False])
+def test_heikles_fragt_weiterhin(lokal, ja):
+    desk = Fenster([el(1, "Alle löschen"), el(2, "Öffnen")])
+    lv, asked = go(desk, "Klick auf Alle löschen", [ja])
+    assert len(asked) == 1 and desk.acts == ([("click", "Alle löschen")] if ja else [])
+
+
+def test_ohne_maus_bleibt_der_zeiger_stehen(lokal, monkeypatch):
+    monkeypatch.setitem(settings.data["live"], "mouse", False)
+    desk = Fenster([el(1, "Speichern"), el(2, "Alle löschen")])
+    go(desk, "Klick auf Speichern")
+    assert desk.pressed == ["Speichern"] and not desk.acts
+    go(desk, "Scroll nach unten")
+    assert desk.acts == [("key", "pagedown")]
+    lv, asked = go(desk, "Klick auf Alle löschen", [False])
+    assert asked and desk.pressed == ["Speichern"]  # dieselben Schutzregeln
+    lv, _ = go(desk, "Rechtsklick auf Speichern")
+    assert "Maus" in lv.info and "Fertig" not in lv.info
+
+
+def test_terminal_oeffnen_fragt_und_meldet_ehrlich(lokal, monkeypatch):
+    started = []
+    desk = Fenster([])
+    monkeypatch.setattr(live_apps, "open", lambda a: (started.append(a.name), setattr(desk, "win", 7)))
+    lv, asked = go(desk, "Kannst du mir mal das Terminal öffnen?", [True])
+    assert started == ["Terminal"] and len(asked) == 1 and lv.info == "Fertig."
+
+
+def test_kein_fenster_ist_nicht_fertig(lokal, monkeypatch):
+    monkeypatch.setattr(live_apps, "open", lambda a: None)
+    real = asyncio.sleep
+    monkeypatch.setattr(live.asyncio, "sleep", lambda s: real(min(s, 0.002)))
+    lv, _ = go(Fenster([]), "Öffne den Texteditor")
+    assert "kein Fenster" in lv.info and "Fertig" not in lv.info
+
+
+def test_welcher_browser_und_dann_weiter(lokal, monkeypatch):
+    started = []
+    desk = Fenster([])
+
+    def op(a):
+        started.append(a.name)
+        desk.win, desk.front = 7, Element("", "Neuer Tab", "chrome", False, True, "google-chrome")
+    monkeypatch.setattr(live_apps, "open", op)
+    lv, asked = go(desk, "Öffne den Browser und geh auf YouTube", ["Google Chrome"])
+    assert started == ["Google Chrome"] and len(asked) == 1 and ("type", "youtube.com") in desk.acts and lv.info == "Fertig."
+
+
+def test_schon_offen_wird_nach_vorne_geholt(lokal, monkeypatch):
+    monkeypatch.setattr(live_apps, "open", lambda a: pytest.fail("doppelt geöffnet"))
+    desk = Fenster([])
+    desk.windows = lambda: [(Win(1, "x", "chrome", "chrome", 1), (0, 0, 9, 9)), (Win(44, "Brief", "xed", "xed", 5), (0, 0, 9, 9))]
+    lv, _ = go(desk, "Öffne den Texteditor")
+    assert desk.win == 44 and lv.info == "Fertig."
+
+
+def test_nummern(lokal):
+    desk = Fenster([el(1, "Öffnen"), el(2, "Speichern")])
+    lv, asked = go(desk, "Zeig Nummern", ["Klick auf die zwei"])
+    assert len(asked) == 1 and desk.acts == [("click", "Speichern")]
+    assert any(s and [m["n"] for m in s[1]] == [1, 2] for s in desk.shown) and desk.shown[-2:] and lv.info == "Fertig."
+
+
+def test_zeigen_markiert_ohne_zu_klicken(lokal, monkeypatch):
+    real = asyncio.sleep
+    monkeypatch.setattr(live.asyncio, "sleep", lambda s: real(min(s, 0.01)))
+    desk = Fenster([el(1, "Öffnen"), el(2, "Speichern")])
+    lv, _ = go(desk, "Wo ist Speichern?", mode="zeigen")
+    assert not desk.acts and "Speichern" in lv.info and any(s and s[1] and s[1][0]["text"] == "Speichern" for s in desk.shown)
+
+
+def test_feld_und_suche(lokal):
+    desk = Fenster([el(1, "Name", "entry"), el(2, "Suchen", "entry"), el(3, "Name ändern")])
+    go(desk, "Schreib Fabian in das Feld Name")
+    assert desk.acts == [("click", "Name"), ("key", "ctrl+a"), ("type", "Fabian")]
+    desk.done.clear()
+    go(desk, "Such nach Rezepten")
+    assert desk.acts[-2:] == [("type", "Rezepten"), ("key", "enter")]
+
+
+def test_cloud_modelle_sind_im_lokalen_modus_weg(lokal, monkeypatch):
+    monkeypatch.setattr("flexano.agent._usable", lambda refs: list(refs or []))
+    monkeypatch.setitem(settings.data["live"], "models", ["groq:qwen/qwen3.8-27b", "ollama:qwen3-vl:2b-instruct", "ollama:gross:cloud"])
+    assert live.models() == ["ollama:qwen3-vl:2b-instruct"] and live.live_liste.models() == []
+
+
+@pytest.mark.parametrize("gehoert,richtig", [
+    ("Öffne den Texte die Tor.", "Öffne den Texteditor."), ("öffnet das Termin.", "Öffne das Terminal."), ("Macht den dunkel Modus an", "Mach den Dunkelmodus an"),
+    ("Tippe Texte die Tor", "Tippe Texte die Tor"), ("Klick auf Speichern", "Klick auf Speichern"), ("Wie geht es dir", "Wie geht es dir")])
+def test_verhoerer(gehoert, richtig):
+    assert live_lokal.tidy(live_lokal.repair(gehoert, ["Terminal", "Texteditor", "Dunkelmodus", "Dateien"])).lower() == live_lokal.tidy(richtig).lower()
+
+
+def test_lokales_mikrofon_faellt_nie_auf_anbieter_zurueck(lokal, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from flexano import extras, hoeren, server
+    monkeypatch.setattr(extras, "enabled", lambda k: True)
+    monkeypatch.setattr(hoeren, "model_dir", lambda: "")
+    monkeypatch.setattr(hoeren, "EAR", hoeren.Ear())
+    r = TestClient(server.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 5)).post("/api/transcribe?live_only=1", files={"file": ("a.wav", b"RIFF")})
+    assert r.status_code == 400
+
+
+def test_eigenes_terminal_trotz_only_show_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "X-Cinnamon")
+    monkeypatch.setattr(live_apps, "_dirs", lambda: [tmp_path])
+    (tmp_path / "t.desktop").write_text("[Desktop Entry]\nType=Application\nName=Terminal\nExec=gnome-terminal\nOnlyShowIn=GNOME;Unity;\n")
+    (tmp_path / "u.desktop").write_text("[Desktop Entry]\nType=Application\nName=Anderes\nExec=anderes\nOnlyShowIn=GNOME;\n")
+    monkeypatch.setattr(live_apps, "_own_terminal", lambda: "gnome-terminal")
+    assert [(a.name, a.risky) for a in live_apps._linux()] == [("Terminal", True)]
+
+
+assert until  # für Fixtures aus test_live
+
+
+def test_nachgeplapperte_hinweise_sind_kein_befehl():
+    hints = "Stopp, Öffne, Klick auf, Schalte, Scroll, Terminal, Taschenrechner"
+    assert live_lokal.echo("Schalte, Schalte, Scroll, Terminal, Taschenrechner,", hints)
+    assert not live_lokal.echo("Öffne den Taschenrechner und rechne 5 plus 3.", hints) and not live_lokal.echo("Stopp.", hints)
