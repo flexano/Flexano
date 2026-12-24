@@ -182,6 +182,62 @@ def screenshot(path: str) -> str:
     nope("Bildschirmfoto (gnome-screenshot/scrot fehlt)")
 
 
+# ------------------------------------------------------------------ Helligkeit und Medien (feste Aufrufe, nie mit Text vom Nutzer)
+def _bus(dest: str, path: str, method: str, *args: str) -> str:
+    return run(["gdbus", "call", "--session", "--timeout", "3", "--dest", dest, "--object-path", path, "--method", method, *args]) or ""
+
+
+def light(step: int = 0, to: int | None = None) -> int | None:
+    """Bildschirmhelligkeit um step ändern oder auf to setzen → neuer Wert in Prozent, None: geht hier nicht. Nie unter 10 %, sonst sieht man nichts mehr."""
+    import re
+    if IS_WIN:
+        try:  # UNGETESTET auf echtem Windows
+            now = int(ps("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness") or 0)
+            new = max(10, min(100, to if to is not None else now + step))
+            ps(f"Invoke-CimMethod -InputObject (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods) -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={new}}}")
+            return new
+        except Exception:
+            return None
+    if not IS_LINUX or not has("gdbus"):
+        return None
+    for d in ("cinnamon", "gnome"):
+        dest, path, face = f"org.{d}.SettingsDaemon.Power", f"/org/{d}/SettingsDaemon/Power", f"org.{d}.SettingsDaemon.Power.Screen"
+        try:
+            now = re.search(r"uint32 (\d+)", _bus(dest, path, f"{face}.GetPercentage"))
+            if not now or int(now.group(1)) > 100:
+                continue
+            new = max(10, min(100, to if to is not None else int(now.group(1)) + step))
+            if new == int(now.group(1)):
+                return new  # nichts zu tun – ein erneutes Setzen würde durch Rundung um einen Tick dunkler
+            _bus(dest, path, f"{face}.SetPercentage", str(new))
+            return new
+        except Exception:
+            continue
+    return None
+
+
+def media(act: str) -> str:
+    """Musik oder Video steuern (play, pause, next, prev) → Name des Players, leer: Es läuft nichts."""
+    import re
+    if not IS_LINUX or not has("gdbus"):
+        key_combo({"next": "next", "prev": "prev"}.get(act, "playpause"))
+        return "Player"
+    names = re.findall(r"org\.mpris\.MediaPlayer2\.[\w.\-]+", _bus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames"))
+    state = {}
+    for n in dict.fromkeys(names):
+        try:
+            state[n] = _bus(n, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "PlaybackStatus")
+        except Exception:
+            continue
+    order = [n for w in (("Paused", "Stopped") if act == "play" else ("Playing", "Paused")) for n, s in state.items() if w in s]
+    if act == "pause":
+        order = [n for n in order if "Playing" in state[n]]
+    if not order:
+        return ""
+    _bus(order[0], "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player." + {"play": "Play", "pause": "Pause", "next": "Next", "prev": "Previous"}[act])
+    return re.sub(r"\..*", "", order[0].removeprefix("org.mpris.MediaPlayer2.")).capitalize()
+
+
 # ------------------------------------------------------------------ Lautstärke
 def volume_get() -> int | None:
     try:

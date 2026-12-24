@@ -561,32 +561,6 @@ def test_suche_im_browser_geht_ueber_die_adressleiste(lokal, monkeypatch):
     assert "".join(a[1] for a in desk.acts if a[0] == "type") == "https://www.youtube.com/results?search_query=Iron+Man"
 
 
-def test_deutung_nur_mit_worten_des_nutzers(lokal, monkeypatch):
-    from flexano import denken
-    antwort = {"t": ""}
-
-    async def ask(talk, limit=220, system="", temp=0):
-        yield antwort["t"]
-    monkeypatch.setattr(denken.BRAIN, "ask", ask)
-    for out, soll in (("öffnen: Firefox", ("öffnen", "Firefox")), ("öffnen: Terminal", ("unklar", "")), ("eingeben: rm -rf", ("unklar", "")), ("löschen: Firefox", ("unklar", "")), ("frage", ("frage", ""))):
-        antwort["t"] = out
-        assert asyncio.run(denken.guess("Ich hätte jetzt gern dass da Firefox kommt")) == soll
-
-
-def test_deutung_oeffnet_genanntes_programm(lokal, monkeypatch):
-    from flexano import denken
-    opened = []
-    monkeypatch.setattr(denken, "ready", lambda: True)
-
-    async def guess(text):
-        return "öffnen", "Terminal"
-    monkeypatch.setattr(denken, "guess", guess)
-    monkeypatch.setattr(live_apps, "open", lambda app: opened.append(app.name))
-    monkeypatch.setattr(live.Live, "_windows_of", lambda self, app: [])
-    _, asked = go(Fenster([]), "Mir wäre jetzt nach so einem Terminal", [False])
-    assert len(asked) == 1 and not opened  # die Freigabe bleibt
-
-
 @pytest.mark.parametrize("satz,still", [("Hör auf zu reden", True), ("Sei still", True), ("Halt die Klappe", True), ("Stopp", False), ("Hör auf", False), ("Such nach Ruhe", False)])
 def test_nur_das_vorlesen_beenden(satz, still):
     assert bool(live.QUIET.match(satz)) is still

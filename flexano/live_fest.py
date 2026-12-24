@@ -39,9 +39,29 @@ WORDS = [(r"geteilt durch|durch|divided by|:|÷", "/"), (r"\bmal\b|\btimes\b|×|
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.USub: operator.neg, ast.UAdd: operator.pos}
 
 
+_ONES = {w: i for i, w in enumerate("null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn".split())} | {"ein": 1, "eine": 1, "zwo": 2}
+_TENS = {w: i * 10 + 20 for i, w in enumerate("zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig".split())}
+
+
+def spoken_number(w: str) -> int | None:
+    """„siebenunddreißig“ → 37, „zweihundertfünf“ → 205"""
+    if w in _ONES:
+        return _ONES[w]
+    if w in _TENS:
+        return _TENS[w]
+    for word, size in (("tausend", 1000), ("hundert", 100)):
+        if word in w:
+            a, b = w.split(word, 1)
+            left, right = (spoken_number(a) if a else 1), (spoken_number(b.removeprefix("und")) if b else 0)
+            return None if left is None or right is None or left >= 1000 or right >= size else left * size + right
+    m = re.fullmatch(r"(\w+?)und(\w+)", w)
+    return _TENS[m.group(2)] + _ONES[m.group(1)] if m and m.group(2) in _TENS and _ONES.get(m.group(1), 99) < 10 else None
+
+
 def calc(expr: str) -> tuple[str, str] | None:
     """„5 plus 3“ → ("5+3", "8"). Nur Grundrechenarten und Klammern."""
     e = expr.lower().strip().rstrip("?=. ")
+    e = re.sub(r"[a-zäöüß]+", lambda m: str(n) if (n := spoken_number(m.group())) is not None else m.group(), e)
     for pat, op in WORDS:
         e = re.sub(pat, op, e)
     e = re.sub(r"\s+", "", e).replace(",", ".")
@@ -64,6 +84,27 @@ def calc(expr: str) -> tuple[str, str] | None:
         return None
     v = round(v, 10)
     return e, (str(int(v)) if v == int(v) else str(v)).replace(".", ",")
+
+
+_OPS = [("*", r"mal|times|x|×|·"), ("+", r"plus"), ("-", r"minus|weniger"), ("/", r"durch|÷|:")]
+
+
+def find_calc(text: str) -> str:
+    """Die Rechnung mitten in einem Satz („Hundert minus siebenunddreißig, rechne das mal“ → „100-37“), leer: keine eindeutige.
+    Zahlen und Rechenzeichen kommen immer aus dem Satz selbst – ein Sprachmodell vertauscht dabei gern Ziffern."""
+    t = re.sub(r"geteilt durch|dividiert durch|multipliziert mit", lambda m: "durch" if "durch" in m.group() else "mal", text.lower())
+    runs, run = [], []
+    for w in re.findall(r"\d+(?:[.,]\d+)?|[a-zäöüß]+|[+*/×·÷:−–-]", t):
+        n = w if w[0].isdigit() else spoken_number(w)
+        op = w if w in "+*/-" else "-" if w in "−–" else next((o for o, p in _OPS if re.fullmatch(p, w)), "")
+        if n is not None and len(run) % 2 == 0:
+            run.append(str(n).replace(",", "."))
+        elif op and len(run) % 2 == 1:
+            run.append(op)
+        else:
+            runs, run = [*runs, run], [str(n)] if n is not None else []
+    good = [r[:len(r) - 1 + len(r) % 2] for r in [*runs, run] if len(r) >= 3]
+    return "".join(good[0]) if len(good) == 1 else ""
 
 
 def clean(text: str) -> str:
@@ -91,7 +132,7 @@ def _one(t: str, windows: list, front: str) -> list[dict] | None:
             if key and re.fullmatch(pat, t, re.I):
                 return [{"a": "key", "keys": key}]
         return _open(m.group(1))
-    m = re.fullmatch(r"(?:rechne|berechne|rechne aus|calculate|was ist|was sind|wie viel ist|what is) (.+?)(?: aus)?", t, re.I)
+    m = re.fullmatch(r"(?:rechne|berechne|rechne aus|calculate|was ist|was sind|was ergibt|was macht|wie ?viel ist|wie ?viel sind|what is) (?:mal )?(.+?)(?: aus)?", t, re.I)
     if m:
         got = calc(m.group(1))
         if not got:
@@ -104,6 +145,8 @@ def _one(t: str, windows: list, front: str) -> list[dict] | None:
     if m:
         text = m.group(1).strip()
         q = re.fullmatch(r"[„“\"'](.+)[“”\"']", text, re.S)
+        if not q and re.match(r"(da|dort|hier|mal|bitte|jetzt|doch|rein|hin)\b", text, re.I):
+            return None  # „Schreib da mal rein, …“: Das versteht live_lokal.free()
         if not q and re.search(r"\b(und|dann|danach|in (das|den|die)|ins|and|then|into)\b|\b(eine?n?|den|die|das|an|mir|a|an|the)\b", text, re.I):
             return None  # „Schreib eine Mail an …“ ist kein Diktat, „… und speichere“ wäre mehrdeutig
         return [{"a": "type", "text": q.group(1) if q else text}]

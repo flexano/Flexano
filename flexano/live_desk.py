@@ -442,6 +442,21 @@ class Desk:
         elif WIN and h:
             U.ShowWindow(h, 6)
 
+    def close(self, h) -> None:
+        """Wie ein Klick auf das X – das Programm fragt selbst nach, wenn etwas nicht gespeichert ist."""
+        if osapi.IS_LINUX and h:
+            from . import live_linux
+            live_linux.close(h)
+        elif WIN and h:
+            U.PostMessageW(W.HWND(h), 0x0010, 0, 0)  # WM_CLOSE, UNGETESTET auf echtem Windows
+
+    def maximize(self, h) -> None:
+        if osapi.IS_LINUX and h:
+            from . import live_linux
+            live_linux.maximize(h)
+        elif WIN and h:
+            U.ShowWindow(h, 3)
+
     # ---------------------------------------------------------------- handeln
     def _go(self, x: int, y: int, steps: int = 6, pause: float = 0.012):
         """Maus sichtbar gleiten lassen (kurz), damit man folgen kann. Steht die Maus vorher oder nachher nicht dort, wo Flexano

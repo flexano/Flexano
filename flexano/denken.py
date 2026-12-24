@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import hashlib
 import json
 import os
 import re
@@ -72,6 +73,13 @@ def program() -> str:
     return str(p) if p.is_file() else ""
 
 
+def _notes():
+    """Hier merkt sich das Sprachmodell, was es über die Befehle gelesen hat (nur Flexanos eigene Beispiele, nichts vom Nutzer)."""
+    d = DIR / "merker"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 def ready() -> bool:
     return bool(model() and program())
 
@@ -83,41 +91,9 @@ def _with_parent():
     ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)
 
 
-GUESS = """Du übersetzt gesprochene Sätze in genau einen Befehl für einen Computer. Der Satz kann Hörfehler und Umgangssprache enthalten. Antworte nur mit einer Zeile:
-öffnen: <Programm>
-suchen: <Suchbegriff>
-eingeben: <Text>
-klicken: <Name des Knopfs>
-scrollen: runter | hoch
-frage
-unklar
-Benutze nur Wörter aus dem Satz. Fragt der Nutzer etwas oder plaudert er, antworte „frage“. Passt nichts, antworte „unklar“."""
-SHOTS = [("Ich bräuchte da mal so den Firefox", "öffnen: Firefox"), ("Ich würde gern wissen was für Filme mit Brad Pitt laufen, schau das mal im Netz nach", "suchen: Filme mit Brad Pitt"),
-         ("Da soll jetzt Hallo Welt stehen", "eingeben: Hallo Welt"), ("Den Knopf mit Abbrechen da, den nimm mal", "klicken: Abbrechen"), ("Das muss weiter nach unten", "scrollen: runter"),
-         ("Der Hund liegt auf dem Sofa", "unklar"), ("Findest du Katzen eigentlich gut", "frage"), ("Räum das alles mal auf", "unklar"), ("Lösch das alles", "unklar")]
-
-
-async def guess(text: str) -> tuple[str, str]:
-    """Einen nicht verstandenen Satz deuten → (was, worum es geht). Jedes Wort muss vom Nutzer stammen: Das Modell darf nichts dazuerfinden."""
-    talk = [m for q, a in SHOTS for m in ({"role": "user", "content": q}, {"role": "assistant", "content": a})]
-    out = ""
-    async for piece in BRAIN.ask([*talk, {"role": "user", "content": text[:300]}], 40, GUESS, 0.0):
-        out += piece
-    what, _, rest = out.strip().split("\n")[0].partition(":")
-    what, rest = what.strip().lower(), rest.strip(" „“\"'.")
-    if what in ("frage", "unklar"):
-        return what, ""
-    if what == "scrollen":
-        return what, "hoch" if "hoch" in rest else "runter"
-    said, used = re.findall(r"\w+", text.casefold()), re.findall(r"\w+", rest.casefold())
-    if what not in ("öffnen", "suchen", "eingeben", "klicken") or not used or not all(any(u == s or (len(u) > 4 and (u in s or s in u and len(s) > 3)) for s in said) for u in used):
-        return "unklar", ""
-    return what, rest
-
-
 class Brain:
     def __init__(self):
-        self.proc, self.port, self.key, self.used, self.lock, self.primed = None, 0, "", 0.0, None, False
+        self.proc, self.port, self.key, self.used, self.lock, self.primed, self.learning, self.lesson = None, 0, "", 0.0, None, False, None, ""
 
     async def start(self):
         if self.lock is None:
@@ -134,9 +110,9 @@ class Brain:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
-            self.key, self.primed = secrets.token_hex(16), False
+            self.key, self.primed, self.lesson = secrets.token_hex(16), False, ""
             env = {k: v for k, v in os.environ.items() if not k.startswith("LLAMA_")} | {"LLAMA_API_KEY": self.key, "LD_LIBRARY_PATH": str(DIR / "programm")}
-            self.proc = subprocess.Popen([program(), "-m", model(), "--host", "127.0.0.1", "--port", str(self.port), "-c", "8192", "-np", "2", "--offline",
+            self.proc = subprocess.Popen([program(), "-m", model(), "--host", "127.0.0.1", "--port", str(self.port), "-c", "14336", "-np", "2", "--offline", "--slot-save-path", str(_notes()) + os.sep,
                                           "-t", str(max(2, (os.cpu_count() or 4) // 2))], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, preexec_fn=_with_parent if osapi.IS_LINUX else None)
             end = time.time() + 40
@@ -163,6 +139,45 @@ class Brain:
             if time.time() - self.used > IDLE and self.proc is proc:
                 return self.close()
 
+    async def learn(self, lesson: list[dict]):
+        """Die Beispiele zum Verstehen lesen lassen. Das dauert beim ersten Mal eine Weile, danach liegt der Stand als Datei bereit (0,1 s)."""
+        await self.start()
+        if self.learning is None:
+            self.learning = asyncio.Lock()
+        async with self.learning:
+            text = json.dumps(lesson, ensure_ascii=False)
+            if self.lesson == text:
+                return
+            file = f"plan-{hashlib.sha256(f'{model()}|{os.path.getsize(model())}|{os.path.getmtime(program())}|{text}'.encode()).hexdigest()[:24]}.bin"
+            async with self._http() as h:
+                if (_notes() / file).is_file():
+                    r = await h.post("/slots/1?action=restore", json={"filename": file})
+                    if r.status_code == 200:
+                        self.lesson = text
+                        return
+                r = await h.post("/v1/chat/completions", timeout=240, json={"messages": [*lesson, {"role": "user", "content": "Hm"}], "max_tokens": 1, "temperature": 0, "cache_prompt": True,
+                                                                           "id_slot": 1, "chat_template_kwargs": {"enable_thinking": False}})
+                if r.status_code != 200:
+                    raise RuntimeError(f"Das Sprachmodell meldet einen Fehler ({r.status_code}).")
+                self.lesson = text
+                if (await h.post("/slots/1?action=save", json={"filename": file})).status_code == 200:
+                    for old in sorted(_notes().glob("plan-*.bin"), key=lambda p: p.stat().st_mtime)[:-2]:  # je 140 MB: nur die zwei neuesten Stände behalten
+                        old.unlink(missing_ok=True)
+
+    def learned(self, lesson: list[dict]) -> bool:
+        return self.lesson == json.dumps(lesson, ensure_ascii=False)
+
+    async def plan(self, lesson: list[dict], text: str, grammar: str) -> str:
+        """Einen Satz in Befehle übersetzen. Die Grammatik lässt nur erlaubte Befehle zu."""
+        await self.learn(lesson)
+        self.used = time.time()
+        async with self._http() as h:
+            r = await h.post("/v1/chat/completions", json={"messages": [*lesson, {"role": "user", "content": text}], "max_tokens": 90, "temperature": 0, "grammar": grammar, "cache_prompt": True,
+                                                           "id_slot": 1, "chat_template_kwargs": {"enable_thinking": False}})
+        if r.status_code != 200:
+            raise RuntimeError(f"Das Sprachmodell meldet einen Fehler ({r.status_code}).")
+        return ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+
     async def warm(self):
         """Laden und die Anweisung schon einmal lesen lassen, damit die erste Frage nicht darauf wartet."""
         await self.start()
@@ -170,7 +185,8 @@ class Brain:
             self.primed = True
             async for _ in self.ask([{"role": "user", "content": "Hallo"}], 1):
                 pass
-            await guess("Hallo")
+        from . import live_plan
+        await self.learn(live_plan.lesson())
 
     async def ask(self, talk: list[dict], limit: int = 220, system: str = "", temp: float = TEMP):
         """Liefert die Antwort stückweise."""

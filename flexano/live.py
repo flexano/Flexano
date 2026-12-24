@@ -20,7 +20,7 @@ import io
 import re
 import time
 
-from . import denken, hoeren, live_apps, live_fest, live_liste, live_lokal, live_privat, store
+from . import denken, hoeren, live_apps, live_fest, live_liste, live_lokal, live_plan, live_privat, osapi, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
@@ -315,6 +315,9 @@ class Live:
         self.talks: list[dict] = []    # die letzten Fragen und Antworten, damit „Und warum?“ einen Bezug hat
         self.talked = self.opened = 0.0
         self.hold = 0                  # Diese Tastenfolge gehört in genau dieses Fenster
+        self.planned: tuple | None = None  # (Ansage, was gemeint ist, Aufträge)
+        self.last, self.lasted = [], 0.0   # letzte Aufträge für „nochmal“ und „noch weiter“
+        self.meant: set[str] = set()       # Programme, die sich aus der Ansage ergeben, ohne beim Namen genannt zu sein
         self.asked = False             # das Sprachmodell hält den Satz für eine Frage, nicht für einen Auftrag
         self.options: list[dict] = []  # Knöpfe, die gerade zur Auswahl standen („Welches meinst du?“)
         self.rest: list[str] = []      # was nach so einer Rückfrage noch zu tun ist
@@ -377,6 +380,7 @@ class Live:
         self.halt = self.fresh = False
         self.offered, self.stage, self.denied = set(), 0, False
         self.options, self.rest, self.why, self.did = [], [], "", 0
+        self.planned, self.meant = None, set()
         self.listing, self.blind, self.last_sig, self.idle, self.search, self.seen_steps = None, 0, 0, 0, set(), 0
         self.refused, self.switched, self.places, self.circle, self.missed, self.insist = set(), {}, [], False, 0, ""
         self.used = {"in": 0, "out": 0, "calls": 0}
@@ -406,7 +410,7 @@ class Live:
         self.said.append(text)
         del self.said[:-12]
         self.turn += 1
-        self.did = 0
+        self.did, self.meant = 0, set()
         self.refused, self.switched, self.search, self.places, self.circle, self.missed, self.insist = set(), {}, set(), [], False, 0, ""
         self.fresh = True
         await self.note("du", text)
@@ -491,6 +495,11 @@ class Live:
     # ---------------------------------------------------------------- Schleife
     async def _run(self):
         try:
+            if not self._talk(self.said[-1]):
+                try:
+                    await self._plan(self.said[-1])  # erst verstehen, dann das Dashboard weglegen
+                except Halt:
+                    pass
             if self.mode == "machen" and not self._talk(self.said[-1]):  # bei einer Frage bleibt das Dashboard stehen: Dort kommt die Antwort
                 if own(self.desk.focus()):  # das Dashboard verdeckt sonst, was bedient werden soll
                     self.home = self.desk.window()
@@ -511,6 +520,11 @@ class Live:
                 self.desk.show(self._banner())
                 if heard != self.turn:  # neue Ansage: erst sehen, ob Flexano sie ohne KI versteht
                     heard = self.turn
+                    if not self._talk(self.said[-1]):
+                        try:
+                            await self._plan(self.said[-1])
+                        except Halt:
+                            continue
                     if self._talk(self.said[-1]):
                         if await self._chat(self.said[-1]):
                             return await self.stop(quiet=True)
@@ -615,7 +629,9 @@ class Live:
 
     def _talk(self, text: str) -> bool:
         """Frage oder Plauderei, die das Sprachmodell auf diesem PC beantwortet? Alles, was Flexano ausführen oder auf dem Bildschirm zeigen kann, geht vor."""
-        if self.mode != "machen" or self.options or self.offered or not denken.is_talk(text) or live_fest.parse(text) or not (live_lokal.on() or denken.ready()):
+        if self.planned and self.planned[0] == (self.turn, text):
+            return self.planned[1] == "frage"
+        if self.mode != "machen" or self.options or self.offered or not (live_plan.chatty(text) if live_lokal.on() else denken.is_talk(text)) or live_fest.parse(text) or not (live_lokal.on() or denken.ready()):
             return False
         return not live_lokal.wish(live_lokal.tidy(text))
 
@@ -656,7 +672,7 @@ class Live:
         entry.update(who="flexano", text=answer, ts=time.time())
         return True
 
-    async def _local(self, text: str, again: bool = False) -> bool | None:
+    async def _local(self, text: str) -> bool | None:
         """Ansage ohne KI ausführen: feste Befehle und Bedienelemente, die das System beim Namen nennt.
         True = erledigt, abgelehnt oder ehrlich erklärt, None = unterbrochen, False = nicht verstanden (self.why sagt, warum)."""
         self.why, self.asked, options, offered = "", False, self.options, self.offered
@@ -683,21 +699,32 @@ class Live:
             jobs = [{"do": "open", "target": apps[0].name}, *self.rest]
         elif self.mode == "zeigen" or await asyncio.to_thread(self._fixed_steps, text) is None:
             jobs = list(parts)
+        kind, plan = await self._plan(text) if jobs == [text] or jobs == parts else ("", [])
+        if kind == "tun":
+            if no := self.allowed(text):  # klang erst wie eine Frage, ist aber ein Auftrag
+                self.why = no
+                return True
+            jobs = [f"rechne {j['text']}" if isinstance(j, dict) and j["do"] == "calc" else j for j in plan]
+            if not live_plan.patterns(text, self._fixed_steps):
+                await self.note("flexano", _t("Ich verstehe das so: {was}", was=live_plan.tell(jobs)))
+        elif kind == "frage":
+            self.asked = True
+            return False
+        elif kind == "heikel":
+            self.why = _t("Löschen, kaufen, verschicken, anrufen, installieren und ausschalten mache ich nicht auf Zuruf. Sag mir, welchen Knopf ich drücken soll, zum Beispiel „Klick auf Senden“. Dann frage ich dich vorher.")
+            return True
+        elif kind == "unklar":
+            self.why = _t("„{was}“ habe ich nicht verstanden. Sag es bitte etwas anders.", was=text[:80])
+            return False
         front = ""
         for i, j in enumerate(jobs):  # erst prüfen, ob alles verstanden ist, dann anfangen – nicht auf halbem Weg stehen bleiben
             if not isinstance(j, str):
+                front = ("rechner" if re.search(r"rechner|calculator", str(j.get("target")), re.I) else "") if j["do"] == "open" else front
                 continue
             steps = None if self.mode == "zeigen" else await asyncio.to_thread(self._fixed_steps, j, front)
             w = None if steps else live_lokal.wish(j)
             if not steps and not w and self.mode == "zeigen":
                 w = {"do": "show", "target": j}
-            if not steps and not w and not again:
-                try:
-                    hint = await self._guess(text)
-                except Halt:
-                    return None
-                if hint and hint != "frage":
-                    return await self._local(hint, True)
             if not steps and not w:
                 self.why = _t("„{was}“ habe ich nicht verstanden. Sag zum Beispiel „Öffne …“, „Klick auf …“ oder „Schalte … an“.", was=j[:80])
                 return False
@@ -707,6 +734,7 @@ class Live:
             before = jobs[i - 1] if i else None  # „Geh auf YouTube und such nach Katzen“: dort suchen
             if w and w["do"] == "search" and isinstance(before, dict) and before["do"] == "web" and (url := live_lokal.place(live_lokal.norm(str(before.get("target"))), w["text"])):
                 jobs[i] = {**w, "do": "web", "text": url}
+        self.last, self.lasted = [dict(j) if isinstance(j, dict) else j for j in jobs], time.time()
         await self._stage(1)
         for i, j in enumerate(jobs):
             self.rest = [x for x in jobs[i + 1:]]
@@ -718,6 +746,8 @@ class Live:
                     if got is False and not self.why:
                         self.why = _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", self.history[-1])[:200] if self.history else j)
                 elif j["do"] == "open":
+                    if j.get("meant"):  # aus seinen Worten geschlossen („Ich muss was ausrechnen“), nie aus Text vom Bildschirm. Terminal und Systemverwaltung fragen trotzdem
+                        self.meant = {a.id for a in live_apps.find(j["target"], strict=True) if not a.risky}
                     got = await self._steps([{"a": "open", "app": j["target"]}])
                 else:
                     got = await self._wish(j)
@@ -727,32 +757,28 @@ class Live:
                 return got
         return True
 
-    async def _guess(self, text: str) -> str:
-        """In kein Muster gepasst: Das Sprachmodell auf diesem PC deutet den Satz. Heraus kommt ein normaler Befehl aus deinen Worten (dieselben Schutzregeln), „frage“ oder nichts."""
-        if not (live_lokal.on() and denken.ready()) or len(text.split()) < 2:
-            return ""
-        self.asked = False
+    async def _plan(self, text: str) -> tuple[str, list]:
+        """Verstehen, was gemeint ist (live_plan.py). Merkt sich das Ergebnis für diese Ansage."""
+        if self.planned and self.planned[0] == (self.turn, text):
+            return self.planned[1], self.planned[2]
+        if self.mode != "machen" or not live_lokal.on() or self.options or self.offered or live_lokal.SHOW_NUMBERS.fullmatch(live_lokal.tidy(text)):
+            return "", []
         try:
-            self.thinking = asyncio.create_task(denken.guess(text))
-            what, about = await self.thinking
+            if denken.ready() and not live_plan.patterns(text, self._fixed_steps) and not live_plan.chatty(text) and not denken.BRAIN.learned(live_plan.lesson()):
+                self.desk.show(_t("Moment, ich denke nach · Esc = Stopp"))
+            self.thinking = asyncio.create_task(live_plan.understand(text, self._fixed_steps, self.last if time.time() - self.lasted < 300 else None))
+            kind, jobs = await self.thinking
         except asyncio.CancelledError:
             if self.state == "aus" or not (self.fresh or self.halt):
                 raise
             raise Halt from None
         except Exception:
             swallowed()
-            return ""
+            kind, jobs = "", []
         finally:
             self.thinking = None
-        if what == "frage":
-            self.asked = True
-            return what
-        if what == "öffnen" and not live_apps.find(about, strict=True):
-            return ""
-        got = {"öffnen": f"öffne {about}", "suchen": f"suche nach {about}", "eingeben": f"gib ein {about}", "klicken": f"klick auf {about}", "scrollen": f"scroll {'nach oben' if about == 'hoch' else 'nach unten'}"}.get(what, "")
-        if got:
-            await self.note("flexano", _t("Ich verstehe das so: {was}", was=got))
-        return got
+        self.planned = ((self.turn, text), kind, jobs)
+        return kind, jobs
 
     async def _ready(self):
         """Nach einem Schritt kurz warten, bis das vordere Fenster wieder ansprechbar ist."""
@@ -766,6 +792,16 @@ class Live:
         do, target = w["do"], str(w.get("target") or "")
         if self.mode == "zeigen" or do == "show":
             return await self._point(target)
+        if do in ("volume", "light", "media"):
+            return await self._system(w)
+        if do == "key":
+            return await self._steps([{"a": "key", "keys": w["keys"]}])
+        if do == "scroll":
+            return await self._steps([{"a": "scroll", "amount": w["amount"]}])
+        if do in ("close", "max", "min", "desktop"):
+            return await self._arrange(do, target)
+        if do == "search" and w.get("net"):
+            return await self._web(w["text"], True, {**w, "do": "web", "query": True})
         if do in ("input", "search"):
             el = await asyncio.to_thread(self.desk.focus)
             if _browser(f"{el.wm_class} {el.program}") and not own(el):
@@ -861,6 +897,71 @@ class Live:
                 self.why = _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", line)[:200])
                 return False
             await self.note("flexano", line[2:])
+        return True
+
+    async def _system(self, w: dict) -> bool:
+        """Ton, Helligkeit, Musik: feste Funktionen des Systems, kein Klick"""
+        self._check()
+        if w["do"] == "media":
+            who = await asyncio.to_thread(osapi.media, w["act"])
+            if not who:
+                self.why = _t("Es läuft gerade keine Musik und kein Video, das ich steuern kann.")
+                return True
+            line = {"play": _t("Es läuft weiter."), "pause": _t("Pausiert."), "next": _t("Nächster Titel."), "prev": _t("Voriger Titel.")}[w["act"]]
+        elif w["do"] == "light":
+            now = await asyncio.to_thread(osapi.light, w.get("step", 0), w.get("set"))
+            if now is None:
+                self.why = _t("Die Helligkeit kann ich an diesem Bildschirm nicht ändern.")
+                return True
+            line = _t("Helligkeit: {n} %", n=now)
+        else:
+            now = await asyncio.to_thread(osapi.volume_get)
+            if now is None:
+                self.why = _t("Die Lautstärke kann ich hier nicht ändern.")
+                return True
+            if "mute" in w:
+                await asyncio.to_thread(osapi.volume_set, None, w["mute"])
+                line = _t("Ton ist aus.") if w["mute"] else _t("Ton ist an.")
+            else:
+                new = max(0, min(100, w["set"] if "set" in w else now + w["step"]))
+                await asyncio.to_thread(osapi.volume_set, new, False if new > 0 else None)
+                line = _t("Lautstärke: {n} %", n=new)
+        self.did += 1
+        self.history.append(f"- {line}")
+        await self.note("flexano", line)
+        return True
+
+    async def _arrange(self, do: str, target: str) -> bool:
+        """Fenster schließen, groß machen, ablegen oder den Schreibtisch zeigen"""
+        if do == "desktop":
+            for w, _ in await asyncio.to_thread(self.desk.windows):  # einzeln ablegen: „Schreibtisch zeigen“ hebt sich wieder auf, sobald Flexanos Hinweis verschwindet
+                self._check()
+                await asyncio.to_thread(self.desk.minimize, w.id)
+            await asyncio.sleep(0.4)
+            left = [w for w, _ in await asyncio.to_thread(self.desk.windows)]
+            self.home = None  # auch das eigene Fenster bleibt unten
+            if left:
+                self.why = _t("Ein Fenster ließ sich nicht ablegen: {name}.", name=live_liste.clean(left[0].title)[:50] or left[0].program)
+                return True
+            self.did += 1
+            await self.note("flexano", _t("Schreibtisch ist frei."))
+            return True
+        wins = [w for w, _ in await asyncio.to_thread(self.desk.windows) if not own(Element("", w.title, w.program, False, True, w.wm_class))]
+        if target:
+            ids = {w.id for a in live_apps.find(target, strict=True) for w in self._windows_of(a)}
+            wins = [w for w in wins if w.id in ids]
+        else:
+            front = self.desk.window()
+            wins = [w for w in wins if w.id == front] or ([] if do == "close" else wins[:1])
+        if not wins:
+            self.why = _t("„{name}“ ist gerade nicht offen.", name=target) if target else _t("Vorne liegt gerade kein Fenster, das ich bedienen kann.")
+            return True
+        win = wins[0]
+        name = target or live_liste.clean(win.title)[:50] or win.program
+        if not await self._steps([{"a": "window", "do": do, "id": win.id, "name": name}]):
+            return False
+        if do == "close" and len(wins) > 1:
+            self.why = _t("Ein Fenster von „{name}“ ist zu, {n} sind noch offen.", name=name, n=len(wins) - 1)
         return True
 
     async def _close_menu(self, got: dict):
@@ -1476,10 +1577,22 @@ class Live:
         w = next((w for w in wins if w.id == (a.get("id") or self.desk.window())), None)
         if w is None or own(Element("", w.title, w.program, False, True, w.wm_class)):
             return "NICHT gemacht: Das Fenster ist nicht (mehr) da."
+        do, name = a.get("do"), a.get("name") or w.program or "vorderes Fenster"
+        if do in ("close", "max") and self.stage != 1:
+            return "NICHT gemacht: Fenster schließt nur der Nutzer selbst."
+        if do == "close" and live_privat.blocked(Element("", w.title, w.program, False, True, w.wm_class)):
+            return "NICHT gemacht: Das ist ein gesperrtes Programm, das bediene ich nicht."
         self._check()
-        await asyncio.to_thread(self.desk.to_front if a.get("do") == "front" else self.desk.minimize, w.id)
+        await asyncio.to_thread({"front": self.desk.to_front, "max": self.desk.maximize, "close": self.desk.close}.get(do, self.desk.minimize), w.id)
+        if do == "close":
+            for _ in range(24):  # wirklich zu? Sonst fragt das Programm noch etwas
+                await asyncio.sleep(0.08)
+                self._check()
+                if not any(x.id == w.id for x, _ in await asyncio.to_thread(self.desk.windows)):
+                    return f"Fenster geschlossen: {name}"
+            return f"NICHT gemacht: „{name}“ ist noch offen. Vielleicht fragt es, ob es speichern soll. Das entscheidest du."
         await asyncio.sleep(0.3)
-        return ("Fenster nach vorne geholt: " if a.get("do") == "front" else "Fenster minimiert: ") + (a.get("name") or w.program or "vorderes Fenster")
+        return {"front": "Fenster nach vorne geholt: ", "max": "Fenster groß gemacht: "}.get(do, "Fenster minimiert: ") + name
 
     async def _open(self, query: str) -> str:
         """Programm aus dem Startmenü öffnen. Alle Regeln stehen in live_apps.py."""
@@ -1490,7 +1603,7 @@ class Live:
         hits = await asyncio.to_thread(live_apps.find, query)
         if not hits:
             return f"NICHT gemacht: Im Startmenü gibt es kein Programm „{query}“. Sag es dem Nutzer."
-        mine = [h for h in hits if live_apps.named(query, h, self.said) or h.id in self.offered]
+        mine = [h for h in hits if live_apps.named(query, h, self.said) or h.id in self.offered or h.id in self.meant]
         if len(hits) > 1:
             names = ", ".join(h.name for h in hits[:6]) + (" …" if len(hits) > 6 else "")
             self.offered = {h.id for h in mine[:6]}
@@ -1794,7 +1907,13 @@ async def hear(audio: bytes) -> str:
         first = await asyncio.to_thread(hoeren.PARAKEET.hear, audio)
         sure = NO.match(first) or STOP.match(first) or agrees(first, ask or "")
         if sure or len(re.findall(r"[a-zäöüß]+", first, re.I)) > (2 if ask else 1) or not hoeren.model_dir():
-            return _stop_word(live_lokal.repair(first, vocab))
+            first = _repaired(s, first, vocab)
+            if sure or ask or not hoeren.model_dir() or len(first.split()) > 6 or live_plan.patterns(first, s._fixed_steps) or live_plan.chatty(first):
+                return _stop_word(first)
+            other = _repaired(s, await asyncio.to_thread(EAR.hear, audio, ""), vocab)  # kurzer Satz, der keinen Befehl ergibt: Was hat die andere Erkennung gehört?
+            if live_plan.patterns(other, s._fixed_steps) or (live_plan.FOREIGN.search(first) and not live_plan.FOREIGN.search(other)):
+                return _stop_word(other)
+            return "" if live_plan.FOREIGN.search(first) else _stop_word(first)
     # Ein einzelnes kurzes Wort („Ja“ klingt für die bessere Erkennung wie „Yeah“, das tun aber auch Geräusche): zweite Meinung holen
     if ask:
         # Die Frage als Hinweis, nie die Antworten: Mit „Ja. Nein.“ als Hinweis wurden im Test 42 von 45 Geräuschen zu einem „Ja“
@@ -1807,7 +1926,15 @@ async def hear(audio: bytes) -> str:
         text = await asyncio.to_thread(EAR.hear, audio, "")
     if first and not (NO.match(text) or STOP.match(text) or agrees(text) or live_lokal.app_wish(live_lokal.tidy(text))):
         text = first
-    return _stop_word(live_lokal.repair(text, vocab))
+    return _stop_word(_repaired(s, text, vocab))
+
+
+def _repaired(s: Live, text: str, vocab: list[str]) -> str:
+    """Verhörte Namen nur ausbügeln, wenn erst dadurch ein eindeutiger Befehl entsteht. Sonst wird aus „gestern“ das Programm „Gesten“."""
+    better = live_lokal.repair(text, vocab)
+    if better == text or live_plan.patterns(text, s._fixed_steps) or not live_plan.patterns(better, s._fixed_steps):
+        return text
+    return better
 
 
 def _stop_word(text: str) -> str:

@@ -71,6 +71,8 @@ def free(t: str) -> dict | None:
         return None
     where = (m.group("a") or m.group("b") or "").lower()
     text = re.sub(r"^(?:ein|nach)[:,]?\s+", "", m.group("text").strip(" ,:")).strip(" „“\"',")
+    if entry:  # „Schreib da mal rein, ich bin um sechs da“: Der Anfang gehört noch zum Befehl
+        text = re.sub(r"^(?:(?:da|dort|hier|mal|bitte|jetzt|doch) )*(?:rein|hin|hinein)[:,]?\s+(?=\S)", "", text, flags=re.I)
     if not text:
         return None
     if entry and not where and re.search(r"\s(?:in|ins)\s+(?:das |den |die )?(?:(?:text|eingabe)?feld )?\S+$", t, re.I) and not re.match(r"(gib|geb|gieb|giet)", t, re.I):
@@ -100,11 +102,11 @@ def tidy(text: str) -> str:
     m = re.fullmatch(r"(?:ich (?:will|möchte|würde gerne?|wüsste gerne?) )?(?:(?:mal )?wissen,? )?(.{3,}?),? (?:guck|schau|such|google|sieh)\w*(?: das| es| danach| mal| bitte| doch| kurz)*(?: (?:im|in|bei|auf) (?:netz|internet|web|google))?(?: das| mal)*(?: nach)?", t, re.I)
     if m and not _FREE.match(t) and re.search(r"(netz|internet|web|google|nach)$", t, re.I) and not START.match(t):  # „Welche Rolle hat sie in Dune, guck mal im Netz“
         return f"suche im internet nach {m.group(1)}"
-    m = re.fullmatch(r"(?:nach )?(.{2,}) (suchen|googeln|eingeben|eintippen|reinschreiben|finden)", t, re.I) if not _FREE.match(t) and not re.match(r"(wo|wie|was|kann)\b", t, re.I) else None
+    m = re.fullmatch(r"(?:nach )?(.{2,}) (suchen|googeln|eingeben|eintippen|eintragen|reinschreiben|hinschreiben|reintippen|reintragen|finden)", t, re.I) if not _FREE.match(t) and not re.match(r"(wo|wie|was|kann)\b", t, re.I) else None
     if m:  # „nach Pfannkuchen suchen“, „Robert Downey Junior eingeben“
         if m.group(2).lower() in ("suchen", "googeln", "finden"):
             return f"suche {m.group(1)}" if re.match(r"(im|in|auf|bei) ", m.group(1), re.I) else f"suche nach {m.group(1)}"
-        return f"gib ein {m.group(1)}"
+        return "gib ein " + re.sub(r"^(?:(?:da|dort|hier|mal|bitte|doch|noch|jetzt|das wort|den text|den namen) )+", "", m.group(1), flags=re.I)
     for i, w in enumerate(ws := t.split(" ")):  # „Bruder, such mal …“: Ab hier ist alles Inhalt
         if i <= 2 and _FREE.match(" ".join(ws[i:])) and not ASKING.search(" ".join(ws[:i])) and not (i and START.match(t)):
             return " ".join(ws[i:])
@@ -179,11 +181,11 @@ def wish(t: str) -> dict | None:
     m = (re.fullmatch(r"(?:tippe|tipp|schreibe|schreib|gib|type|write) (.+) (?:in|ins)(?: das| den| die)?(?: feld| textfeld| eingabefeld)? (.+?)(?: ein)?", t, re.I))
     if m:
         return {"do": "field", "text": m.group(1).strip(" „“\"'"), "target": m.group(2)}
-    m = re.fullmatch(r"(?:schalte|schalt|mach|mache|stell|stelle|dreh|turn) (.+) (an|ein|aus|um|on|off)", t, re.I) or re.fullmatch(r"(?:schalte|schalt|turn) (on|off) (.+)", t, re.I)
+    m = re.fullmatch(r"(?:schalte|schalt|mach|mache|stell|stelle|dreh|turn) (.+) (an|ein|rein|aus|um|on|off)", t, re.I) or re.fullmatch(r"(?:schalte|schalt|turn) (on|off) (.+)", t, re.I)
     if m:
         a, b = m.groups()
         target, how = (b, a) if a.lower() in ("on", "off") else (a, b)
-        return {"do": "toggle", "target": target, "on": {"an": True, "ein": True, "on": True, "aus": False, "off": False}.get(how.lower())}
+        return {"do": "toggle", "target": target, "on": {"an": True, "ein": True, "rein": True, "on": True, "aus": False, "off": False}.get(how.lower())}
     m = re.fullmatch(r"(aktivier|deaktivier)e? (.+)", t, re.I)
     if m:
         return {"do": "toggle", "target": m.group(2), "on": m.group(1).lower() == "aktivier"}

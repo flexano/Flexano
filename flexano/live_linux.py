@@ -270,6 +270,32 @@ def minimize(wid: int) -> None:
         d.close()
 
 
+def close(wid: int) -> None:
+    """Höflich schließen, wie ein Klick auf das X: Das Programm fragt selbst, ob noch gespeichert werden soll."""
+    if not wid:
+        return
+    d = _display()
+    try:
+        from Xlib import X
+        _client_message(d, wid, "_NET_CLOSE_WINDOW", [X.CurrentTime, 2])
+    except Exception:
+        swallowed()
+    finally:
+        d.close()
+
+
+def maximize(wid: int) -> None:
+    if not wid:
+        return
+    d = _display()
+    try:
+        _client_message(d, wid, "_NET_WM_STATE", [1, _atom(d, "_NET_WM_STATE_MAXIMIZED_VERT"), _atom(d, "_NET_WM_STATE_MAXIMIZED_HORZ"), 2])  # 1 = einschalten
+    except Exception:
+        swallowed()
+    finally:
+        d.close()
+
+
 def mouse_button(down: bool, button: int = 1) -> None:
     from Xlib import X
     from Xlib.ext import xtest

@@ -199,7 +199,8 @@ ALIAS = {w: names for ws, names in {
     "explorer|datei explorer|dateimanager|datei manager|ordner|meine dateien": ["Dateien", "Files", "Datei-Explorer"], "konsole|kommandozeile|shell": ["Terminal", "Eingabeaufforderung"],
     "editor|texteditor|text editor|notepad": ["Textbearbeitung", "Texteditor", "Text Editor", "Editor"], "mail|mails|email|e mail|emails|e mails|mailprogramm": ["Thunderbird", "Mail", "Outlook"],
     "word": ["Word", "LibreOffice Writer"], "excel": ["Excel", "LibreOffice Calc"], "powerpoint|power point": ["PowerPoint", "LibreOffice Impress"], "musik": ["Rhythmbox", "Musik"],
-    "fotos|bilder": ["Fotos", "Pix"], "screenshot": ["Bildschirmfoto", "Screenshot"]}.items() for w in ws.split("|")}
+    "fotos|bilder": ["Fotos", "Pix"], "tabelle|tabellen|kalkulation": ["Excel", "LibreOffice Calc"], "präsentation|folien": ["PowerPoint", "LibreOffice Impress"], "brief|schreibprogramm|textverarbeitung": ["Word", "LibreOffice Writer"],
+    "screenshot": ["Bildschirmfoto", "Screenshot"]}.items() for w in ws.split("|")}
 
 
 def find(query: str, pool: list[App] | None = None, strict: bool = False) -> list[App]:
