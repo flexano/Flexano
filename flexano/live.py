@@ -893,7 +893,11 @@ class Live:
             wins = [w for w, _ in self.desk.windows()]
         except Exception:
             pass  # nur für „Wechsle zu …“ nötig
-        return live_fest.parse(text, wins, front or self.desk.focus().program)
+        front = front or self.desk.focus().program
+        steps = live_fest.parse(text, wins, front)
+        if steps is None and live_lokal.on() and (name := live_lokal.app_wish(live_lokal.tidy(text))):
+            steps = live_fest.parse(name, wins, front)
+        return steps
 
     async def _calc(self, expr: str) -> bool | None:
         """Rechnung mit der Maus auf den Tasten des Rechners. None: Tasten nicht gefunden, dann wird getippt."""

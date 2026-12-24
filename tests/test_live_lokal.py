@@ -494,3 +494,35 @@ def test_hinweis_an_die_erkennung_verraet_keine_antwort(lokal, monkeypatch):
     lv.state, lv.question = "frage", {"kind": "erlauben", "text": "x", "ts": 0, "voice": "Terminal"}
     assert asyncio.run(live.hear(b"x" * 50_000)) == "Ja."
     assert len(hints) == 1 and not re.search(r"\b(ja|nein|okay)\b", hints[0], re.I)
+
+
+# ================================================================== reden, wie man redet
+@pytest.mark.parametrize("satz", ["Alter öffnet Firefox", "Alter, öffne Firefox", "Ey öffne mal Firefox", "Digga mach mal Firefox auf", "Firefox", "Firefox bitte", "Ich will Firefox", "Öffnen Sie Firefox",
+                                  "Walter öffnet Firefox", "Geh auf Firefox", "Hol mal Firefox her", "Öffne Firefox, Alter", "Boah öffne jetzt endlich Firefox", "Nein, öffne Firefox", "Kannst du Firefox öffnen?",
+                                  "Bitte einmal Firefox starten", "Öffne Feuerfox", "Alter Waffnet Firefox.", "Ey mach mal, Firefox auf."])
+def test_alltagssprache_oeffnet_programm(lokal, monkeypatch, satz):
+    opened = []
+    monkeypatch.setattr(live_apps, "open", lambda app: opened.append(app.name))
+    monkeypatch.setattr(live.Live, "_windows_of", lambda self, app: [Win(7, "T", "t", "t", 5)] if opened else [])
+    desk = Fenster([el(1, "Speichern")])
+    monkeypatch.setattr(desk, "to_front", lambda w: None, raising=False)
+    _, asked = go(desk, live.live_lokal.repair(satz, live.live_lokal.vocabulary()))
+    assert opened == ["Firefox"] and not asked and not desk.acts
+
+
+@pytest.mark.parametrize("satz", ["Firefox ist doof", "Ich mag Firefox nicht", "Öffne nicht Firefox", "Mach Firefox nicht auf", "Gestern hat mein Bruder Firefox geöffnet", "Wie öffne ich Firefox?", "Was ist Firefox?",
+                                  "Räum das auf", "Er hat Firefox", "Mein Bruder mag Firefox"])
+def test_kein_auftrag_oeffnet_nichts(lokal, hirn, monkeypatch, satz):
+    opened = []
+    monkeypatch.setattr(live_apps, "open", lambda app: opened.append(app.name))
+    desk = Fenster([el(1, "Speichern")])
+    go(desk, satz)
+    assert not opened and not desk.acts
+
+
+def test_umgangssprache_klick_und_diktat(lokal):
+    desk = Fenster([el(1, "Speichern")])
+    go(desk, "Alter klickt mal auf Speichern")
+    assert desk.acts == [("click", "Speichern")]
+    assert live.live_lokal.tidy("Tippe Alter öffne Firefox") == "Tippe Alter öffne Firefox"
+    assert live.live_lokal.repair("Mach leiser", ["Leiste", "Firefox"]) == "Mach leiser"

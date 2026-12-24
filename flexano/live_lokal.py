@@ -19,7 +19,17 @@ SITES = {"youtube": "youtube.com", "google": "google.com", "wikipedia": "de.wiki
          "gmail": "mail.google.com", "google maps": "maps.google.com", "netflix": "netflix.com", "whatsapp": "web.whatsapp.com", "chatgpt": "chatgpt.com"}
 VERBS = ["öffne", "klick", "klicke", "drück", "drücke", "scroll", "scrolle", "schalte", "mach", "wechsle", "tippe", "schreibe", "rechne", "starte", "suche", "schließe",
          "minimiere", "wähle", "aktiviere", "deaktiviere", "speichern", "kopiere", "geh auf", "gehe"]
-FILLERS = re.compile(r"^(ähm?|öhm?|hm+|also|so|ok|okay|ja|nein|hey|hallo|und|na|gut|genau|ich (möchte|will|hätte gern)|du sollst|dass du)[\s,.]+", re.I)
+SLANG = r"alter|alta|alda|digg[ae]r?|bruder|bro|brudi|mann|man|mensch|junge|ey+|boah+|jo|komm( schon)?|los|hör mal|pass auf|endlich|schnell|kurz|einmal|einfach|doch|halt|eben|flexano"
+FILLERS = re.compile(rf"^(ähm?|öhm?|hm+|also|so|ok|okay|ja|nein|hey|hallo|und|na|gut|genau|ich (möchte|will|wollte|brauche?|hätte gerne?)|du (sollst|musst|kannst)|dass du|jetzt|{SLANG})[\s,.!]+", re.I)
+TRAILING = re.compile(r"[\s,]+(alter|alta|digg[ae]r?|bruder|bro|mann|man|ey|endlich|danke|okay|ja)$", re.I)
+# So spricht man, und so hört es die Spracherkennung: „öffnet“, „öffnen Sie“, „klickt“ … meinen alle dasselbe
+FORMS = {f: base for base, forms in {
+    "öffne": "öffnet öffnen öffnest öffn offne", "starte": "startet starten start", "mach": "macht machen mache machst", "schalte": "schaltet schalten schalt", "klick": "klickt klicken klicke",
+    "drück": "drückt drücken drücke", "scroll": "scrollt scrollen scrolle", "tippe": "tippt tippen tipp", "schreibe": "schreibt schreiben schreib", "rechne": "rechnet rechnen", "suche": "sucht suchen such",
+    "schließe": "schließt schließen schließ", "wechsle": "wechselt wechseln wechsel", "wähle": "wählt wählen wähl", "geh": "geht gehen gehe", "zeig": "zeigt zeigen zeige", "minimiere": "minimiert minimieren",
+    "aktiviere": "aktiviert aktivieren", "deaktiviere": "deaktiviert deaktivieren", "speichere": "speichert", "kopiere": "kopiert"}.items() for f in forms.split()}
+START = re.compile(rf"^({'|'.join(sorted([*FORMS, *FORMS.values()], key=len, reverse=True))})\b", re.I)
+ASKING = re.compile(r"\b(wie|was|wer|wen|wem|wo|wann|warum|wieso|weshalb|welche\w*|ob|wenn|falls|dass|ist|hat|habe|wird|würde|nicht|kein\w*|nie|ohne)\b", re.I)
 MORE = re.compile(r"^(hauptmenü|menü|menu|weitere\w*|mehr|more|optionen|options|einstellungen|anpassen .*|customize .*)( |$)", re.I)
 ORDINAL = [("erste", "eins", "first", "1"), ("zweite", "zwei", "second", "2"), ("dritte", "drei", "third", "3"), ("vierte", "vier", "fourth", "4"), ("fünfte", "fünf", "fifth", "5")]
 
@@ -37,12 +47,23 @@ def here(ref: str) -> bool:
 
 def tidy(text: str) -> str:
     """Füllwörter und Höflichkeit weg: „Ähm, kannst du mir mal das Terminal öffnen?“ → „öffne das Terminal“"""
-    t = live_fest.clean(text)
+    t = live_fest.clean(re.sub(r"\b(mal|bitte|doch|jetzt),\s+", r"\1 ", text, flags=re.I))  # „Mach mal, Firefox auf“
     while True:
         new = live_fest.clean(FILLERS.sub("", t).strip(" ,"))
         if new == t:
             break
         t = new
+    while (new := TRAILING.sub("", t).strip()) != t and new:
+        t = new
+    ws = t.split(" ")
+    if not START.match(t) and not re.match(r"[„“\"']", t):  # „Walter öffnet Firefox“: ein, zwei unbekannte Wörter vor dem Befehl stören nicht
+        for i in (1, 2):
+            if len(ws) > i + 1 and START.match(ws[i]) and not ASKING.search(" ".join(ws[:i])):
+                t = " ".join(ws[i:])
+                break
+    t = re.sub(r"^(\w+) sie\b", r"\1", t, flags=re.I) if START.match(t) else t
+    if len(ws) > 1:  # ein einzelnes „Speichern“ oder „Kopieren“ bleibt, wie es ist
+        t = START.sub(lambda m: FORMS.get(m.group(1).lower(), m.group(1)), t)
     m = None if re.match(r"(klick|drück|tipp|wähl|schreib|such|öffne|geh|zeig|schalte|mach)\w* ", t, re.I) else re.fullmatch(r"(?:mir |uns )?(.+?) (öffnen|starten|aufmachen|anklicken|einschalten|anschalten|anmachen|ausschalten|ausmachen|umschalten|schließen)\??", t, re.I)
     if m:
         verb = {"öffnen": "öffne {}", "starten": "öffne {}", "aufmachen": "öffne {}", "anklicken": "klick auf {}", "einschalten": "schalte {} an", "anschalten": "schalte {} an",
@@ -50,8 +71,27 @@ def tidy(text: str) -> str:
         t = verb.format(m.group(1))
     t = re.sub(r"\s+(?:von|in|bei) (?:diesem|dem|der|dieser) (?:programm|editor|fenster|app|anwendung|seite|webseite)$|\s+hier$", "", t, flags=re.I)
     t = re.sub(r"^(öffne|öffnet|starte|startet|mach|macht|zeig) (mir|uns) (mal |bitte )*", r"\1 ", t, flags=re.I)
-    return re.sub(r"^(öffnet|startet|macht|schaltet|klickt|wechsel|wechselt)\b", lambda m: {"öffnet": "öffne", "startet": "starte", "macht": "mach", "schaltet": "schalte",
-                  "klickt": "klick", "wechsel": "wechsle", "wechselt": "wechsle"}[m.group(1).lower()], t, flags=re.I).rstrip("?").strip()
+    t = re.sub(r"^(\w+) (?:(?:doch|endlich|schnell|kurz|einmal|einfach|halt|bitte|mal|jetzt) )+", r"\1 ", t, flags=re.I) if START.match(t) and not re.match(r"(tippe|schreibe)\b", t, re.I) else t
+    return t.rstrip("?").strip()
+
+
+def app_wish(t: str) -> str:
+    """„Firefox“, „Terminal auf“, „Hol mal Firefox her“, „Zeig mir das Terminal“ → „öffne Firefox“. Nur, wenn genau so ein Programm heißt."""
+    if not live_apps.supported():
+        return ""
+    ws = t.split()
+    for i in range(1, min(4, len(ws))):  # „Alter waffnet Firefox“: verhörtes „öffnet“ direkt vor einem Programmnamen
+        near = max(difflib.SequenceMatcher(None, ws[i - 1].casefold(), v).ratio() for v in ("öffne", "öffnet", "starte", "startet"))
+        if 0.7 <= near and not ASKING.search(" ".join(ws[:i])) and (got := app_wish(" ".join(ws[i:]))):
+            return got
+    name = re.sub(r"^(?:hol|hole|bring|bringe|zeig|nimm|geh|mach|gib|lass|lade?)\s+(?:(?:mir|uns|mal|bitte|auf|in|zu|zum|zur)\s+)*", "", t, flags=re.I)
+    name = re.sub(r"\s+(?:auf|her|haben|sehen|offen|hoch|benutzen|anzeigen|nach vorne)$", "", name, flags=re.I)
+    name = re.sub(r"^(?:den|die|das|dem|der|mein|meine|meinen|einen?|the|my)\s+(?:(?:programm|app)\s+)?", "", name, flags=re.I).strip()
+    q = norm(name)
+    if len(q) < 3 or len(q.split()) > 4:
+        return ""
+    exact = q in live_apps.ALIAS or any(q in map(norm, (*a.names, *a.generic)) for a in live_apps.apps())
+    return f"öffne {name}" if live_apps.find(name, strict=True) and (exact or (len(q) >= 5 and len(live_apps.find(name, strict=True)) == 1)) else ""
 
 
 def split(t: str) -> list[str]:
@@ -192,6 +232,9 @@ def vocabulary(items: list[dict] | None = None) -> list[str]:
     try:
         for a in live_apps.apps():
             out += [a.name] if len(a.name) <= 24 else []
+            first = re.split(r"[\s-]", a.name)[0]  # „Firefox Web Browser“ heißt für alle „Firefox“
+            if first != a.name and len(first) >= 6 and not a.risky and len(live_apps.find(first, strict=True)) == 1:
+                out.append(first)
     except Exception:
         pass
     out += [n for n in names(items or [], 40) if len(n) <= 30]
@@ -233,10 +276,12 @@ def repair(text: str, vocab: list[str]) -> str:
             if flat in known:  # stimmt schon (oder nur getrennt geschrieben)
                 best = (2.0, n, known[flat])
                 break
+            if n > 1 and any(_flat(w) in known for w in part):
+                continue  # „du Firefox“: Der Name steht schon da, das andere Wort bleibt
             for k, v in known.items():
                 if abs(len(k) - len(flat)) <= 2:
                     r = difflib.SequenceMatcher(None, flat, k).ratio()
-                    if r >= 0.82 and r > best[0]:
+                    if r >= (0.86 if len(k) <= 6 else 0.82) and r > best[0]:  # „leiser“ ist nicht „Leiste“
                         best = (r, n, v)
         if best[1]:
             tail = re.search(r"[.,!?]*$", words[i + best[1] - 1]).group()

@@ -28,6 +28,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **Reden, wie man redet:** „Alter, öffnet Firefox“, „Mach mal das Terminal auf“, „Firefox bitte“ oder „Öffne die Konsole“ werden verstanden
 - **„Ja“ sagen statt klicken:** Willst du ein Terminal oder eine Systemverwaltung öffnen, reicht ein gesprochenes „Ja“. Senden, Kaufen, Löschen,
   Installieren und Eingaben ins Terminal erlaubst du weiter nur mit dem Knopf
 - **Einfach fragen:** „Wie geht es dir?“ oder „Wo liegt Rom?“ beantwortet ein kleines Sprachmodell auf dem PC (llama.cpp, muss vorhanden sein).

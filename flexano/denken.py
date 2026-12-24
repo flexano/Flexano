@@ -36,7 +36,7 @@ TALK = re.compile(
 
 def is_talk(text: str) -> bool:
     """Frage oder Plauderei – im Unterschied zu einem Auftrag, den Flexano nicht verstanden hat (da soll es nicht so tun, als hätte es ihn erledigt)."""
-    t = re.sub(r"^\W*((flexano|ähm?|also|so|ok|okay|mal|bitte)[\s,.]+)*", "", text.strip(), flags=re.I)
+    t = re.sub(r"^\W*((flexano|ähm?|also|so|ok|okay|mal|bitte|alter|alta|digg[ae]r?|bruder|bro|mann|man|ey+|boah+|jo|hey|sag mal)[\s,.]+)*", "", text.strip(), flags=re.I)
     t = re.sub(r"^(kannst|könntest|würdest) du (mir |uns )?(bitte |mal |kurz )*(?=(sagen|erklären|erzählen|verraten|helfen)\b|.*\b(sagen|erklären|erzählen|verraten|übersetzen)\W*$)", "sagen ", t, flags=re.I)
     return bool(TALK.match(t))
 

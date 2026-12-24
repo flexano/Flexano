@@ -193,6 +193,15 @@ def apps(refresh: bool = False) -> list[App]:
     return _CACHE["apps"]
 
 
+# Wie man im Alltag sagt → Namen im Startmenü (das erste vorhandene zählt)
+ALIAS = {w: names for ws, names in {
+    "rechner": ["Taschenrechner", "Calculator", "Rechner"], "feuerfox|feuerfuchs|fire fox": ["Firefox"], "internet|netz": ["Browser", "Web Browser", "Webbrowser"],
+    "explorer|datei explorer|dateimanager|datei manager|ordner|meine dateien": ["Dateien", "Files", "Datei-Explorer"], "konsole|kommandozeile|shell": ["Terminal", "Eingabeaufforderung"],
+    "editor|texteditor|text editor|notepad": ["Textbearbeitung", "Texteditor", "Text Editor", "Editor"], "mail|mails|email|e mail|emails|e mails|mailprogramm": ["Thunderbird", "Mail", "Outlook"],
+    "word": ["Word", "LibreOffice Writer"], "excel": ["Excel", "LibreOffice Calc"], "powerpoint|power point": ["PowerPoint", "LibreOffice Impress"], "musik": ["Rhythmbox", "Musik"],
+    "fotos|bilder": ["Fotos", "Pix"], "screenshot": ["Bildschirmfoto", "Screenshot"]}.items() for w in ws.split("|")}
+
+
 def find(query: str, pool: list[App] | None = None, strict: bool = False) -> list[App]:
     """strict: nur ganze Wörter („Datei“ findet dann nicht „Dateien“, „die Datei“ meint ja kein Programm).
     Passende Programme: genauer Name vor Wortanfang (auch im Oberbegriff: „Browser“) vor Wortteil. Mehrere Treffer heißt: nachfragen."""
@@ -204,10 +213,13 @@ def find(query: str, pool: list[App] | None = None, strict: bool = False) -> lis
     def starts(a: App) -> bool:
         return any(all(any(w == x if strict else w.startswith(x) for w in norm(n).split()) for x in words) for n in (*a.names, *a.generic))
     tests = [lambda a: q in map(norm, a.names), starts] + ([] if strict else [lambda a: len(q) >= 4 and any(q in norm(n) for n in a.names)])
-    for test in tests:
+    for n, test in enumerate(tests):
         hits = [a for a in pool if test(a)]
         if hits:
             return hits
+        for other in ALIAS.get(q, []) if n == 0 else []:
+            if norm(other) != q and (hits := [a for a in pool if norm(other) in map(norm, (*a.names, *a.generic))] or [a for a in pool if any(norm(x).startswith(norm(other) + " ") for x in a.names)]):
+                return hits
     return []
 
 
