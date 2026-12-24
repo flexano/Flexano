@@ -70,16 +70,17 @@ def test_name_vom_bildschirm_startet_nichts_ohne_knopf(welt, menue, klick, gesta
     assert asked[0]["kind"] == "erlauben" and "nicht selbst genannt" in asked[0]["text"] and menue[:1] == gestartet
 
 
-def test_terminal_nur_per_knopf_und_nie_per_ja(welt, menue, monkeypatch):
+def test_nicht_selbst_genanntes_terminal_nur_per_knopf(welt, menue, monkeypatch):
     desk, lv, answers, _ = welt
     monkeypatch.setattr(live, "LIVE", lv)
     c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
     answers += [op("Terminal")] * 5
 
     async def go():
-        await lv.start("Öffne das Terminal")
+        await lv.start("Räum das hier auf")  # die KI will ein Terminal, der Nutzer hat keins genannt
         await until(lambda: lv.state == "frage")
-        assert lv.question["kind"] == "erlauben"
+        assert lv.question["kind"] == "erlauben" and not lv.question["voice"]
+        await asyncio.sleep(0.6)
         for text in ("Ja.", "Ja bitte", "Erlauben", "Okay"):
             r = await asyncio.to_thread(lambda t=text: c.post("/api/live/voice", json={"text": t}).json())
             assert r.get("button") and lv.state == "frage"
@@ -88,8 +89,8 @@ def test_terminal_nur_per_knopf_und_nie_per_ja(welt, menue, monkeypatch):
     assert menue == []
 
 
-@pytest.mark.parametrize("text", ["Ja mach das", "Ja, ja, erlaube das bitte", "Klar, los"])
-def test_laengeres_ja_erlaubt_auch_nichts(welt, menue, text):
+@pytest.mark.parametrize("text", ["Klar, los", "Ja, aber erst später", "Ja, öffne Firefox"])
+def test_unklares_ja_erlaubt_nichts(welt, menue, text):
     desk, lv, answers, _ = welt
     answers += [op("Terminal"), {"done": True}]
     asyncio.run(_say_once(lv, text))

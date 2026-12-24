@@ -143,11 +143,11 @@ function micAllOff(keepWake) {
 addEventListener("pagehide", () => { if (MICSHOWN) navigator.sendBeacon("/api/mic", new Blob([JSON.stringify({ id: MICID, on: false })], { type: "application/json" })); });
 /** Hört durchgehend zu und gibt jeden gesprochenen Abschnitt als WAV weiter, sobald kurz Ruhe ist (Live-Steuerung und Chat).
  *  Läuft im Takt des Tons, nicht über einen Timer: Der würde bei minimiertem Fenster vom Browser gebremst und Sätze verpassen. */
-function listenOn(stream, { pause = 0.55, max = 15, onChunk, onLevel }) {
+function listenOn(stream, { pause = 0.55, max = 15, shortest = () => 0.2, onChunk, onLevel }) {
   const ac = new AudioContext(), src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(2048, 1, 1);
   const L = { talking: false, noise: 0.008 };
   let pre = [], buf = [], loudS = 0, still = 0, len = 0, min = 1;
-  const cut = (use) => { const chunks = buf; buf = []; pre = []; L.talking = false; if (use && loudS >= 0.2) onChunk(wavFrom(chunks, ac.sampleRate)); };
+  const cut = (use) => { const chunks = buf; buf = []; pre = []; L.talking = false; if (use && loudS >= shortest()) onChunk(wavFrom(chunks, ac.sampleRate)); };
   proc.onaudioprocess = (e) => {
     micTick();
     const d = new Float32Array(e.inputBuffer.getChannelData(0)), dt = d.length / ac.sampleRate; let s = 0; for (const x of d) s += x * x;

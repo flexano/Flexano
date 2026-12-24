@@ -28,6 +28,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **„Ja“ sagen statt klicken:** Willst du ein Terminal oder eine Systemverwaltung öffnen, reicht ein gesprochenes „Ja“. Senden, Kaufen, Löschen,
+  Installieren und Eingaben ins Terminal erlaubst du weiter nur mit dem Knopf
 - **Einfach fragen:** „Wie geht es dir?“ oder „Wo liegt Rom?“ beantwortet ein kleines Sprachmodell auf dem PC (llama.cpp, muss vorhanden sein).
   Seine Antworten sind nur Text und lösen nie etwas aus. Bei Fakten irrt es sich öfter; Uhrzeit und Datum kennt Flexano selbst
 - **Einstellbar:** Maus benutzen oder Knöpfe direkt auslösen (Windows: nur mit Maus), Mikrofon nach einem Auftrag, Zeit zum Abbrechen
@@ -73,7 +75,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   passen mehrere, fragt Flexano nach. **Unter Windows noch ungetestet**
 - Mikrofon an ist immer zu sehen: rote Leiste auf jeder Seite, Fenstertitel und ein Schild oben auf dem Bildschirm (Linux mit X11;
   unter Windows noch ungetestet). Nach 10 Minuten ohne Sprache geht es aus, einstellbar unter „Sprechen“. Das Weckwort bleibt an
-- Gesprochenes „Ja“ oder „Immer“ erlaubt nirgends mehr etwas, auch nicht unter „Sprechen“, im Anruf oder als Sprachnachricht
+- Gesprochenes „Ja“ oder „Immer“ erlaubt nirgends mehr etwas (einzige Ausnahme: in der Live-Steuerung ein selbst genanntes Programm öffnen), auch nicht unter „Sprechen“, im Anruf oder als Sprachnachricht
 - Zweiter Blick wartet kurze Limits ab. Ein Tageslimit wird genannt, statt darauf zu warten. Eine Pause oder neue Ansage während des
   Wartens bricht den Auftrag nicht mehr ab
 - Live-Steuerung mit Mikrofon: Füllsätze wie „Ja, ja, ja“ starten nichts mehr. Gesprochenes wird vor dem Start kurz angezeigt

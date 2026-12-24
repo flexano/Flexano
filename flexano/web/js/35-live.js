@@ -69,7 +69,7 @@ function lvDraw() {
   const q = LV.question;
   $("lvAsk").innerHTML = LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
     + `<div class="row"><button class="btn pri sm" onclick="lvPendGo()">${t("Jetzt starten")}</button><button class="btn sm" onclick="lvPendCancel()">${t("Abbrechen")}</button></div></div>`
-    : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}${q.img ? `<img class="lvspot" src="data:image/jpeg;base64,${q.img}" alt="${esc(t("Ausschnitt vom Bildschirm, die Stelle ist rot eingekreist"))}">` : ""}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div></div>`
+    : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}${q.img ? `<img class="lvspot" src="data:image/jpeg;base64,${q.img}" alt="${esc(t("Ausschnitt vom Bildschirm, die Stelle ist rot eingekreist"))}">` : ""}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div>${q.voice ? `<p class="small muted" style="margin:8px 0 0">${t("Oder sag einfach „Ja“ oder „Nein“.")}</p>` : LVMICS ? `<p class="small muted" style="margin:8px 0 0">${t("Hier zählt nur der Knopf. „Nein“ geht auch gesprochen.")}</p>` : ""}</div>`
     : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`;
   if (q && q.text !== LVASKED) setTimeout(() => $("lvAsk").scrollIntoView({ block: "center", behavior: "smooth" }), 80);  // auf dem Handy liegt die Frage sonst außerhalb
   LVASKED = q ? q.text : "";
@@ -94,11 +94,11 @@ async function lvConsent() {
     + t("Schließ vorher alles, was niemand sehen soll. Stoppen kannst du jederzeit mit Esc."), { ok: t("Verstanden, los") })) return false;
   try { localStorage.setItem("flexano-live-ok2", "1"); } catch (e) {} return true;
 }
-async function lvTell(text, voice) {
+async function lvTell(text, voice, ago = 0) {
   text = (text || "").trim(); if (!text) return;
   if (LV.state !== "aus" || voice) {
-    const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", { text });
-    if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken."));
+    const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", voice ? { text, ago } : { text });
+    if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken.")); if (r.early) toast(t("Das war nicht klar. Sag bitte nochmal „Ja“ oder „Nein“."));
     if (r.cancel) lvPendCancel();  // „Stopp“ oder „Nein“, solange der Auftrag noch angezeigt wird
     if (r.confirm) lvPend(r.confirm);  // gesprochen, während nichts läuft: erst zeigen, dann starten
     return;
@@ -138,13 +138,13 @@ async function lvMic() {
     const stream = await getMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     chatMicOff(); if (VTALK) voiceEnd();  // immer nur ein Mikrofon-Gespräch gleichzeitig
     const m = LVMICS = { queue: Promise.resolve(), busy: 0, fails: 0 };
-    m.ear = listenOn(stream, { onLevel: (r, loud) => $("lvMic").classList.toggle("hear", loud), onChunk: (wav) => {
-      const fd = new FormData(); fd.append("file", wav, "live.wav"); m.busy++;
+    m.ear = listenOn(stream, { shortest: () => LV.question ? 0.12 : 0.2, onLevel: (r, loud) => $("lvMic").classList.toggle("hear", loud), onChunk: (wav) => {
+      const fd = new FormData(); fd.append("file", wav, "live.wav"); m.busy++; const spoken = performance.now();
       m.queue = m.queue.then(async () => {
         if (LVMICS !== m) return;
         let r; try { r = await api("POST", "/api/transcribe?live_only=1", fd); m.fails = 0; }
         catch (e) { if (++m.fails % 3 === 1 && LVMICS === m) toast(t("Das habe ich nicht verstanden, sag es bitte nochmal.") + " " + e.message, 6000); return; }  // das Mikrofon bleibt an
-        if (LVMICS === m && r.text?.trim()) { micHeard(); await lvTell(r.text, true); }
+        if (LVMICS === m && r.text?.trim()) { micHeard(); await lvTell(r.text, true, (performance.now() - spoken) / 1000); }
       }).catch(() => {}).finally(() => m.busy--);
     } });
     stream.getAudioTracks()[0].onended = () => { if (LVMICS === m) { lvMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };

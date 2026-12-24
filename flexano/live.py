@@ -81,10 +81,29 @@ def ghost(text: str) -> bool:
 def filler(text: str) -> bool:
     """Kein Auftrag, nur Füllsel oder Erkennungs-Geister."""
     t = (text or "").strip()
-    return not t or bool(FILLER.match(t)) or ghost(t)
+    return not re.search(r"\w", t) or bool(FILLER.match(t)) or ghost(t)
 
 
-NO = re.compile(r"^\W*(nein|nicht|nein danke|no|don'?t)\W*$", re.I)
+# Gesprochene Zustimmung: nur diese Wörter, und mindestens eins davon muss eindeutig Ja heißen
+AGREE = re.compile(r"\b(ja|jo|jawohl|yes|okay|ok|erlauben?|erlaubt|darfst|mach(e|t|s)?|öffnen?|öffnet)\b", re.I)
+AGREEING = set("ja jo jawohl yes okay ok klar gerne gern bitte sicher natürlich passt mal ruhig doch das es ihn sie du darfst erlaube erlauben erlaubt mach mache macht machs öffne öffnen öffnet auf den die".split())
+
+
+def agrees(text: str, name: str = "") -> bool:
+    """Heißt das Gesprochene Ja? „Ja, macht das“ und „Ja, öffne das Terminal“ zählen, „Ja, aber nicht jetzt“ und ein anderer Programmname nicht."""
+    words = re.findall(r"\w+", text.casefold())
+    return 0 < len(words) <= 8 and bool(AGREE.search(text)) and all(w in AGREEING or w in re.findall(r"\w+", name.casefold()) for w in words)
+
+
+def unclear(text: str) -> bool:
+    """Kurz, kein Auftrag und weder Ja noch Nein („Ja Markus“)? Dann nachfragen, statt die offene Frage abzubrechen."""
+    if NO.match(text) or STOP.match(text) or PAUSE.match(text) or filler(text) or len(re.findall(r"\w+", text)) > 3:
+        return False
+    rest = re.sub(r"^\W*(ja|nein)\b\W*", "", text, flags=re.I)
+    return not rest or not (live_fest.parse(rest) or live_lokal.wish(live_lokal.tidy(rest)))
+
+
+NO = re.compile(r"^\W*(nein\W+)*(nein|nicht|nein danke|lass?t? (das|es)( sein)?|macht? (das|es) nicht|bitte nicht|no|don'?t)\W*$", re.I)
 
 
 # Wörter, mit denen Modelle ein Ziel umschreiben – zum Vergleich mit dem echten Namen zählen sie nicht
@@ -363,8 +382,9 @@ class Live:
             return
         if STOP.match(text):
             return await self.stop(_t("Gestoppt."))
-        if self.state == "frage" and self.question and self.question.get("kind") == "erlauben" and (YES.match(text) or NO.match(text)):
-            return await self.answer(bool(YES.match(text)))
+        if self.state == "frage" and self.question and self.question.get("kind") == "erlauben" and (
+                NO.match(text) or YES.match(text) or (self.question.get("voice") and agrees(text, self.question["voice"]))):
+            return await self.answer(not NO.match(text))
         if PAUSE.match(text):
             return await self.pause(_t("Pause. Sag „weiter“, wenn es weitergehen soll."))
         if self.state == "pause" and GO_ON.match(text):
@@ -1358,7 +1378,7 @@ class Live:
         why = (f"„{app.name}“ öffnen (Terminal oder Systemverwaltung)" if app.risky else
                f"„{app.name}“ öffnen – das hast du nicht selbst genannt" if not mine else
                f"„{app.name}“ öffnen" if settings.get("live.confirm") == "jeder" else "")
-        if why and not await self._allow(why, app.name, None):
+        if why and not await self._allow(why, app.name, None, voice=app.name if mine else ""):
             return f"NICHT gemacht, der Nutzer hat es nicht erlaubt: {why}"
         self._check()
         before = self.desk.window()
@@ -1490,8 +1510,9 @@ class Live:
             return f"{'Taste ' if kind == 'key' else 'Tippen: '}{text[:120]}{where}"
         return ""
 
-    async def _allow(self, why: str, label: str, spot, key: str = "", img: str = "") -> bool:
-        """key: woran eine schon gegebene Antwort wiedererkannt wird (sonst der Text) · img: Bild der Stelle für die Rückfrage"""
+    async def _allow(self, why: str, label: str, spot, key: str = "", img: str = "", voice: str = "") -> bool:
+        """voice: Name des Programms, wenn hier ein gesprochenes „Ja“ reicht (nur Programme öffnen, die der Nutzer selbst genannt hat) ·
+        key: woran eine schon gegebene Antwort wiedererkannt wird (sonst der Text) · img: Bild der Stelle für die Rückfrage"""
         key = key or why
         if (settings.get("access.level") == "ohne_loeschen") and re.search(r"lösch|delete|entfern|remove|papierkorb|trash|leeren|erase|entf", f"{why} {label}", re.I):
             await self.note("flexano", f"Das lasse ich: „Nichts löschen“ ist eingestellt. ({why})")
@@ -1503,7 +1524,7 @@ class Live:
             await self.stop(_t("Das hast du abgelehnt, deshalb höre ich hier auf. Sag mir, wie es stattdessen gehen soll."))
             raise Halt
         before = self.desk.window()
-        self.question = {"kind": "erlauben", "text": why, **({"img": img} if img else {})}
+        self.question = {"kind": "erlauben", "text": why, "ts": time.time(), "voice": voice, **({"img": img} if img else {})}
         self.state, self.reply = "frage", asyncio.get_running_loop().create_future()
         self.desk.expected = None
         self.desk.show(_t("Flexano fragt dich etwas · Esc = Stopp"), [{"x": spot[0], "y": spot[1], "text": why}] if spot else [])
@@ -1641,6 +1662,12 @@ async def hear(audio: bytes) -> str:
         pass
     vocab = await asyncio.to_thread(live_lokal.vocabulary, items)
     hints = ", ".join(["Stopp", "Öffne", "Klick auf", "Schalte", "Scroll", "Terminal", *live_lokal.names(items, 20), "Taschenrechner", "Chrome", "YouTube", "Firefox", "Dateien", "Texteditor", "Dunkelmodus"])
+    ask = (s.question or {}).get("voice") if s.state == "frage" else ""
+    if ask and len(audio) < 400_000:
+        # Die Frage als Hinweis, nie die Antworten: Mit „Ja. Nein.“ als Hinweis wurden im Test 42 von 45 Geräuschen zu einem „Ja“
+        text = await asyncio.to_thread(EAR.hear, audio, f"Darf ich das {ask} öffnen?")
+        if agrees(text, ask) or NO.match(text) or STOP.match(text) or unclear(text):
+            return text
     # Sehr kurze Aufnahmen („Stopp“) ohne Hinweisliste: Sonst plappert die Erkennung die Liste nach, und daraus darf nie ein Befehl werden
     text = await asyncio.to_thread(EAR.hear, audio, "" if len(audio) < 45_000 else hints)
     if live_lokal.echo(text, hints):

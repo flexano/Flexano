@@ -22,7 +22,7 @@ def main():
             text = ""
             if len(pcm) >= 3200:
                 segs, _ = model.transcribe(pcm, language=req.get("lang") or "de", beam_size=1, temperature=0.0, hotwords=req.get("hints") or None,
-                                           condition_on_previous_text=False, without_timestamps=True)
+                                           condition_on_previous_text=False, without_timestamps=True, max_new_tokens=128)  # Geräusche nicht endlos ausschreiben
                 text = " ".join(s.text.strip() for s in segs if s.no_speech_prob < 0.8).strip()
             ans = {"id": req.get("id"), "ok": True, "text": text}
         except Exception as e:

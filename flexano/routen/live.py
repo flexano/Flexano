@@ -4,6 +4,9 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
+import re
+import time
+
 from .. import denken, extras, hoeren, live, live_privat, micanzeige
 from ..config import settings
 from ..server import HTTPException, Request, _t, app
@@ -84,11 +87,27 @@ async def live_say(body: dict):
 
 @app.post("/api/live/voice")
 async def live_voice(body: dict):
-    """Gesprochene Ansage – kommt vom Mikrofon und ist deshalb auch während Flexanos eigener Klicks erlaubt. Ein „Ja“ zählt hier nicht:
-    Freigaben gibt es nur per Knopf, sonst könnte ein Video im Hintergrund etwas erlauben."""
+    """Gesprochene Ansage – kommt vom Mikrofon und ist deshalb auch während Flexanos eigener Klicks erlaubt. Ein „Ja“ zählt
+    nur, wenn der Nutzer ein Programm öffnen wollte, das er selbst genannt hat. Alles andere (Senden, Löschen, Terminal-Eingaben …) gibt es
+    nur per Knopf, sonst könnte ein Video im Hintergrund etwas erlauben. ago: vor wie vielen Sekunden fertig gesprochen wurde."""
     s, text = live.get(), str(body.get("text") or "")[:2000].strip()
-    if s.state == "frage" and (s.question or {}).get("kind") == "erlauben" and live.YES.match(text):
-        return {**s.public(), "button": True}
+    q = s.question or {}
+    if s.state == "frage" and q.get("kind") == "erlauben" and live.agrees(text, q.get("voice") or ""):
+        if not q.get("voice"):
+            return {**s.public(), "button": True}
+        try:
+            ago = min(30.0, max(0.0, float(body.get("ago") or 0)))
+        except (TypeError, ValueError):
+            ago = 30.0
+        if time.time() - ago - q["ts"] < 0.5:  # gesprochen, bevor die Frage zu sehen war: gilt nicht ihr
+            return {**s.public(), "early": True}
+        await s.answer(True)
+        return {**s.public(), "allowed": True}
+    if s.state == "frage" and q.get("kind") == "erlauben":
+        if re.fullmatch(r"\W*(9|neun|nei|nö|nee|ne)\W*", text, re.I) or (re.match(r"\W*nein\b", text, re.I) and live.unclear(text)):
+            text = "Nein"  # so verhört sich ein kurzes „Nein“ („9“, „Nein, das passt“) – im Zweifel nichts tun
+        elif live.unclear(text):
+            return {**s.public(), "early": True}
     if s.state == "aus":
         if live.STOP.match(text) or live.NO.match(text):  # „Stopp“/„Nein“ ist kein Auftrag, bricht aber einen gerade angezeigten ab
             return {**s.public(), "ignored": True, "cancel": True}

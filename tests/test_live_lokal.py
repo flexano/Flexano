@@ -1,5 +1,6 @@
 # ruff: noqa: F811
 """Live-Steuerung ohne KI und ohne Internet: verstehen, finden, bedienen, ehrlich melden. Mit nachgebautem Bildschirm."""
+import re
 import time
 import asyncio
 
@@ -399,3 +400,97 @@ def test_neues_fenster_wird_schnell_erkannt(lokal, monkeypatch, nummer, vorne):
     t = time.time()
     lv, _ = go(desk, "Öffne den Texteditor")
     assert any("Programm geöffnet" in m["text"] for m in lv.log) and time.time() - t < 4 and len(front) == vorne
+
+
+# ================================================================== „Ja“ sagen
+@pytest.mark.parametrize("text,ja", [("Ja", True), ("Ja.", True), ("Ja macht das.", True), ("Ja, mach das!", True), ("Mach das", True), ("Ja, öffne das Terminal", True), ("Okay", True),
+                                     ("Du darfst", True), ("Ja, bitte", True), ("Ja, aber nicht jetzt", False), ("Nein", False), ("Ja, öffne den Rechner", False), ("Das ist so", False),
+                                     ("Bitte", False), ("", False), ("Ja, lösche alles", False), ("Mach das nicht", False)])
+def test_was_als_ja_zaehlt(text, ja):
+    assert live.agrees(text, "Terminal") is ja
+
+
+def _stimme(lokal, monkeypatch, said, *worte, name="open"):
+    """Startet den Auftrag und spricht die Worte erst, wenn die Frage zu sehen ist."""
+    from fastapi.testclient import TestClient
+
+    from flexano import extras, server
+    desk, opened, out = Fenster([el(1, "Senden")]), [], []
+    lv = live.Live(None, desk)
+    monkeypatch.setattr(live, "LIVE", lv)
+    monkeypatch.setattr(extras, "enabled", lambda n: True)
+    monkeypatch.setattr(live_apps, "open", opened.append)
+    monkeypatch.setattr(live.Live, "_windows_of", lambda self, app: [Win(7, "T", "t", "t", 5)] if opened else [])
+    monkeypatch.setattr(desk, "to_front", lambda w: None, raising=False)
+    c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
+
+    async def main():
+        await lv.start(said)
+        await until(lambda: lv.state == "frage")
+        for text, warten, ago in worte:
+            await asyncio.sleep(warten)
+            out.append(await asyncio.to_thread(lambda t=text, a=ago: c.post("/api/live/voice", json={"text": t, "ago": a}).json()))
+        await asyncio.sleep(0.1)
+        if lv.state == "frage":
+            await lv.stop("Test-Ende")
+        await until(lambda: ended(lv))
+    asyncio.run(main())
+    return [a.name for a in opened], out, desk, lv
+
+
+def test_gesprochenes_ja_oeffnet_genanntes_programm(lokal, monkeypatch):
+    opened, _, _, lv = _stimme(lokal, monkeypatch, "Kannst du mir das Terminal öffnen?", ("Ja macht das.", 0.7, 0.1))
+    assert opened == ["Terminal"] and not any("nicht verstanden" in m["text"] for m in lv.log)
+
+
+def test_ja_von_vor_der_frage_zaehlt_nicht(lokal, monkeypatch):
+    opened, out, _, _ = _stimme(lokal, monkeypatch, "Öffne das Terminal", ("Ja", 0.0, 0), ("Ja", 0.7, 0.6), ("Ja", 0.0, 99))
+    assert not opened and all(r.get("early") for r in out)
+
+
+def test_gesprochenes_nein_lehnt_ab(lokal, monkeypatch):
+    opened, _, _, lv = _stimme(lokal, monkeypatch, "Öffne das Terminal", ("Nein, lass das.", 0.7, 0))
+    assert not opened and lv.state == "aus"
+
+
+def test_heikles_nur_mit_knopf(lokal, monkeypatch):
+    _, out, desk, _ = _stimme(lokal, monkeypatch, "Klick auf Senden", ("Ja, mach das", 0.7, 0), ("Ja macht das", 0.0, 0))
+    assert not desk.acts and all(r.get("button") and r["state"] == "frage" for r in out)
+
+
+def test_leere_erkennung_bricht_die_frage_nicht_ab(lokal, monkeypatch):
+    opened, out, _, _ = _stimme(lokal, monkeypatch, "Öffne das Terminal", ("...", 0.6, 0), ("Ah!", 0.0, 0), ("Ja.", 0.0, 0))
+    assert opened == ["Terminal"] and out[0]["ignored"] and out[1]["ignored"]
+
+
+@pytest.mark.parametrize("satz", ["Nein", "Nein lasst das", "Nein last das.", "Lass es", "Mach das nicht"])
+def test_was_als_nein_zaehlt(satz):
+    assert live.NO.match(satz) and not live.agrees(satz, "Terminal")
+
+
+def test_verhoertes_nein_und_unklares_wort(lokal, monkeypatch):
+    opened, out, _, lv = _stimme(lokal, monkeypatch, "Öffne das Terminal", ("Klapp", 0.6, 0), ("9", 0.0, 0))
+    assert not opened and out[0].get("early") and out[0]["state"] == "frage" and lv.state == "aus"
+    assert not any("nicht verstanden" in m["text"] for m in lv.log)
+
+
+@pytest.mark.parametrize("satz,ja", [("Ja Markus.", True), ("Klapp", True), ("Ja, aber später", True), ("Nein, öffne Firefox", False), ("Klick auf Speichern", False), ("Nein", False), ("Stopp", False),
+                                     ("Scroll nach unten", False), ("Ich will lieber etwas ganz anderes machen", False)])
+def test_unklares_fragt_nach(satz, ja):
+    assert live.unclear(satz) is ja
+
+
+@pytest.mark.parametrize("satz", ["Nein, danke.", "Nein, das passt!", "Nein, was das?"])
+def test_im_zweifel_nein(lokal, monkeypatch, satz):
+    opened, _, _, lv = _stimme(lokal, monkeypatch, "Öffne das Terminal", (satz, 0.6, 0))
+    assert not opened and lv.state == "aus" and not any("nicht verstanden" in m["text"] for m in lv.log)
+
+
+def test_hinweis_an_die_erkennung_verraet_keine_antwort(lokal, monkeypatch):
+    from flexano.hoeren import EAR
+    hints, lv = [], live.Live(None, Fenster([]))
+    monkeypatch.setattr(live, "LIVE", lv)
+    monkeypatch.setattr(EAR, "hear", lambda audio, h="": hints.append(h) or "Ja.")
+    lv.state, lv.question = "frage", {"kind": "erlauben", "text": "x", "ts": 0, "voice": "Terminal"}
+    assert asyncio.run(live.hear(b"x" * 50_000)) == "Ja."
+    assert len(hints) == 1 and not re.search(r"\b(ja|nein|okay)\b", hints[0], re.I)
