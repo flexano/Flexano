@@ -1316,11 +1316,21 @@ class Live:
         store.log(f"Live: Programm öffnen – {app.name} ({app.id})")
         await asyncio.to_thread(live_apps.open, app)
         self.offered = set()
-        for _ in range(160):  # bis zu 8 Sekunden auf das Fenster warten
+        end, old, step = time.time() + 8, {w.id for w in wins}, 0
+        while time.time() < end:
             await asyncio.sleep(0.05)
             self._check()
+            step += 1
             if self.desk.window() not in (before, 0, None):
                 return f"Programm geöffnet: {app.name}"
+            if step % 5 == 0:  # im Hintergrund aufgegangen, oder das System hat die alte Fensternummer neu vergeben
+                new = [w for w in await asyncio.to_thread(self._windows_of, app) if w.id not in old]
+                if new:
+                    if self.desk.window() != new[0].id:
+                        await asyncio.to_thread(self.desk.to_front, new[0].id)
+                        await asyncio.sleep(0.2)
+                        self._check()
+                    return f"Programm geöffnet: {app.name}"
         if await asyncio.to_thread(self._windows_of, app):
             return f"Programm geöffnet: {app.name}"
         return f"NICHT gemacht: „{app.name}“ wurde gestartet, aber es ist kein Fenster aufgegangen."

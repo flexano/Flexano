@@ -1,6 +1,7 @@
 # ruff: noqa: F811
 """Live-Steuerung ohne KI und ohne Internet: verstehen, finden, bedienen, ehrlich melden. Mit nachgebautem Bildschirm."""
 import asyncio
+import time
 
 import pytest
 
@@ -269,3 +270,16 @@ def test_nachgeplapperte_hinweise_sind_kein_befehl():
     hints = "Stopp, Öffne, Klick auf, Schalte, Scroll, Terminal, Taschenrechner"
     assert live_lokal.echo("Schalte, Schalte, Scroll, Terminal, Taschenrechner,", hints)
     assert not live_lokal.echo("Öffne den Taschenrechner und rechne 5 plus 3.", hints) and not live_lokal.echo("Stopp.", hints)
+
+
+@pytest.mark.parametrize("nummer,vorne", [(1, 0), (2, 1)])
+def test_neues_fenster_wird_schnell_erkannt(lokal, monkeypatch, nummer, vorne):
+    """Die Nummer des alten Fensters neu vergeben, oder im Hintergrund aufgegangen: nicht 8 Sekunden warten, nach vorne holen."""
+    desk, open_, front = Fenster([]), [], []
+    monkeypatch.setattr(live_apps, "open", lambda app: open_.append(Win(nummer, "Editor", "xed", "xed", 5)))
+    monkeypatch.setattr(live.Live, "_windows_of", lambda self, app: list(open_))
+    monkeypatch.setattr(desk, "window", lambda: 1)
+    monkeypatch.setattr(desk, "to_front", front.append, raising=False)
+    t = time.time()
+    lv, _ = go(desk, "Öffne den Texteditor")
+    assert any("Programm geöffnet" in m["text"] for m in lv.log) and time.time() - t < 4 and len(front) == vorne
