@@ -653,3 +653,17 @@ def test_browser_oeffnet_zweites_fenster(lokal, monkeypatch):
     lv, _ = go(desk, "Such mal nach einem langen Begriff")
     typed = [a[1] for a in desk.acts if a[0] == "type"]
     assert desk.acts[-1] == ("key", "enter") and "".join(typed[1:]) == "? einem langen Begriff" and "davorgeschoben" not in lv.info
+
+
+def test_datensicherung_ohne_modelle():
+    import io
+    import zipfile
+
+    from fastapi.testclient import TestClient
+
+    from flexano import server
+    for d in ("sprachmodell", "spracherkennung"):
+        (server.DATA / d).mkdir(exist_ok=True)
+        (server.DATA / d / "gross.bin").write_bytes(b"x")
+    r = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5)).get("/api/backup")
+    assert r.status_code == 200 and not any("gross.bin" in n for n in zipfile.ZipFile(io.BytesIO(r.content)).namelist())

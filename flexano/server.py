@@ -1392,7 +1392,7 @@ async def backup():
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for base, prefix in ((DATA, "data"), (SKILLS_DIR, "skills")):
             for f in base.rglob("*"):
-                if f.is_file() and f.name != "secrets.json" and "workspace" not in f.parts and "sprachmodell" not in f.parts and f.suffix not in (".db-wal", ".db-shm"):
+                if f.is_file() and f.name != "secrets.json" and "workspace" not in f.parts and not {"sprachmodell", "spracherkennung"} & set(f.parts) and f.suffix not in (".db-wal", ".db-shm"):
                     z.write(f, f"{prefix}/{f.relative_to(base)}")
     from fastapi.responses import Response
     return Response(buf.getvalue(), media_type="application/zip",
