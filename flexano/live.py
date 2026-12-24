@@ -20,7 +20,7 @@ import io
 import re
 import time
 
-from . import live_apps, live_fest, live_liste, live_lokal, live_privat, store
+from . import denken, live_apps, live_fest, live_liste, live_lokal, live_privat, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
@@ -281,6 +281,8 @@ class Live:
         self.used = {"in": 0, "out": 0, "calls": 0}
         self.denied = False  # der Nutzer hat gerade „Nein“ gesagt
         self.offered: set[str] = set()  # Programme, die gerade zur Auswahl standen (Rückfrage „Welches Programm?“)
+        self.talks: list[dict] = []    # die letzten Fragen und Antworten, damit „Und warum?“ einen Bezug hat
+        self.talked = 0.0
         self.options: list[dict] = []  # Knöpfe, die gerade zur Auswahl standen („Welches meinst du?“)
         self.rest: list[str] = []      # was nach so einer Rückfrage noch zu tun ist
         self.numbered = False          # „Zeig Nummern“: Schilder stehen gerade auf dem Bildschirm
@@ -288,7 +290,7 @@ class Live:
         self.did = 0                   # gelungene Schritte seit der letzten Ansage
         self.wait_s = 0.0  # Limit beim Anbieter: so lange warten, bevor es weitergeht
         self.shot = None  # letztes Bildschirmfoto in voller Größe (nur im Speicher, solange es läuft)
-        self.task = self.watcher = self.thinking = self.pushing = None
+        self.task = self.watcher = self.thinking = self.pushing = self.loading = None
         self.halt = self.fresh = False   # sofort anhalten / neue Ansage da
         self.wake = asyncio.Event()
         self.reply: asyncio.Future | None = None
@@ -334,7 +336,7 @@ class Live:
             await self.say(text)
             return ""
         self.mode = mode if mode in MODES else "machen"
-        why = self.allowed(text)
+        why = "" if self._talk(text) else self.allowed(text)  # eine Frage beantworten darf Flexano immer
         if why:
             return why
         self.log, self.history, self.said = [], [], [text.strip()]
@@ -405,7 +407,7 @@ class Live:
         self.wake.set()
         await self.tell()
 
-    async def stop(self, why: str = ""):
+    async def stop(self, why: str = "", quiet: bool = False):
         if self.state == "aus":
             return
         why = why or _t("Gestoppt.")
@@ -421,6 +423,9 @@ class Live:
             self.desk.to_front(self.home)
         self.home = None
         store.log(f"Live-Steuerung beendet: {why[:120]} ({self.steps} Schritte)")
+        if quiet:
+            self.info = ""
+            return await self.tell(img=True)
         await self.note("flexano", why, img=True)
 
     # ---------------------------------------------------------------- Not-Aus
@@ -452,7 +457,7 @@ class Live:
     # ---------------------------------------------------------------- Schleife
     async def _run(self):
         try:
-            if self.mode == "machen":
+            if self.mode == "machen" and not self._talk(self.said[-1]):  # bei einer Frage bleibt das Dashboard stehen: Dort kommt die Antwort
                 if own(self.desk.focus()):  # das Dashboard verdeckt sonst, was bedient werden soll
                     self.home = self.desk.window()
                     self.desk.minimize(self.home)
@@ -472,7 +477,19 @@ class Live:
                 self.desk.show(self._banner())
                 if heard != self.turn:  # neue Ansage: erst sehen, ob Flexano sie ohne KI versteht
                     heard = self.turn
+                    if self._talk(self.said[-1]):
+                        if await self._chat(self.said[-1]):
+                            return await self.stop(quiet=True)
+                        continue
+                    if self.home is None and self.mode == "machen" and own(self.desk.focus()):  # erst eine Frage, jetzt ein Auftrag
+                        self.home = self.desk.window()
+                        self.desk.minimize(self.home)
+                        await asyncio.sleep(0.3)
                     got = await self._local(self.said[-1])
+                    if got is False and not self.did and self.mode == "machen" and live_lokal.on() and denken.is_talk(self.said[-1]):  # „Wo ist Speichern?“ meint einen Knopf, „Wo ist Rom?“ nicht
+                        if await self._chat(self.said[-1]):
+                            return await self.stop(quiet=True)
+                        continue
                     if got is None:
                         if self.state == "aus":
                             return
@@ -561,6 +578,49 @@ class Live:
             self.desk.show(self._banner())
             store.log(f"Live: {STAGES[n]}")
             await self.tell()
+
+    def _talk(self, text: str) -> bool:
+        """Frage oder Plauderei, die das Sprachmodell auf diesem PC beantwortet? Alles, was Flexano ausführen oder auf dem Bildschirm zeigen kann, geht vor."""
+        if self.mode != "machen" or self.options or self.offered or not denken.is_talk(text) or live_fest.parse(text) or not (live_lokal.on() or denken.ready()):
+            return False
+        return not live_lokal.wish(live_lokal.tidy(text))
+
+    async def _chat(self, text: str) -> bool:
+        """Frage beantworten. Die Antwort ist nur Text und löst nie etwas aus. False: unterbrochen."""
+        if time.time() - self.talked > 900:
+            self.talks = []
+        answer = denken.known(text)
+        entry = {"who": "schreibt", "text": "…", "ts": time.time()}
+        self.log.append(entry)
+        await self.tell()
+
+        async def think():
+            shown, out = 0.0, ""
+            async for piece in denken.BRAIN.ask([*(self.talks[-6:] if denken.refers(text) else []), {"role": "user", "content": text[:1000]}]):
+                out += piece
+                entry["text"] = re.sub(r"[*_#`]+", "", out)[:1500]
+                if time.time() - shown > 0.15:
+                    shown = time.time()
+                    await self.tell()
+            return entry["text"].strip()
+        try:
+            if not answer:
+                self.thinking = asyncio.create_task(think())
+                answer = await self.thinking or _t("Darauf habe ich gerade keine Antwort.")
+            self.talks = [*self.talks[-6:], {"role": "user", "content": text[:1000]}, {"role": "assistant", "content": answer}]
+            self.talked = time.time()
+        except asyncio.CancelledError:
+            if self.state == "aus" or not (self.fresh or self.halt):
+                raise
+            self.log = [m for m in self.log if m is not entry]  # dazwischengeredet: Die halbe Antwort zählt nicht
+            return False
+        except Exception as e:
+            swallowed()
+            answer = _t(str(e)) if isinstance(e, RuntimeError) else _t("Die Antwort hat nicht geklappt. Frag bitte nochmal.")
+        finally:
+            self.thinking = None
+        entry.update(who="flexano", text=answer, ts=time.time())
+        return True
 
     async def _local(self, text: str) -> bool | None:
         """Ansage ohne KI ausführen: feste Befehle und Bedienelemente, die das System beim Namen nennt.
@@ -1596,6 +1656,13 @@ async def warm():
     if live_lokal.on():
         await asyncio.to_thread(EAR.warm)
     await asyncio.to_thread(live_apps.apps)
+    if denken.ready():
+        async def load():
+            try:
+                await denken.BRAIN.warm()
+            except Exception:
+                swallowed()
+        get().loading = asyncio.create_task(load())  # im Hintergrund, das Mikrofon wartet nicht darauf
 
 
 def own_click(seconds: float = 1.5) -> bool:

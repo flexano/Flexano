@@ -28,6 +28,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **Einfach fragen:** „Wie geht es dir?“ oder „Wo liegt Rom?“ beantwortet ein kleines Sprachmodell auf dem PC (llama.cpp, muss vorhanden sein).
+  Seine Antworten sind nur Text und lösen nie etwas aus. Bei Fakten irrt es sich öfter; Uhrzeit und Datum kennt Flexano selbst
 - **Einstellbar:** Maus benutzen oder Knöpfe direkt auslösen (Windows: nur mit Maus), Mikrofon nach einem Auftrag, Zeit zum Abbrechen
 - **„Fertig“ nur, wenn es stimmt:** Geht kein Fenster auf oder wirkt ein Klick nicht erkennbar, sagt Flexano das
 - **Kein Klick auf Verdacht:** Bild-Modelle zielen ungenau. Ein Klick aus dem Bild geht nur, wenn das System an der Stelle genau das gesuchte

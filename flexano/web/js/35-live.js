@@ -5,7 +5,7 @@ let LVASKED = "";  // schon ins Bild geholte Rückfrage
 let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
-let LVOPTS = { brain: "lokal", mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true;
+let LVOPTS = { brain: "lokal", mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true, LVBRAIN = false;
 let LVWAIT = 1000;  // so lange steht Gesprochenes da, bevor es losgeht
 try { LVMODE = localStorage.getItem("flexano-live-mode") === "zeigen" ? "zeigen" : "machen"; } catch (e) {}
 const LVSTATE = { laeuft: t("Flexano arbeitet …"), pause: t("Pause"), frage: t("Flexano wartet auf dich") };
@@ -15,7 +15,7 @@ async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
   const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvOptsTake(r); lvEvent(r);
 }
-function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
+function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
 function lvOptsDraw() {
   const rows = [
     ["brain", t("Wer denkt mit?"), LVLOCAL ? t("Alles bleibt auf diesem PC: Sprache, Knopfnamen, Bilder. Kein Limit.") : t("Was Flexano selbst nicht versteht, geht an deine KI-Anbieter. Das kann am Limit hängen."), [["lokal", t("Nur dieser PC")], ["cloud", t("KI im Internet darf helfen")]]],
@@ -48,7 +48,7 @@ function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
   lvBadge();
-  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
+  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
   lvDraw();
 }
 function lvDraw() {
@@ -76,6 +76,7 @@ function lvDraw() {
   const u = LV.used || {}, sum = (u.in || 0) + (u.out || 0);
   $("lvInfo").textContent = [u.calls ? t("Dieser Auftrag: {a} Anfragen, {n} Tokens.", { a: u.calls, n: sum.toLocaleString(LOC) }) : "",
     LVLOCAL ? t("Nichts davon verlässt diesen PC.") : "",
+    LVBRAIN ? t("Fragen beantwortet ein kleines Sprachmodell auf diesem PC. Bei Fakten irrt es sich öfter.") : "",
     LVTEXT.length ? t("Namen sichtbarer Knöpfe gehen an: {modell}.", { modell: prettyModel(LVTEXT[0]) }) : "",
     LVMODELS.length ? t("Nur wenn das nicht reicht, geht ein Bild an: {modell}. Flexano speichert es nicht.", { modell: prettyModel(LVMODELS[0]) }) : "",
     t("Vor Senden, Kaufen und Löschen wirst du gefragt.")].filter(Boolean).join(" ");

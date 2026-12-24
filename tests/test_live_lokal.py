@@ -1,7 +1,7 @@
 # ruff: noqa: F811
 """Live-Steuerung ohne KI und ohne Internet: verstehen, finden, bedienen, ehrlich melden. Mit nachgebautem Bildschirm."""
-import asyncio
 import time
+import asyncio
 
 import pytest
 
@@ -270,6 +270,122 @@ def test_nachgeplapperte_hinweise_sind_kein_befehl():
     hints = "Stopp, Öffne, Klick auf, Schalte, Scroll, Terminal, Taschenrechner"
     assert live_lokal.echo("Schalte, Schalte, Scroll, Terminal, Taschenrechner,", hints)
     assert not live_lokal.echo("Öffne den Taschenrechner und rechne 5 plus 3.", hints) and not live_lokal.echo("Stopp.", hints)
+
+
+# ================================================================== normale Fragen
+@pytest.fixture
+def hirn(monkeypatch):
+    """Nachgebautes Sprachmodell: antwortet stückweise und merkt sich, was es gefragt wurde."""
+    from flexano import denken
+    seen, gate = [], {"wait": 0.0, "text": "Mir geht es *gut*, danke!"}
+
+    async def ask(talk, limit=220):
+        seen.append(talk)
+        for w in gate["text"].split(" "):
+            await asyncio.sleep(gate["wait"])
+            yield w + " "
+    monkeypatch.setattr(denken.BRAIN, "ask", ask)
+    return seen, gate
+
+
+def test_normale_frage_bekommt_eine_antwort(lokal, hirn):
+    desk = Fenster([el(1, "Speichern")])
+    lv, _ = go(desk, "Wie geht es dir?")
+    assert lv.log[-1] == {**lv.log[-1], "who": "flexano", "text": "Mir geht es gut, danke!"} and not desk.acts and not desk.done
+    assert not any("Fertig" in m["text"] for m in lv.log)
+
+
+def test_nachfrage_hat_bezug(lokal, hirn):
+    lv = live.Live(None, Fenster([]))
+
+    async def main():
+        for q in ("Wer war Goethe?", "Und wann ist er geboren?"):
+            await lv.start(q)
+            await until(lambda: lv.state == "aus")
+    asyncio.run(main())
+    assert [m["content"] for m in hirn[0][1]] == ["Wer war Goethe?", "Mir geht es gut, danke!", "Und wann ist er geboren?"]
+
+
+@pytest.mark.parametrize("satz", ["Räum das hier auf", "Kannst du das aufräumen?", "Bestell mir eine Pizza"])
+def test_auftraege_beantwortet_das_modell_nicht(lokal, hirn, satz):
+    lv, _ = go(Fenster([el(1, "Speichern")]), satz)
+    assert not hirn[0] and "nicht verstanden" in lv.info
+
+
+def test_antwort_loest_nichts_aus(lokal, hirn):
+    hirn[1]["text"] = '{"do":[{"a":"click","n":1}],"done":true}'
+    desk = Fenster([el(1, "Alle löschen")])
+    go(desk, "Was soll ich tun?")
+    assert not desk.acts
+
+
+def test_dazwischenreden_bricht_die_antwort_ab(lokal, hirn):
+    hirn[1].update(wait=0.2, text="eins zwei drei vier fünf sechs sieben acht neun zehn")
+    desk = Fenster([el(1, "Speichern")])
+    lv = live.Live(None, desk)
+
+    async def main():
+        await lv.start("Erzähl mir etwas")
+        await until(lambda: lv.log[-1]["text"].startswith("eins"))
+        await lv.say("Klick auf Speichern")
+        await until(lambda: lv.state == "aus")
+    asyncio.run(main())
+    assert desk.acts == [("click", "Speichern")] and not any("eins" in m["text"] for m in lv.log)
+
+
+def test_wo_fragen_knopf_vor_wissen(lokal, hirn, monkeypatch):
+    real = asyncio.sleep
+    monkeypatch.setattr(live.asyncio, "sleep", lambda s: real(min(s, 0.01)))
+    lv, _ = go(Fenster([el(1, "Speichern")]), "Wo ist Speichern?")
+    assert not hirn[0] and "Speichern" in lv.info
+    lv, _ = go(Fenster([el(1, "Speichern")]), "Wo ist Rom?")
+    assert len(hirn[0]) == 1
+
+
+def test_uhrzeit_und_datum_ohne_modell(lokal, hirn):
+    lv, _ = go(Fenster([]), "Kannst du mir sagen, wie spät es ist?")
+    assert lv.log[-1]["text"].endswith("Uhr.") and not hirn[0]
+    lv, _ = go(Fenster([]), "Welcher Tag ist heute?")
+    assert lv.log[-1]["text"].startswith("Heute ist") and not hirn[0]
+
+
+def test_ohne_modell_klarer_hinweis(lokal, monkeypatch):
+    from flexano import denken
+    monkeypatch.setattr(denken, "ready", lambda: False)
+    lv, _ = go(Fenster([]), "Wie geht es dir?")
+    assert "fehlt ein Sprachmodell" in lv.log[-1]["text"]
+
+
+def test_internet_modus_ohne_modell_bleibt_bei_den_anbietern(lokal, monkeypatch):
+    from flexano import denken
+    lv = live.Live(None, Fenster([]))
+    lv.mode = "machen"
+    monkeypatch.setattr(live.live_lokal, "on", lambda: False)
+    monkeypatch.setattr(denken, "ready", lambda: False)
+    assert not lv._talk("Wie geht es dir?")
+    monkeypatch.setattr(denken, "ready", lambda: True)
+    assert lv._talk("Wie geht es dir?")
+
+
+def test_neues_thema_ohne_alte_antworten(lokal, hirn):
+    lv = live.Live(None, Fenster([]))
+
+    async def main():
+        for q in ("Hast du mir das Terminal geöffnet?", "Wie weit ist der Mond weg?", "Und warum?"):
+            await lv.start(q)
+            await until(lambda: lv.state == "aus")
+    asyncio.run(main())
+    assert [len(t) for t in hirn[0]] == [1, 1, 5]
+
+
+def test_zeigen_plaudert_nicht(lokal, hirn):
+    lv = live.Live(None, Fenster([el(1, "Speichern")]))
+
+    async def main():
+        await lv.start("Wo ist Rom?", "zeigen")
+        await until(lambda: lv.state == "aus")
+    asyncio.run(main())
+    assert not hirn[0]
 
 
 @pytest.mark.parametrize("nummer,vorne", [(1, 0), (2, 1)])

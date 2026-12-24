@@ -4,7 +4,7 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
-from .. import extras, hoeren, live, live_privat, micanzeige
+from .. import denken, extras, hoeren, live, live_privat, micanzeige
 from ..config import settings
 from ..server import HTTPException, Request, _t, app
 
@@ -22,7 +22,7 @@ async def live_state():
     _on()
     s = live.get()
     return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
-            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(),
+            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(), "brain": denken.ready(),
             "opts": {k: settings.get(f"live.{k}") for k in ("brain", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
 
 
