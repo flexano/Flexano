@@ -242,7 +242,7 @@ def _client_message(d, wid: int, kind: str, data: list[int]):
     root = d.screen().root
     ev = event.ClientMessage(window=d.create_resource_object("window", wid), client_type=_atom(d, kind), data=(32, (data + [0] * 5)[:5]))
     root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
-    d.flush()
+    d.sync()  # nicht flush(): Wird die Verbindung danach sofort geschlossen, ging der Befehl manchmal verloren
 
 
 def to_front(wid: int) -> None:
