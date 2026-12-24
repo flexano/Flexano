@@ -28,6 +28,11 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **Suchen und eingeben:** „Such nach …“, „Gib in Firefox ein, …“, „Such auf YouTube nach …“. Was du suchst, bleibt ganz, auch mit „und“, Komma oder „Jr.“
+- **Versteht mehr:** Passt ein Satz in kein Muster, deutet ihn das kleine Sprachmodell auf dem PC – nur mit deinen eigenen Worten und mit denselben Schutzregeln
+- **Besser hören:** Mit Parakeet v3 (muss vorhanden sein) werden ganze Sätze deutlich seltener verhört. Töne und Geräusche erkennt Flexano als solche
+- **Dazwischenreden:** Redest du, während Flexano vorliest, verstummt es sofort. Bei einem Ton redet es weiter. „Hör auf zu reden“ geht auch
+- **Kein Tippen ins falsche Fenster:** Schiebt sich beim Tippen ein anderes Fenster davor, zum Beispiel eine Passwort-Abfrage, hört Flexano sofort auf
 - **Reden, wie man redet:** „Alter, öffnet Firefox“, „Mach mal das Terminal auf“, „Firefox bitte“ oder „Öffne die Konsole“ werden verstanden
 - **„Ja“ sagen statt klicken:** Willst du ein Terminal oder eine Systemverwaltung öffnen, reicht ein gesprochenes „Ja“. Senden, Kaufen, Löschen,
   Installieren und Eingaben ins Terminal erlaubst du weiter nur mit dem Knopf

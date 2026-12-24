@@ -124,7 +124,7 @@ def test_befehle_und_unbekanntes_starten_nichts(welt, menue):
 def test_startmenue_nicht_per_taste(welt, menue):
     desk, lv, answers, seen = welt
     answers += [{"do": [{"a": "key", "keys": k} for k in ("super", "win", "ctrl+esc")]}, {"done": True}]
-    run(lv, desk, "Such das Terminal", menue)
+    run(lv, desk, "Räum das hier auf", menue)
     assert not desk.acts and '"a":"open"' in seen[1][1]["content"]
     for keys in ("alt+f2", "ctrl+alt+t", "super+s"):
         assert lv._risk_keys("key", keys, {}, Element()), keys

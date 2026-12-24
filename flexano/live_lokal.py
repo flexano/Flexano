@@ -17,7 +17,7 @@ NOISE = set("knopf button taste schaltfläche schalter link feld textfeld eingab
             "mir mich mal bitte jetzt the a an on in button please gerade ganz namens".split())
 SITES = {"youtube": "youtube.com", "google": "google.com", "wikipedia": "de.wikipedia.org", "amazon": "amazon.de", "ebay": "ebay.de", "github": "github.com",
          "gmail": "mail.google.com", "google maps": "maps.google.com", "netflix": "netflix.com", "whatsapp": "web.whatsapp.com", "chatgpt": "chatgpt.com"}
-VERBS = ["öffne", "klick", "klicke", "drück", "drücke", "scroll", "scrolle", "schalte", "mach", "wechsle", "tippe", "schreibe", "rechne", "starte", "suche", "schließe",
+VERBS = ["gib", "google", "öffne", "klick", "klicke", "drück", "drücke", "scroll", "scrolle", "schalte", "mach", "wechsle", "tippe", "schreibe", "rechne", "starte", "suche", "schließe",
          "minimiere", "wähle", "aktiviere", "deaktiviere", "speichern", "kopiere", "geh auf", "gehe"]
 SLANG = r"alter|alta|alda|digg[ae]r?|bruder|bro|brudi|mann|man|mensch|junge|ey+|boah+|jo|komm( schon)?|los|hör mal|pass auf|endlich|schnell|kurz|einmal|einfach|doch|halt|eben|flexano"
 FILLERS = re.compile(rf"^(ähm?|öhm?|hm+|also|so|ok|okay|ja|nein|hey|hallo|und|na|gut|genau|ich (möchte|will|wollte|brauche?|hätte gerne?)|du (sollst|musst|kannst)|dass du|jetzt|{SLANG})[\s,.!]+", re.I)
@@ -45,6 +45,50 @@ def here(ref: str) -> bool:
     return is_local_ref(ref) and not re.search(r"[:-]cloud$", ref)
 
 
+# ------------------------------------------------------------------ Freitext: suchen und eingeben
+# Was danach kommt, ist Inhalt: Es wird nicht zerlegt, nicht gekürzt und nicht als Befehl gelesen.
+LITTLE = r"(?:(?:mal|bitte|jetzt|doch|einfach|kurz|schnell|dann|da|dort|hier|oben|unten|mir|uns|für mich|noch|erstmal)\s+)*"
+PLACES = {"youtube": "https://www.youtube.com/results?search_query={}", "you tube": "https://www.youtube.com/results?search_query={}", "wikipedia": "https://de.wikipedia.org/w/index.php?search={}",
+          "amazon": "https://www.amazon.de/s?k={}", "ebay": "https://www.ebay.de/sch/i.html?_nkw={}", "github": "https://github.com/search?q={}", "google maps": "https://www.google.com/maps/search/{}",
+          "maps": "https://www.google.com/maps/search/{}"}
+_WHERE = (r"(?:(?:in|im|ins|bei|auf|über|unter)\s+(?:(?:der|die|das|den|dem|meinem|meinen)\s+)?)(?P<{}>google maps|maps|youtube|you tube|wikipedia|amazon|ebay|github|google|internet|netz|web|browser|firefox|chrome|google chrome|"
+          r"adress(?:zeile|leiste|feld)|url ?(?:zeile|leiste)|such(?:leiste|zeile|maschine)|suche)")
+_SEARCH = re.compile(rf"(?:{{0}}\s+)?(?:suche?|sucht|google|googel[en]?|googelt|recherchiere?|finde? (?:mal )?(?:heraus|raus)|(?:guck|schau|sieh)e? (?:mal )?nach|(?:guck|schau)e?)\b,?\s+{LITTLE}(?:{_WHERE.format('a')}\s+)?{LITTLE}"
+                     rf"(?:(?:nach|:)\s+)?(?P<text>.+?)(?:\s+{_WHERE.format('b')})?".replace("{0}", "ich suche|du sollst"), re.I | re.S)
+_INPUT = re.compile(rf"(?:gib|gibt?|gebe|gebt|gieb|giet|trag|trage|tippe?|tippt|schreibe?|schreibt|eingeben|eingabe)\b[:,]?\s+{LITTLE}(?:ein[:,]?\s+)?(?:{_WHERE.format('a')}[:,]?\s+)?{LITTLE}(?:(?:ein|folgendes|den text|das wort)[:,]?\s+)?"
+                    rf"(?P<text>.+?)(?:\s+{_WHERE.format('b')})?(?:\s+ein)?", re.I | re.S)
+_FREE = re.compile(r"(such|sucht|suche|google|googel\w*|recherchier\w*|finde? (mal )?(heraus|raus)|guck\w* (mal )?nach|schau\w* (mal )?nach|gib|gibt|gebe|gebt|gieb|giet|trag|trage|tipp|tippe|tippt|schreib|schreibe|schreibt|eingeben|eingabe)\b", re.I)
+
+
+def free(t: str) -> dict | None:
+    """„Gib in Firefox ein, wer Dune gedreht hat“, „Such auf YouTube nach Pfannkuchen“ → Inhalt und Ort"""
+    t = t.strip().rstrip("?!").strip()
+    entry = bool(re.match(r"(gib|gibt|gebe|gebt|gieb|giet|trag|tipp|schreib|eingeb|eingab)", t, re.I))
+    if entry and not re.match(r"(tipp|schreib)", t, re.I) and not re.search(r"\bein\b|^einge|^eingab", t, re.I):
+        return None  # „Gib mir das Terminal“ ist keine Eingabe
+    m = (_INPUT if entry else _SEARCH).fullmatch(t)
+    if not m or (not entry and re.match(r"(guck|schau)", t, re.I) and not re.search(r"\bnach\b", t, re.I)):
+        return None
+    where = (m.group("a") or m.group("b") or "").lower()
+    text = re.sub(r"^(?:ein|nach)[:,]?\s+", "", m.group("text").strip(" ,:")).strip(" „“\"',")
+    if not text:
+        return None
+    if entry and not where and re.search(r"\s(?:in|ins)\s+(?:das |den |die )?(?:(?:text|eingabe)?feld )?\S+$", t, re.I) and not re.match(r"(gib|geb|gieb|giet)", t, re.I):
+        return None  # „Schreib Anna in das Feld Name“: ein benanntes Feld, das regelt wish()
+    if where in PLACES:
+        from urllib.parse import quote_plus
+        return {"do": "web", "text": PLACES[where].format(quote_plus(text)), "target": text, "say": text}
+    if where:
+        return {"do": "web", "text": text, "target": text, "query": True}
+    return {"do": "input" if entry else "search", "text": text, "target": text}
+
+
+def place(site: str, text: str) -> str:
+    """Adresse der Suche auf dieser Seite, sonst leer"""
+    from urllib.parse import quote_plus
+    return PLACES[site].format(quote_plus(text)) if site in PLACES else ""
+
+
 def tidy(text: str) -> str:
     """Füllwörter und Höflichkeit weg: „Ähm, kannst du mir mal das Terminal öffnen?“ → „öffne das Terminal“"""
     t = live_fest.clean(re.sub(r"\b(mal|bitte|doch|jetzt),\s+", r"\1 ", text, flags=re.I))  # „Mach mal, Firefox auf“
@@ -53,6 +97,17 @@ def tidy(text: str) -> str:
         if new == t:
             break
         t = new
+    m = re.fullmatch(r"(?:ich (?:will|möchte|würde gerne?|wüsste gerne?) )?(?:(?:mal )?wissen,? )?(.{3,}?),? (?:guck|schau|such|google|sieh)\w*(?: das| es| danach| mal| bitte| doch| kurz)*(?: (?:im|in|bei|auf) (?:netz|internet|web|google))?(?: das| mal)*(?: nach)?", t, re.I)
+    if m and not _FREE.match(t) and re.search(r"(netz|internet|web|google|nach)$", t, re.I) and not START.match(t):  # „Welche Rolle hat sie in Dune, guck mal im Netz“
+        return f"suche im internet nach {m.group(1)}"
+    m = re.fullmatch(r"(?:nach )?(.{2,}) (suchen|googeln|eingeben|eintippen|reinschreiben|finden)", t, re.I) if not _FREE.match(t) and not re.match(r"(wo|wie|was|kann)\b", t, re.I) else None
+    if m:  # „nach Pfannkuchen suchen“, „Robert Downey Junior eingeben“
+        if m.group(2).lower() in ("suchen", "googeln", "finden"):
+            return f"suche {m.group(1)}" if re.match(r"(im|in|auf|bei) ", m.group(1), re.I) else f"suche nach {m.group(1)}"
+        return f"gib ein {m.group(1)}"
+    for i, w in enumerate(ws := t.split(" ")):  # „Bruder, such mal …“: Ab hier ist alles Inhalt
+        if i <= 2 and _FREE.match(" ".join(ws[i:])) and not ASKING.search(" ".join(ws[:i])) and not (i and START.match(t)):
+            return " ".join(ws[i:])
     while (new := TRAILING.sub("", t).strip()) != t and new:
         t = new
     ws = t.split(" ")
@@ -84,6 +139,7 @@ def app_wish(t: str) -> str:
         near = max(difflib.SequenceMatcher(None, ws[i - 1].casefold(), v).ratio() for v in ("öffne", "öffnet", "starte", "startet"))
         if 0.7 <= near and not ASKING.search(" ".join(ws[:i])) and (got := app_wish(" ".join(ws[i:]))):
             return got
+    t = re.sub(r"^(?:such|suche|finde?)\s+(?=(?:mir\s+)?(?:den|die|das|mein)\s)", "zeig ", t, flags=re.I)  # „Such das Terminal“
     name = re.sub(r"^(?:hol|hole|bring|bringe|zeig|nimm|geh|mach|gib|lass|lade?)\s+(?:(?:mir|uns|mal|bitte|auf|in|zu|zum|zur)\s+)*", "", t, flags=re.I)
     name = re.sub(r"\s+(?:auf|her|haben|sehen|offen|hoch|benutzen|anzeigen|nach vorne)$", "", name, flags=re.I)
     name = re.sub(r"^(?:den|die|das|dem|der|mein|meine|meinen|einen?|the|my)\s+(?:(?:programm|app)\s+)?", "", name, flags=re.I).strip()
@@ -97,21 +153,29 @@ def app_wish(t: str) -> str:
 def split(t: str) -> list[str]:
     if re.search(r"[„“\"]", t):
         return [t]
-    parts = [tidy(p) for p in re.split(r"\s*,?\s+(?:und dann|und danach|und|dann|danach|and then|and|then)\s+|\s*,\s+|\s*[.;]\s+", t) if p.strip()]
-    return [p for p in parts if p] or [t]
+    raw = re.split(r"(\s*,?\s+(?:und dann|und danach|und|dann|danach|and then|and|then)\s+|\s*,\s+|(?<!\b[a-zäöü]r)(?<!\bst)(?<!\bz\.b)(?<!\b[a-z])[.;]\s+)", t, flags=re.I)
+    parts: list[str] = []
+    for i in range(0, len(raw), 2):
+        p = tidy(raw[i])
+        if not p:
+            continue
+        if parts and _FREE.match(parts[-1]) and not START.match(p) and not _FREE.match(p):
+            parts[-1] += raw[i - 1] + raw[i]  # „Such nach Salz und Pfeffer“: gehört noch zum Inhalt
+        else:
+            parts.append(raw[i].strip() if _FREE.match(raw[i].strip()) else p)
+    return parts or [t]
 
 
 def wish(t: str) -> dict | None:
     """Ein Teil der Ansage → {"do": click/toggle/field/web/keys, …} oder None: nicht verstanden."""
+    if got := free(t):
+        return got
     m = re.fullmatch(r"(?:geh|gehe|gehen|navigiere|surfe|öffne) (?:auf|zu|zur seite|die seite|die webseite|die internetseite)? ?((?:www\.)?[\w-]+(?:\.[a-z]{2,})+(?:/\S*)?|[\w ]+)", t, re.I)
     if m:
         site = m.group(1).strip()
         url = SITES.get(norm(site)) or (site if re.fullmatch(r"(www\.)?[\w-]+(\.[a-z]{2,})+(/\S*)?", site, re.I) else "")
         if url:
             return {"do": "web", "text": url, "target": site}
-    m = re.fullmatch(r"(?:such|suche|google|googel|googele)(?: (?:im internet|im netz|bei google|auf google|online))?(?: nach)? (.+?)(?: (?:im internet|im netz|bei google|auf google))?", t, re.I)
-    if m:
-        return {"do": "web" if re.search(r"internet|netz|google|googel|online", t, re.I) else "search", "text": m.group(1), "target": m.group(1)}
     m = (re.fullmatch(r"(?:tippe|tipp|schreibe|schreib|gib|type|write) (.+) (?:in|ins)(?: das| den| die)?(?: feld| textfeld| eingabefeld)? (.+?)(?: ein)?", t, re.I))
     if m:
         return {"do": "field", "text": m.group(1).strip(" „“\"'"), "target": m.group(2)}

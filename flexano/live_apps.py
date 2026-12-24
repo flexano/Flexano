@@ -229,7 +229,7 @@ def belongs(app: App, win) -> bool:
     stem = app.id.removesuffix(".desktop")
     want = {norm(stem), norm(app.wm), norm(app.exe)} - {""}
     if app.exe in ("google-chrome", "google-chrome-stable", "chromium", "firefox") and not app.wm:
-        want.discard(norm(app.exe))
+        want = {norm(stem)}  # „google-chrome“ startet auch Web-Apps, das Programm selbst heißt aber wie sein Eintrag
     return bool(have & want) or bool(app.exe) and norm(app.exe + " server") in have
 
 

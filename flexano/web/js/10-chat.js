@@ -141,7 +141,7 @@ function drawAttach() {
 }
 function toggleIncog() { INCOG = !INCOG; $("incogBtn").classList.toggle("on", INCOG); $("incogBar").style.display = INCOG ? "block" : "none"; if (INCOG) newChat(); toast(INCOG ? "🕶 " + t("Inkognito an") : t("Inkognito aus")); }
 function toggleSpeak() { SPEAK = !SPEAK; $("speakBtn").classList.toggle("on", SPEAK); try { localStorage.setItem("flexano-speak", SPEAK ? "1" : "0"); } catch (e) {} if (!SPEAK) { speechSynthesis.cancel(); NATIVE_TTS?.stop(); } }
-function speak(text) { if (!VOPT) api("GET", "/api/voice/options").then((o) => { VOPT = o; say(text); }); else say(text); }
+function speak(text, here = false) { if (!VOPT) api("GET", "/api/voice/options").then((o) => { VOPT = o; say(text, here); }); else say(text, here); }
 let CMIC = null;
 /** Mikrofon im Chat: einmal drücken, dann hört es zu, bis du nochmal drückst. Nach jeder kurzen Pause landet der Text im Feld
  *  (oder wird gleich gesendet, wenn „Spracheingabe sofort senden“ an ist). */

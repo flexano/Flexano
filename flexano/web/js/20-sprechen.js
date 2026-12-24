@@ -81,21 +81,23 @@ async function voiceTest() {  // genau die gewählte Stimme ausprobieren (ohne a
     const a = new Audio(URL.createObjectURL(await r.blob())); a.play();
   } catch (e) { toast(t("Diese Stimme geht gerade nicht:") + " " + e.message, 8000); }
 }
-async function say(text) {
-  const v = VOPT?.settings || get("voice") || {}, eng = v.tts || "browser"; VSAYING = text || "";
+let VSAYN = 0;
+async function say(text, here = false) {  // here: Stimme auf diesem PC (Live-Steuerung). Sie läuft durch den Browser, deshalb kann er sie aus dem Mikrofon herausrechnen.
+  const n = ++VSAYN, v = VOPT?.settings || get("voice") || {}, eng = v.tts || "browser"; VSAYING = text || "";
   try { VAUDIO?.pause(); } catch (e) {}
-  if (eng === "browser" || !text) {
+  if ((eng === "browser" && !here) || !text) {
     if (NATIVE_TTS && text && await nativeSay(text)) return;
     VSPEAKING = true;
     return new Promise((res) => { const fin = () => { VSPEAKING = false; SAY_DONE = null; res(); }; SAY_DONE = fin; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(plain(text).slice(0, 3000)); u.lang = get("voice.language") || LANG; const vv = speechSynthesis.getVoices().find((x) => x.name === v.voice_browser) || speechSynthesis.getVoices().find((x) => x.lang?.startsWith(get("voice.language") || LANG)); if (vv) u.voice = vv; u.onend = fin; u.onerror = fin; speechSynthesis.speak(u); });
   }
   try {
-    const r = await fetch("/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: plain(text) }) });
+    const r = await fetch(here ? "/api/live/vorlesen" : "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: plain(text) }) });
     if (!r.ok) throw new Error((await r.json()).detail);
-    const url = URL.createObjectURL(await r.blob()); VAUDIO = new Audio(url);
+    const url = URL.createObjectURL(await r.blob()); if (n !== VSAYN) return;  // inzwischen gibt es etwas Neueres zu sagen, oder du hast unterbrochen
+    const VX = here ? LVMICS?.ear?.ac : VCTX; VAUDIO = new Audio(url);
     VPLAY = null; VPHIST = []; VCOUP_NOW = 0;
-    if (VCTX && VCTX.state !== "closed") {  // Wiedergabe durch das Mikro-Audiosystem leiten → Flexano kann mithören
-      try { const node = VCTX.createMediaElementSource(VAUDIO); VPLAY = VCTX.createAnalyser(); VPLAY.fftSize = 1024; node.connect(VPLAY); VPLAY.connect(VCTX.destination); } catch (e) { VPLAY = null; }
+    if (VX && VX.state !== "closed") {  // Wiedergabe durch das Mikro-Audiosystem leiten → Flexano kann mithören
+      try { const node = VX.createMediaElementSource(VAUDIO); VPLAY = VX.createAnalyser(); VPLAY.fftSize = 1024; node.connect(VPLAY); VPLAY.connect(VX.destination); } catch (e) { VPLAY = null; }
     }
     VSPEAKING = true; VECHO = 0; VSAY_T0 = performance.now();
     await new Promise((res) => { const fin = () => { if (VCOUP_NOW) VCOUP = VCOUP * 0.7 + VCOUP_NOW * 0.3; VSPEAKING = false; SAY_DONE = null; res(); }; SAY_DONE = fin; VAUDIO.onended = fin; VAUDIO.onerror = fin; VAUDIO.play().catch(fin); });
@@ -143,20 +145,40 @@ function micAllOff(keepWake) {
 addEventListener("pagehide", () => { if (MICSHOWN) navigator.sendBeacon("/api/mic", new Blob([JSON.stringify({ id: MICID, on: false })], { type: "application/json" })); });
 /** Hört durchgehend zu und gibt jeden gesprochenen Abschnitt als WAV weiter, sobald kurz Ruhe ist (Live-Steuerung und Chat).
  *  Läuft im Takt des Tons, nicht über einen Timer: Der würde bei minimiertem Fenster vom Browser gebremst und Sätze verpassen. */
-function listenOn(stream, { pause = 0.55, max = 15, shortest = () => 0.2, onChunk, onLevel }) {
+function listenOn(stream, { pause = 0.55, max = 15, shortest = () => 0.2, onChunk, onLevel, isVoice, onBarge }) {
+  // isVoice: Mithören, auch während Flexano vorliest. Wird es laut, prüft der PC, ob das eine Stimme ist – nur dann verstummt Flexano (onBarge).
   const ac = new AudioContext(), src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(2048, 1, 1);
-  const L = { talking: false, noise: 0.008 };
-  let pre = [], buf = [], loudS = 0, still = 0, len = 0, min = 1;
-  const cut = (use) => { const chunks = buf; buf = []; pre = []; L.talking = false; if (use && loudS >= shortest()) onChunk(wavFrom(chunks, ac.sampleRate)); };
+  const L = { talking: false, noise: 0.008, ac };
+  let pre = [], buf = [], loudS = 0, still = 0, len = 0, min = 1, refs = [], leak = 0, echo = 0, hot = 0, checking = false, next = 0, over = "";
+  const cut = (use) => { const chunks = buf, o = over; buf = []; pre = []; over = ""; L.talking = false; if (use && loudS >= shortest()) onChunk(wavFrom(chunks, ac.sampleRate), o); };
+  const begin = (rms, s) => { L.talking = true; buf = [...pre]; loudS = s; still = len = 0; min = rms; };
   proc.onaudioprocess = (e) => {
     micTick();
     const d = new Float32Array(e.inputBuffer.getChannelData(0)), dt = d.length / ac.sampleRate; let s = 0; for (const x of d) s += x * x;
-    const rms = Math.sqrt(s / d.length), loud = !VSPEAKING && rms > Math.max(0.012, L.noise * 3);  // was Flexano selbst vorliest, zählt nicht
+    const rms = Math.sqrt(s / d.length), over1 = VSPEAKING && !!isVoice; let thr = Math.max(0.012, L.noise * 3);
+    if (over1) {  // Wie viel von Flexanos eigener Stimme kommt trotz Echo-Unterdrückung im Mikrofon an? Nur was deutlich lauter ist, zählt.
+      const el = performance.now() - VSAY_T0; refs.push(playRms()); if (refs.length > 10) refs.shift(); const p = Math.max(...refs);
+      if (VPLAY) { if (p > 0.01 && (el < 500 || rms < leak * p * 2.5)) leak = leak ? leak * 0.94 + (rms / p) * 0.06 : rms / p; thr = Math.max(thr, leak * p * 2.5); }
+      else { if (el < 700) echo = Math.max(echo * 0.98, rms); thr = Math.max(0.035, echo * 1.8, L.noise * 5); }  // Browser-Stimme: nur schätzen
+    }
+    const loud = (!VSPEAKING || over1) && rms > thr;
     if (!loud) L.noise = L.noise * 0.97 + Math.min(rms, 0.05) * 0.03;
     onLevel?.(rms, loud);
+    if (over1) {
+      hot = loud ? hot + dt : Math.max(0, hot - dt / 2);
+      if (!L.talking) { pre.push(d); while (pre.length * dt > 1.3) pre.shift(); }
+      if (hot >= 0.18 && !checking && performance.now() > next) {
+        checking = true; const said = VSAYING;
+        isVoice(wavFrom((L.talking ? buf : pre).slice(-Math.ceil(1.2 / dt)), ac.sampleRate)).then((v) => {
+          if (!v) { next = performance.now() + 150; hot = 0.1; return; }
+          hot = 0; over = said; if (VSPEAKING) onBarge?.(); if (!L.talking) begin(rms, 0.3);
+        }).catch(() => { next = performance.now() + 1000; }).finally(() => { checking = false; });
+      }
+      if (!L.talking) return;
+    } else hot = 0;
     if (!L.talking) {
-      pre.push(d); if (pre.length > 8) pre.shift();  // der Anfang des ersten Wortes soll nicht fehlen
-      if (loud) { L.talking = true; buf = [...pre]; loudS = dt; still = len = 0; min = rms; }
+      pre.push(d); while (pre.length > 8 && !checking) pre.shift();  // der Anfang des ersten Wortes soll nicht fehlen
+      if (loud) begin(rms, dt);
       return;
     }
     buf.push(d); len += dt; min = Math.min(min, rms);
@@ -231,6 +253,7 @@ async function micOn() {
 window.lookState = () => ({ ...LOOK });
 window.voiceState = () => ({ running: RUN_ACTIVE, speaking: VSPEAKING, session: VSID, mode: VMODE, coup: VCOUP, coupNow: VCOUP_NOW, play: !!VPLAY });
 function stopSpeaking() {
+  VSAYN++;
   try { VAUDIO?.pause(); } catch (e) {} try { speechSynthesis.cancel(); NATIVE_TTS?.stop(); } catch (e) {}
   VSPEAKING = false; if (SAY_DONE) { const f = SAY_DONE; SAY_DONE = null; f(); }
 }

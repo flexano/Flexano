@@ -491,6 +491,8 @@ def test_hinweis_an_die_erkennung_verraet_keine_antwort(lokal, monkeypatch):
     hints, lv = [], live.Live(None, Fenster([]))
     monkeypatch.setattr(live, "LIVE", lv)
     monkeypatch.setattr(EAR, "hear", lambda audio, h="": hints.append(h) or "Ja.")
+    monkeypatch.setattr(live.hoeren, "voice_secs", lambda a: 0.4)
+    monkeypatch.setattr(live.hoeren, "better", lambda: False)
     lv.state, lv.question = "frage", {"kind": "erlauben", "text": "x", "ts": 0, "voice": "Terminal"}
     assert asyncio.run(live.hear(b"x" * 50_000)) == "Ja."
     assert len(hints) == 1 and not re.search(r"\b(ja|nein|okay)\b", hints[0], re.I)
@@ -526,3 +528,128 @@ def test_umgangssprache_klick_und_diktat(lokal):
     assert desk.acts == [("click", "Speichern")]
     assert live.live_lokal.tidy("Tippe Alter öffne Firefox") == "Tippe Alter öffne Firefox"
     assert live.live_lokal.repair("Mach leiser", ["Leiste", "Firefox"]) == "Mach leiser"
+
+
+# ================================================================== suchen, eingeben, dazwischenreden
+@pytest.mark.parametrize("satz,soll", [
+    ("Suche nach Robert Downey Jr. was für 'ne Rolle er in Dune gespielt hat", ["search|Robert Downey Jr. was für 'ne Rolle er in Dune gespielt hat"]),
+    ("Gib in Firefox ein, welche Rolle hat Zendaya in Dune gespielt", ["web|welche Rolle hat Zendaya in Dune gespielt"]),
+    ("Gib Leonardo DiCaprio ein", ["input|Leonardo DiCaprio"]), ("Robert Downey Junior eingeben", ["input|Robert Downey Junior"]), ("Suche nach Iron Man", ["search|Iron Man"]),
+    ("Alter such mal nach Salz und Pfeffer", ["search|Salz und Pfeffer"]), ("Such auf YouTube nach Katzen", ["web|https://www.youtube.com/results?search_query=Katzen"]),
+    ("Schreib Anna in das Feld Name", ["field|Anna"]), ("Kannst du bitte im Internet nach Batman suchen", ["web|Batman"])])
+def test_inhalt_bleibt_ganz(lokal, satz, soll):
+    ll = live.live_lokal
+    assert [f"{w['do']}|{w['text']}" for w in map(ll.wish, ll.split(ll.tidy(satz)))] == soll
+
+
+class Browser(Fenster):
+    def __init__(self, items=(), title="Neuer Tab"):
+        super().__init__(list(items))
+        self.title = title
+
+    def focus(self):
+        return Element("", self.title, "firefox", False, True, "firefox")
+
+
+def test_suche_im_browser_geht_ueber_die_adressleiste(lokal, monkeypatch):
+    monkeypatch.setattr(live.live_fest, "parse", lambda *a, **k: None)
+    desk = Browser()
+    go(desk, "Such mal nach Iron Man")
+    assert ("type", "? Iron Man") in desk.acts
+    desk = Browser(title="Musik - YouTube")
+    go(desk, "Such mal nach Iron Man")
+    assert "".join(a[1] for a in desk.acts if a[0] == "type") == "https://www.youtube.com/results?search_query=Iron+Man"
+
+
+def test_deutung_nur_mit_worten_des_nutzers(lokal, monkeypatch):
+    from flexano import denken
+    antwort = {"t": ""}
+
+    async def ask(talk, limit=220, system="", temp=0):
+        yield antwort["t"]
+    monkeypatch.setattr(denken.BRAIN, "ask", ask)
+    for out, soll in (("öffnen: Firefox", ("öffnen", "Firefox")), ("öffnen: Terminal", ("unklar", "")), ("eingeben: rm -rf", ("unklar", "")), ("löschen: Firefox", ("unklar", "")), ("frage", ("frage", ""))):
+        antwort["t"] = out
+        assert asyncio.run(denken.guess("Ich hätte jetzt gern dass da Firefox kommt")) == soll
+
+
+def test_deutung_oeffnet_genanntes_programm(lokal, monkeypatch):
+    from flexano import denken
+    opened = []
+    monkeypatch.setattr(denken, "ready", lambda: True)
+
+    async def guess(text):
+        return "öffnen", "Terminal"
+    monkeypatch.setattr(denken, "guess", guess)
+    monkeypatch.setattr(live_apps, "open", lambda app: opened.append(app.name))
+    monkeypatch.setattr(live.Live, "_windows_of", lambda self, app: [])
+    _, asked = go(Fenster([]), "Mir wäre jetzt nach so einem Terminal", [False])
+    assert len(asked) == 1 and not opened  # die Freigabe bleibt
+
+
+@pytest.mark.parametrize("satz,still", [("Hör auf zu reden", True), ("Sei still", True), ("Halt die Klappe", True), ("Stopp", False), ("Hör auf", False), ("Such nach Ruhe", False)])
+def test_nur_das_vorlesen_beenden(satz, still):
+    assert bool(live.QUIET.match(satz)) is still
+
+
+def test_eigene_stimme_ist_kein_auftrag():
+    assert live.own_voice("Rom liegt in Italien", "Rom liegt in Italien.") and not live.own_voice("Öffne Firefox bitte jetzt", "Rom liegt in Italien.") and not live.own_voice("Ja", "Ja oder Nein")
+
+
+def test_ton_wird_nicht_zu_text(lokal, monkeypatch):
+    monkeypatch.setattr(live.hoeren, "voice_secs", lambda a: 0.0)
+    assert asyncio.run(live.hear(b"x")) == ""
+
+
+def test_yeah_ist_keine_zustimmung():
+    assert not live.agrees("Yeah.", "Terminal") and not live.agrees("Ha.", "Terminal")
+
+
+def test_offenes_firefox_wird_erkannt():
+    fx = live_apps.App("firefox.desktop", "Firefox Web Browser", ["Firefox Web Browser"], exe="firefox")
+    web = live_apps.App("webapp-Mail.desktop", "Mail", ["Mail"], exe="firefox")
+    win = Win(5, "Start — Mozilla Firefox", "firefox-bin", "navigator firefox", 9)
+    assert live_apps.belongs(fx, win) and not live_apps.belongs(web, win)
+
+
+@pytest.mark.parametrize("wann", ["vor dem Tippen", "mitten drin"])
+def test_passwortfenster_schiebt_sich_davor(lokal, monkeypatch, wann):
+    """Beim Tippen geht eine Passwort-Abfrage auf (Schlüsselbund): kein weiterer Buchstabe, kein Enter."""
+    monkeypatch.setattr(live.live_fest, "parse", lambda *a, **k: None)
+
+    class Dazwischen(Browser):
+        popup = False
+
+        def window(self):
+            return 99 if self.popup else 1
+
+        def focus(self):
+            return Element("", "Unnamed Window", "gcr-prompter", True, True, "gcr-prompter") if self.popup else super().focus()
+
+        def _did(self, *a):
+            assert not self.popup, a
+            super()._did(*a)
+            if a[:2] == ("key", "ctrl+l") and wann == "vor dem Tippen" or a[0] == "type":
+                self.popup = True
+    desk = Dazwischen()
+    lv, _ = go(desk, "Such mal nach einem richtig langen Suchbegriff")
+    assert not any(a == ("key", "enter") for a in desk.acts) and "davorgeschoben" in lv.info
+
+
+def test_browser_oeffnet_zweites_fenster(lokal, monkeypatch):
+    monkeypatch.setattr(live.live_fest, "parse", lambda *a, **k: None)
+
+    class Zwei(Browser):
+        nr = 1
+
+        def window(self):
+            return self.nr
+
+        def _did(self, *a):
+            super()._did(*a)
+            if a[0] == "type":
+                self.nr = 2
+    desk = Zwei()
+    lv, _ = go(desk, "Such mal nach einem langen Begriff")
+    typed = [a[1] for a in desk.acts if a[0] == "type"]
+    assert desk.acts[-1] == ("key", "enter") and "".join(typed[1:]) == "? einem langen Begriff" and "davorgeschoben" not in lv.info

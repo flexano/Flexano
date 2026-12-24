@@ -5,7 +5,7 @@ let LVASKED = "";  // schon ins Bild geholte Rückfrage
 let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
-let LVOPTS = { brain: "lokal", mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true, LVBRAIN = false;
+let LVOPTS = { brain: "lokal", mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true, LVBRAIN = false, LVVOICE = false;
 let LVWAIT = 1000;  // so lange steht Gesprochenes da, bevor es losgeht
 try { LVMODE = localStorage.getItem("flexano-live-mode") === "zeigen" ? "zeigen" : "machen"; } catch (e) {}
 const LVSTATE = { laeuft: t("Flexano arbeitet …"), pause: t("Pause"), frage: t("Flexano wartet auf dich") };
@@ -15,7 +15,7 @@ async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
   const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvOptsTake(r); lvEvent(r);
 }
-function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
+function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVVOICE = !!r.voice; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
 function lvOptsDraw() {
   const rows = [
     ["brain", t("Wer denkt mit?"), LVLOCAL ? t("Alles bleibt auf diesem PC: Sprache, Knopfnamen, Bilder. Kein Limit.") : t("Was Flexano selbst nicht versteht, geht an deine KI-Anbieter. Das kann am Limit hängen."), [["lokal", t("Nur dieser PC")], ["cloud", t("KI im Internet darf helfen")]]],
@@ -48,7 +48,7 @@ function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
   lvBadge();
-  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text); }
+  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text, LVVOICE); }
   lvDraw();
 }
 function lvDraw() {
@@ -94,10 +94,11 @@ async function lvConsent() {
     + t("Schließ vorher alles, was niemand sehen soll. Stoppen kannst du jederzeit mit Esc."), { ok: t("Verstanden, los") })) return false;
   try { localStorage.setItem("flexano-live-ok2", "1"); } catch (e) {} return true;
 }
-async function lvTell(text, voice, ago = 0) {
+async function lvTell(text, voice, ago = 0, over = "") {
   text = (text || "").trim(); if (!text) return;
   if (LV.state !== "aus" || voice) {
-    const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", voice ? { text, ago } : { text });
+    const r = await api("POST", voice ? "/api/live/voice" : "/api/live/say", voice ? { text, ago, over } : { text });
+    if (r.quiet) stopSpeaking();
     if (r.button) toast(t("Zum Erlauben bitte den Knopf drücken.")); if (r.early) toast(t("Das war nicht klar. Sag bitte nochmal „Ja“ oder „Nein“."));
     if (r.cancel) lvPendCancel();  // „Stopp“ oder „Nein“, solange der Auftrag noch angezeigt wird
     if (r.confirm) lvPend(r.confirm);  // gesprochen, während nichts läuft: erst zeigen, dann starten
@@ -138,13 +139,13 @@ async function lvMic() {
     const stream = await getMic({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     chatMicOff(); if (VTALK) voiceEnd();  // immer nur ein Mikrofon-Gespräch gleichzeitig
     const m = LVMICS = { queue: Promise.resolve(), busy: 0, fails: 0 };
-    m.ear = listenOn(stream, { shortest: () => LV.question ? 0.12 : 0.2, onLevel: (r, loud) => $("lvMic").classList.toggle("hear", loud), onChunk: (wav) => {
+    m.ear = listenOn(stream, { onBarge: () => stopSpeaking(), isVoice: async (wav) => { const f = new FormData(); f.append("file", wav, "probe.wav"); return (await api("POST", "/api/live/stimme", f)).voice; }, shortest: () => LV.question ? 0.12 : 0.2, onLevel: (r, loud) => $("lvMic").classList.toggle("hear", loud), onChunk: (wav, over) => {
       const fd = new FormData(); fd.append("file", wav, "live.wav"); m.busy++; const spoken = performance.now();
       m.queue = m.queue.then(async () => {
         if (LVMICS !== m) return;
         let r; try { r = await api("POST", "/api/transcribe?live_only=1", fd); m.fails = 0; }
         catch (e) { if (++m.fails % 3 === 1 && LVMICS === m) toast(t("Das habe ich nicht verstanden, sag es bitte nochmal.") + " " + e.message, 6000); return; }  // das Mikrofon bleibt an
-        if (LVMICS === m && r.text?.trim()) { micHeard(); await lvTell(r.text, true, (performance.now() - spoken) / 1000); }
+        if (LVMICS === m && r.text?.trim()) { micHeard(); await lvTell(r.text, true, (performance.now() - spoken) / 1000, over); }
       }).catch(() => {}).finally(() => m.busy--);
     } });
     stream.getAudioTracks()[0].onended = () => { if (LVMICS === m) { lvMicOff(); toast(t("Das Mikrofon ist weg – abgesteckt?")); } };
@@ -153,7 +154,7 @@ async function lvMic() {
   } catch (e) { toast(t("Kein Mikrofon-Zugriff:") + " " + e.message); }
 }
 function lvMicOff() {
-  const m = LVMICS; LVMICS = null; if (!m) return;
+  const m = LVMICS; LVMICS = null; if (!m) return; if (VSPEAKING) stopSpeaking();
   m.ear.stop(false); $("lvMic").classList.remove("on", "hear"); $("lvMic").title = t("Mikrofon an/aus"); lvBadge(); micUi();
 }
 function lvBadge() { $("cntLive")?.classList.toggle("hide", LV.state === "aus" && !LVMICS); }

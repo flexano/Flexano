@@ -264,7 +264,7 @@ async def auth(request: Request, call_next):
         return JSONResponse({"error": _t("Entwickler-Schlüssel fehlt oder falsch (Dashboard → Werkstatt → Entwickeln mit …)")}, status_code=401)
     # Klickt die Live-Steuerung gerade selbst, darf von diesem PC aus nichts freigegeben oder verstellt werden (Stopp geht immer)
     if (loopback and not proxied and api and request.method not in ("GET", "HEAD") and live.own_click()
-            and p not in ("/api/live/stop", "/api/live/pause", "/api/live/voice", "/api/transcribe", "/api/voice/tts", "/api/mic")):
+            and p not in ("/api/live/stop", "/api/live/pause", "/api/live/voice", "/api/live/stimme", "/api/live/vorlesen", "/api/transcribe", "/api/voice/tts", "/api/mic")):
         return JSONResponse({"error": _t("Flexano klickt gerade selbst. Bewege kurz die Maus (dann macht es Pause) und versuch es nochmal.")}, status_code=409)
     if here and not settings.get("server.login_local"):
         return await call_next(request)  # am eigenen PC kein Login nötig (Fernzugriff braucht das Passwort)

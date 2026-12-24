@@ -4,8 +4,12 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import time
+
+from fastapi import File, UploadFile
+from fastapi.responses import Response
 
 from .. import denken, extras, hoeren, live, live_privat, micanzeige
 from ..config import settings
@@ -25,7 +29,7 @@ async def live_state():
     _on()
     s = live.get()
     return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
-            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(), "brain": denken.ready(),
+            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(), "brain": denken.ready(), "voice": bool(hoeren.piper_voice()),
             "opts": {k: settings.get(f"live.{k}") for k in ("brain", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
 
 
@@ -85,6 +89,27 @@ async def live_say(body: dict):
     return live.get().public()
 
 
+@app.post("/api/live/stimme")
+async def live_is_voice(file: UploadFile = File(...)):
+    """Redet da gerade jemand – oder ist es ein Ton? Entscheidet, ob Flexano beim Vorlesen verstummt. Bleibt auf diesem PC, wird nicht gespeichert."""
+    try:
+        return {"voice": await asyncio.to_thread(hoeren.is_voice, await file.read())}
+    except Exception as e:
+        raise HTTPException(400, str(e)[:200])
+
+
+@app.post("/api/live/vorlesen")
+async def live_say_aloud(body: dict):
+    """Mit der Stimme auf diesem PC vorlesen"""
+    text = re.sub(r"https?://\S+", "", str(body.get("text") or ""))[:1500].strip()
+    if not text or not hoeren.piper_voice():
+        raise HTTPException(400, _t("Keine Stimme auf diesem PC gefunden."))
+    try:
+        return Response(await asyncio.to_thread(hoeren.say, text), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    except Exception as e:
+        raise HTTPException(400, str(e)[:200])
+
+
 @app.post("/api/live/voice")
 async def live_voice(body: dict):
     """Gesprochene Ansage – kommt vom Mikrofon und ist deshalb auch während Flexanos eigener Klicks erlaubt. Ein „Ja“ zählt
@@ -92,6 +117,10 @@ async def live_voice(body: dict):
     nur per Knopf, sonst könnte ein Video im Hintergrund etwas erlauben. ago: vor wie vielen Sekunden fertig gesprochen wurde."""
     s, text = live.get(), str(body.get("text") or "")[:2000].strip()
     q = s.question or {}
+    if live.QUIET.match(text):  # „Hör auf zu reden“ beendet nur das Vorlesen
+        return {**s.public(), "ignored": True, "quiet": True}
+    if live.own_voice(text, str(body.get("over") or "")):  # das war Flexanos eigene Stimme aus dem Lautsprecher
+        return {**s.public(), "ignored": True, "echo": True}
     if s.state == "frage" and q.get("kind") == "erlauben" and live.agrees(text, q.get("voice") or ""):
         if not q.get("voice"):
             return {**s.public(), "button": True}
