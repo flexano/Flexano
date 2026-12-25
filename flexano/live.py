@@ -20,7 +20,7 @@ import io
 import re
 import time
 
-from . import denken, hoeren, live_apps, live_fest, live_kopf, live_liste, live_lokal, live_plan, live_privat, osapi, schutz, store
+from . import denken, hoeren, live_apps, live_fest, live_kopf, live_lesen, live_liste, live_lokal, live_plan, live_privat, osapi, schutz, store
 from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
@@ -808,7 +808,7 @@ class Live:
                     self._check()
                 self.why, self.tainted = "", True
                 msgs += [{"role": "assistant", "content": rep.text[:1500]},
-                         {"role": "user", "content": f"{live_kopf.screen(await self._read() if look['do'] == 'read' else schutz.scrub(await asyncio.to_thread(live_kopf.info, look['what'])))}\nDeine Schritte davor sind erledigt. Erfülle jetzt die Ansage: {text[:300]}"}]
+                         {"role": "user", "content": live_kopf.seen(await self._read() if look["do"] == "read" else schutz.scrub(await asyncio.to_thread(live_kopf.info, look["what"])), text)}]
                 continue
             if plan["ask"]:
                 self.rest = []
@@ -833,7 +833,7 @@ class Live:
             return "(Vorne liegt ein gesperrtes Programm. Daraus liest Flexano nichts.)"
         if not self.desk.window():
             return "(Es ist kein Fenster offen.)"
-        text = schutz.scrub(await asyncio.to_thread(self.desk.text))
+        text = schutz.scrub(await asyncio.to_thread(lambda: live_lesen.read(self.desk, self.desk.text())))
         self._check()
         names = [live_liste.clean(i["name"])[:50] for i in (got or {}).get("items", []) if live_liste.KINDS.get(i["role"]) and live_liste.clean(i["name"]) and "disabled" not in i["states"]]
         names = list(dict.fromkeys(names))[:70]

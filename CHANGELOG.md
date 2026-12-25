@@ -32,6 +32,8 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   Es bügelt Verhörer aus dem Zusammenhang aus, versteht Korrekturen („Nein, ich meinte Firefox, mach das andere wieder zu“), schreibt Texte, liest dir das vordere Fenster vor,
   sieht nach, was in Docker läuft, und versucht es anders, wenn etwas nicht klappt. Hinaus geht nur Text, nie Ton oder Bilder. Klare kurze Befehle laufen weiter ohne KI.
   Es werden nur Gratis-Modelle benutzt; sind alle am Limit, übernimmt der PC. Hat es Text vom Bildschirm gesehen, startet, schließt und sucht Flexano nichts mehr, was du nicht selbst gesagt hast, ohne zu fragen
+- **Liest auch, was Programme nicht hergeben:** Chrome und viele andere Programme verraten ihren Text nicht. Ist Tesseract mit Deutsch vorhanden, liest Flexano ihn aus dem Bild des vorderen
+  Fensters, in ein bis zwei Sekunden. Das Bild bleibt auf dem PC und wird nicht gespeichert. Gesperrte Programme, erkannte Passwort-Felder und Fenster, die darüber liegen, sind vorher schwarz
 - **Versteht, was du meinst:** Das Sprachmodell auf dem PC liest den ganzen Satz und wählt aus allen Handlungen, statt nur feste Sätze zu kennen. „Ich muss was ausrechnen“ öffnet den Taschenrechner. Es bekommt nur, was du sagst, nie Text vom Bildschirm
 - **Merkt sich, worum es geht:** „Schließ ihn wieder“, „Zeig ihn mir und dann rechne 8 plus 3“, „Und jetzt minus fünf“ oder „Nein, ich meinte Chrome“ beziehen sich auf das, was gerade war (eine Viertelstunde lang). Auch der Gesprächsverlauf bleibt stehen
 - **Macht, was klar ist, und fragt nach dem Rest:** Bisher scheiterte an einem unklaren Halbsatz der ganze Auftrag. Bei Klicks und Eingaben gilt weiter: ganz oder gar nicht
