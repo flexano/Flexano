@@ -28,6 +28,10 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - **Nur dieser PC (Voreinstellung):** Flexano versteht Ansagen, findet Knöpfe, Felder, Schalter und Menüpunkte und hört zu, ohne Internet und ohne
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
+- **Gratis-KI, nur Text (zum Einschalten):** Ein großes Gratis-Modell (Groq, sonst NVIDIA) kennt das Gespräch, deine Programme und was offen ist, und plant selbst mehrere Schritte.
+  Es bügelt Verhörer aus dem Zusammenhang aus, versteht Korrekturen („Nein, ich meinte Firefox, mach das andere wieder zu“), schreibt Texte, liest dir das vordere Fenster vor,
+  sieht nach, was in Docker läuft, und versucht es anders, wenn etwas nicht klappt. Hinaus geht nur Text, nie Ton oder Bilder. Klare kurze Befehle laufen weiter ohne KI.
+  Es werden nur Gratis-Modelle benutzt; sind alle am Limit, übernimmt der PC. Hat es Text vom Bildschirm gesehen, startet, schließt und sucht Flexano nichts mehr, was du nicht selbst gesagt hast, ohne zu fragen
 - **Versteht, was du meinst:** Das Sprachmodell auf dem PC liest den ganzen Satz und wählt aus allen Handlungen, statt nur feste Sätze zu kennen. „Ich muss was ausrechnen“ öffnet den Taschenrechner. Es bekommt nur, was du sagst, nie Text vom Bildschirm
 - **Merkt sich, worum es geht:** „Schließ ihn wieder“, „Zeig ihn mir und dann rechne 8 plus 3“, „Und jetzt minus fünf“ oder „Nein, ich meinte Chrome“ beziehen sich auf das, was gerade war (eine Viertelstunde lang). Auch der Gesprächsverlauf bleibt stehen
 - **Macht, was klar ist, und fragt nach dem Rest:** Bisher scheiterte an einem unklaren Halbsatz der ganze Auftrag. Bei Klicks und Eingaben gilt weiter: ganz oder gar nicht

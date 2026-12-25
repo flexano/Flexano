@@ -291,7 +291,8 @@ DEFAULTS: dict = {
     "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "live": None, "plan": None,
                "browser": None, "show": None},
     "live": {"brain": "lokal", "mouse": True, "mic_after": "an", "voice_wait": 1, "models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": [],
-             "text_models": ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"]},
+             "text_models": ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"],
+             "head_models": ["groq:openai/gpt-oss-120b", "groq:qwen/qwen3.8-27b", "groq:openai/gpt-oss-20b", "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b"], "names": {}},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True},
     "show": {"to_telegram": True},
     "ask": {"timeout": 600},
@@ -506,7 +507,7 @@ def retire_models(data: dict) -> bool:
     changed = False
     holders = [(models, k) for k in ("free_main", "free_fast", "free_checker", "premium", "vision", "speech_to_text", "local")]
     holders += [(models.get("routes") or {}, k) for k in (models.get("routes") or {})]
-    holders += [(data.get("live") or {}, k) for k in ("models", "text_models")]
+    holders += [(data.get("live") or {}, k) for k in ("models", "text_models", "head_models")]
     for d, k in holders:
         if k in d:
             v = fix(d[k])

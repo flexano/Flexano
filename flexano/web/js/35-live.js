@@ -2,6 +2,7 @@
 // ================================================================ LIVE-STEUERUNG
 let LV = { state: "aus", mode: "machen", log: [], question: null }, LVMODE = "machen", LVSPOKEN = 0, LVMICS = null, LVMODELS = [], LVPROBLEM = "";
 let LVASKED = "";  // schon ins Bild geholte Rückfrage
+let LVHEAD = [];  // Gratis-Modelle, die mitdenken (live_kopf.py) – leer, wenn das aus ist
 let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
@@ -15,10 +16,11 @@ async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
   const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvOptsTake(r); lvEvent(r);
 }
-function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVVOICE = !!r.voice; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
+function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVHEAD = r.head || []; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVVOICE = !!r.voice; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
 function lvOptsDraw() {
   const rows = [
-    ["brain", t("Wer denkt mit?"), LVLOCAL ? t("Alles bleibt auf diesem PC: Sprache, Knopfnamen, Bilder. Kein Limit.") : t("Was Flexano selbst nicht versteht, geht an deine KI-Anbieter. Das kann am Limit hängen."), [["lokal", t("Nur dieser PC")], ["cloud", t("KI im Internet darf helfen")]]],
+    ["brain", t("Wer denkt mit?"), LVOPTS.brain === "gratis" ? (LVHEAD.length ? t("Ein großes Gratis-Modell versteht dich viel besser. Ton und Bilder bleiben hier. Am Tageslimit übernimmt dieser PC.") : t("Dafür fehlt ein Key von Groq oder NVIDIA (Einstellungen → Modelle & API-Keys). Solange denkt nur dieser PC."))
+      : LVLOCAL ? t("Alles bleibt auf diesem PC: Sprache, Knopfnamen, Bilder. Kein Limit.") : t("Was Flexano selbst nicht versteht, geht an deine KI-Anbieter. Das kann am Limit hängen."), [["lokal", t("Nur dieser PC")], ["gratis", t("Gratis-KI, nur Text")], ["cloud", t("KI im Internet, auch Bilder")]]],
     ["mouse", t("Maus benutzen"), LVOPTS.mouse ? t("Du siehst, wie der Zeiger hinfährt und klickt.") : t("Der Zeiger bleibt stehen, Knöpfe werden direkt ausgelöst. Manche Programme können das nicht."), [[true, t("An")], [false, t("Aus")]]],
     ["mic_after", t("Mikrofon nach einem Auftrag"), "", [["an", t("Bleibt an")], ["aus", t("Geht aus")]]],
     ["mic_off_minutes", t("Mikrofon aus, wenn niemand spricht"), "", [[10, t("Nach 10 Min.")], [60, t("Nach 1 Stunde")], [0, t("Nie")]]],
@@ -28,6 +30,7 @@ function lvOptsDraw() {
 }
 async function lvOpt(k, v) {
   if (k === "brain" && v === "cloud" && !await fxConfirm(t("Dann dürfen Aufnahmen vom Mikrofon, Knopfnamen und Bilder vom Bildschirm an deine KI-Anbieter gehen."), { ok: t("Erlauben") })) return;
+  if (k === "brain" && v === "gratis" && LVOPTS.brain !== "gratis" && !await fxConfirm(t("Dann gehen an ein Gratis-Modell im Internet: was du sagst, das Gespräch und die Namen deiner Programme. Muss Flexano für deinen Auftrag nachsehen, auch der Text des vorderen Fensters oder was auf dem PC läuft (Docker, Akku, Speicher). Ton, Bilder, Passwörter und gesperrte Programme bleiben hier."), { ok: t("Erlauben") })) return;
   const r = await api("POST", "/api/live/opts", { [k]: v }); if (k === "mic_off_minutes" && S.settings?.voice) S.settings.voice.mic_off_minutes = v; lvOptsTake(r); lvDraw(); micUi();
 }
 function lvBlockDraw() {
@@ -75,8 +78,8 @@ function lvDraw() {
   LVASKED = q ? q.text : "";
   const u = LV.used || {}, sum = (u.in || 0) + (u.out || 0);
   $("lvInfo").textContent = [u.calls ? t("Dieser Auftrag: {a} Anfragen, {n} Tokens.", { a: u.calls, n: sum.toLocaleString(LOC) }) : "",
-    LVLOCAL ? t("Nichts davon verlässt diesen PC.") : "",
-    LVBRAIN ? t("Fragen beantwortet ein kleines Sprachmodell auf diesem PC. Bei Fakten irrt es sich öfter.") : "",
+    LVHEAD.length ? t("Mitdenken tut: {modell}. Dorthin geht nur Text.", { modell: prettyModel(LVHEAD[0]) }) : LVLOCAL ? t("Nichts davon verlässt diesen PC.") : "",
+    LVBRAIN && !LVHEAD.length ? t("Fragen beantwortet ein kleines Sprachmodell auf diesem PC. Bei Fakten irrt es sich öfter.") : "",
     LVTEXT.length ? t("Namen sichtbarer Knöpfe gehen an: {modell}.", { modell: prettyModel(LVTEXT[0]) }) : "",
     LVMODELS.length ? t("Nur wenn das nicht reicht, geht ein Bild an: {modell}. Flexano speichert es nicht.", { modell: prettyModel(LVMODELS[0]) }) : "",
     t("Vor Senden, Kaufen und Löschen wirst du gefragt.")].filter(Boolean).join(" ");

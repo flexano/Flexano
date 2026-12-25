@@ -16,7 +16,7 @@ from ..config import settings
 from ..server import HTTPException, Request, _t, app
 
 
-OPTS = {"brain": ("lokal", "cloud"), "mouse": (True, False), "mic_after": ("an", "aus"), "voice_wait": (0, 1, 3), "mic_off_minutes": (10, 60, 0)}
+OPTS = {"brain": ("lokal", "gratis", "cloud"), "mouse": (True, False), "mic_after": ("an", "aus"), "voice_wait": (0, 1, 3), "mic_off_minutes": (10, 60, 0)}
 
 
 def _on():
@@ -29,7 +29,7 @@ async def live_state():
     _on()
     s = live.get()
     return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
-            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "ear": hoeren.ready(), "brain": denken.ready(), "voice": bool(hoeren.piper_voice()),
+            "blocked": live_privat.entries(), "local": live.live_lokal.on(), "head": live.live_kopf.refs() if live.live_kopf.on() else [], "ear": hoeren.ready(), "brain": denken.ready(), "voice": bool(hoeren.piper_voice()),
             "opts": {k: settings.get(f"live.{k}") for k in ("brain", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
 
 

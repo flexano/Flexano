@@ -303,6 +303,55 @@ def listing(pid: int, title: str) -> dict:
     return {"ok": True, "token": LIST["token"], "items": out, "unnamed": unnamed, "partial": partial}
 
 
+def reading(pid: int, title: str, limit: int = 6000) -> dict:
+    """Sichtbarer Text des vorderen Fensters in Lesereihenfolge. Passwort-Felder und einzeilige Eingabefelder bleiben außen vor."""
+    frames = _frames(pid, title)
+    if not frames:
+        return {"ok": False}
+    out, size, seen, end, todo = [], 0, 0, time.time() + 2.0, [(frames[0], _rect(frames[0]))]
+    while todo and size < limit and seen < MAX_NODES * 2 and time.time() < end:
+        acc, clip = todo.pop()
+        seen += 1
+        role = _role(acc)
+        if seen > 1 and not _has(acc, Atspi.StateType.SHOWING):
+            continue
+        if role in PASSWORD_ROLES or role == Atspi.Role.ENTRY or role in TEXT_ROLES and _describe(acc)["password"]:
+            continue
+        if role in CLIPS:
+            clip = _cut(clip, _rect(acc))
+            if clip[2] <= 0 or clip[3] <= 0:
+                continue
+        if seen > 1:
+            r = _cut(_rect(acc), clip)
+            words = ""
+            if r[2] >= 2 and r[3] >= 2:
+                try:
+                    n = acc.get_character_count() if acc.get_text_iface() is not None else 0
+                    words = Atspi.Text.get_text(acc, 0, min(n, 2000)) if n > 0 else ""
+                except Exception:
+                    words = ""
+                try:
+                    words = words.replace("\ufffc", " ").strip() or ("" if role in TEXT_ROLES else (acc.get_name() or "").strip())
+                except Exception:
+                    words = ""
+            words = " ".join(words.split())
+            if words and not any(words in o for o in out[-6:]):
+                out.append(words[:2000])
+                size += len(words) + 1
+        try:
+            n = acc.get_child_count()
+        except Exception:
+            continue
+        for i in reversed(range(min(n, 300))):
+            try:
+                c = acc.get_child_at_index(i)
+            except Exception:
+                c = None
+            if c is not None:
+                todo.append((c, clip))
+    return {"ok": True, "text": "\n".join(out)[:limit]}
+
+
 def _hit(acc, x: int, y: int) -> bool:
     """Liegt an dieser Stelle wirklich dieses Element (oder etwas in ihm), nicht z. B. ein Hinweis darüber?"""
     top, chain = acc, []
@@ -385,6 +434,8 @@ def handle(req: dict) -> dict:
         return focus(pid, title)
     if op == "list":
         return listing(pid, title)
+    if op == "read":
+        return reading(pid, title)
     if op == "check":
         return check(int(req["token"]), int(req["i"]))
     if op == "press":

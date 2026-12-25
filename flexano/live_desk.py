@@ -357,6 +357,16 @@ class Desk:
             return {**got, "win": Win(h, _title(h), _program(h))} if got else None
         return None
 
+    def text(self) -> str:
+        """Sichtbarer Text des vorderen Fensters – leer, wenn das Programm ihn nicht hergibt. Unter Windows nur die Namen seiner Elemente."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.active()
+            got = self._ax().ask(timeout=4.0, op="read", pid=w.pid, title=w.title) if w.id and w.pid else None
+            return str((got or {}).get("text") or "")
+        got = self.controls()
+        return "\n".join(i["name"] for i in got["items"] if i["name"] and not i["password"])[:6000] if got else ""
+
     def control(self, listing: dict, i: int) -> dict | None:
         """Element i aus dieser Liste direkt vor dem Klick nochmal prüfen: gleicher Name, gleiche Art, sichtbar, nichts darüber.
         {"name", "role", "password", "x", "y"} – oder None, dann wird nicht geklickt."""
