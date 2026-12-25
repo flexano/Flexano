@@ -6,6 +6,9 @@
    nie Text vom Bildschirm. Eine Grammatik lässt nur diese Befehle zu.
 3. sound(): Gegencheck. Was sich nicht aus den Worten des Nutzers ergibt, wird verworfen, und das Modell muss etwas anderes wählen.
 
+Dazu context(): Bezug auf das Gespräch davor („Schließ ihn wieder“, „Und jetzt minus fünf“, „Nein, ich meinte den Kalender“) – mit festen Regeln aus dem,
+was Flexano wirklich zuletzt getan hat. Und mixed(): Ist nur ein Teil des Satzes klar, wird der gemacht und nach dem Rest gefragt.
+
 Heraus kommen Wünsche für live.Live._wish(). Dort gelten für alle Wege dieselben Schutzregeln."""
 from __future__ import annotations
 
@@ -70,7 +73,7 @@ RULES: list[tuple[list[str], str, dict]] = [
     ([r"desktop|schreibtisch"], "zeig\\w*|seh\\w*|geh\\w*|zum|alle|alles|weg|fenster", {"do": "desktop"}),
     ([r"alle|alles", r"fenster", r"weg|klein|runter|minimier\w*|zusammen"], "pack\\w*|räum\\w*|leg\\w*", {"do": "desktop"}),
     ([r"fenster", r"zu|zumachen|schließ\w*|weg|wegmachen|beende\w*"], "programm|brauch\\w*|nicht|mehr", {"do": "close", "target": ""}),
-    ([r"programm|app|anwendung|sache", r"zu|zumachen|schließ\w*|weg|beende\w*"], "brauch\\w*|nicht|mehr", {"do": "close", "target": ""}),
+    ([r"programm|app|anwendung|sache|ding", r"zu|zumachen|schließ\w*|weg|beende\w*"], "brauch\\w*|nicht|mehr", {"do": "close", "target": ""}),
     ([r"fenster", r"groß|größer|vergrößer\w*|maximier\w*|maximal|vollbild"], "zieh\\w*|wie|geht|möglich", {"do": "max"}),
     ([r"fenster", r"klein|kleiner|minimier\w*|unten|runter|ablegen|verkleiner\w*"], "pack\\w*|leg\\w*|weg|nach|ab", {"do": "min"}),
     # Seite
@@ -170,8 +173,8 @@ CLOSE = re.compile(r"\b(schließ\w*|zu|zumachen|beende\w*|weg|wegmachen|brauch\w
 
 def close(t: str) -> dict | None:
     """„Mach Firefox wieder zu“, „Das Terminal kann weg“ → Programm schließen. Nur, wenn sonst nichts im Satz steht."""
-    if not CLOSE.search(t):
-        return None
+    if not CLOSE.search(t) or re.search(r"\b(und|dann)\b|,\s", t, re.I):
+        return None  # mehrere Aufträge: „Schließen und dann Musik an“
     ws = [w for w in _words(t) if w not in GLUE and not re.fullmatch(r"schließ\w*|zumachen|beende\w*|weg|wegmachen|nicht|mehr|programm|fenster|app|bitte", w)]
     name = " ".join(ws)
     return {"do": "close", "target": name} if 0 < len(ws) <= 3 and live_apps.supported() and live_apps.find(name, strict=True) else None
@@ -179,6 +182,163 @@ def close(t: str) -> dict | None:
 
 AGAIN = re.compile(r"^\W*((und|noch|ja|bitte|ein|bisschen|stück|etwas|immer) )*(noch ?mal|noch ?(ein)?mal|weiter|mehr|nochmal bitte|nochmal das gleiche|das gleiche nochmal|noch weiter|noch mehr|noch ein(en?|s)?|genau so weiter|noch ein (stück|bisschen))( bitte| so)?\W*$", re.I)
 REPEAT = {"scroll", "volume", "light", "media"}
+
+
+# ------------------------------------------------------------------ Bezug auf das Gespräch davor
+IT = {"ihn", "ihm", "es", "sie"}
+THAT = IT | {"das", "den", "die", "dieses", "diesen", "diese", "ding"}
+NOT = {"nicht", "nein", "nee", "nö", "nie", "kein", "keinen", "falsch", "quatsch", "ohne", "lass"}
+# Bemerkungen neben dem Auftrag: „Super, danke. Jetzt …“, „…, dann wär's gut“
+COMMENT = NOT - {"kein", "keinen", "ohne", "nie", "lass"} | set("gut super danke dankeschön okay ok perfekt klasse toll prima passt wollte meinte das war wars wäre wärs wär ist es s so richtig genau schön fertig hm ah ach oh naja sorry "
+                                                               "entschuldigung mist ups alles klar vielen dank sehr cool stimmt ich dir ja jo doch dann reicht erstmal aber also mal halt bitte".split())
+
+
+def comment(part: str) -> bool:
+    ws = _words(part)
+    return bool(ws) and all(w in COMMENT for w in ws)
+
+
+def refer(part: str, app: str) -> dict | None:
+    """„Schließ ihn wieder“, „Zeig ihn mir“: gemeint ist das Programm, um das es gerade ging. Die Spracherkennung macht aus „schließ ihn“ gern „schließen“."""
+    ws = _words(part)
+    if not app or not 1 < len(ws) <= 12 or HANDSOFF.search(part):
+        return None
+    has, it, that = set(ws), bool(IT & set(ws)), bool(THAT & set(ws))
+    bare = not that and bool({"wieder", "nochmal", "mir"} & has) and any(re.fullmatch(r"(schließ|öffn|zeig|start|beend)en?", w) for w in ws)  # „schließen wieder“
+    if not (that or bare):
+        return None
+    third = next((i for i, w in enumerate(ws) if re.fullmatch(r"(schließ|öffne|zeig|mach|hol|starte|beende|bring|leg)t", w)), None)
+    if third is not None and any(w not in COMMENT for w in ws[:third]):
+        return None  # „Mein Bruder schließt ihn“ erzählt etwas
+
+    def only(verbs: str, extra: str = "") -> bool:
+        return any(re.fullmatch(verbs, w) for w in ws) and all(w in GLUE or w in THAT or (w in COMMENT and w not in NOT) or re.fullmatch(f"{verbs}|{extra}", w) for w in ws)
+    if "nicht" in has and "mehr" in has and only(r"brauch\w*", "nicht|mehr"):
+        return {"do": "close", "target": app}
+    if NOT & has:
+        return None
+    if only(r"schließ\w*|zumachen|beende\w*") or ("zu" in has and only(r"mach\w*|tu\w*")) or (it and (only(r"weg|wegmachen|wegtun", "tu\\w*") or ("aus" in has and only(r"mach\w*|schalt\w*")))):
+        return {"do": "close", "target": app}
+    if only(r"leg\w*", "weg|ab|runter|unten|nach|leiste"):
+        return {"do": "min", "target": app}
+    if it and only(r"groß|größer|maximier\w*|vergrößer\w*|vollbild", "ziehen?"):
+        return {"do": "max", "target": app}
+    if it and only(r"klein|kleiner|minimier\w*|unten|runter|ablegen|leiste", "leg\\w*|nach|weg|pack\\w*"):
+        return {"do": "min", "target": app}
+    if (it or bare) and (only(r"zeig\w*|hol\w*|bring\w*|sehen", "vorne|her|nach|rein|vor|zurück") or only(r"öffne\w*|start\w*|aufmachen") or ("auf" in has and only(r"mach\w*"))):
+        return {"do": "open", "target": app, "meant": True}
+    return None
+
+
+_MEANT = re.compile(r"\W*(?:(?:nein|nee|nö|ne|quatsch|falsch|halt|stopp|sorry|ach|also|doch|okay)\b[\s,.!]*)*(?:nicht (?:den |die |das |der )?[\w -]+?\s*(?:,|\bsondern\b)\s*(?:sondern |ich meinte? )?|ich (?:meinte?|wollte)\s+(?:doch |eigentlich |ja |aber )*)(?:(?:mach|öffne|nimm|starte|zeig)\s+)?(?:(?:mir|lieber|stattdessen|bitte|mal)\s+)*"
+                    r"(?:den |die |das |der )?(?P<b>[\w-]+(?: [\w-]+){0,2}?)(?: natürlich| gemeint| haben| öffnen| auf)?\W*", re.I)
+_ON = re.compile(r"\W*(?P<vor>(?:(?:und|okay|gut|jetzt|dann|nochmal|noch|das|ist|sind|wie|viel|wieviel|was|rechne|nimm|davon|ergebnis|dazu|ganze)\b[\s,]*)*)(?P<op>plus|minus|mal|weniger|geteilt durch|durch)\s+(?P<n>[\wäöüß,.]+?)(?:\s+(?:bitte|noch|jetzt))*\W*", re.I)
+
+
+def context(text: str, app: str = "", result: str = "", last: list | None = None) -> dict | None:
+    """Bezieht sich der ganze Satz auf das, was gerade war? app: zuletzt benutztes Programm, result: letztes Rechenergebnis, last: letzte Aufträge"""
+    if result and (m := _ON.fullmatch(re.sub(r"\bmal (?=(durch|geteilt|plus|minus)\b)", "", text, flags=re.I))):  # „Und jetzt minus fünf“ rechnet weiter
+        expr = f"{result} {m['op'].lower().replace('weniger', 'minus')} {m['n']}"
+        if got := live_fest.calc(expr):
+            return {"do": "calc", "text": got[0]}
+    if m := _MEANT.fullmatch(text):
+        old = last[-1] if last else None
+        do = "close" if isinstance(old, dict) and old["do"] == "close" else "open"
+        if got := program(m["b"]):
+            return {"do": do, **got}
+    return refer(text, app)
+
+
+# ------------------------------------------------------------------ Verhörte Programmnamen
+def klang(word: str) -> str:
+    """Kölner Phonetik: gleich klingende Wörter bekommen dieselbe Ziffernfolge („Cloud“, „Klaut“ und „Claude“ → 452)"""
+    w = re.sub(r"[^a-z]", "", word.lower().translate(str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "s", "é": "e", "è": "e"})))
+    out = ""
+    for i, c in enumerate(w):
+        a, b = w[i - 1] if i else "", w[i + 1] if i + 1 < len(w) else ""
+        if c in "aeijouy":
+            d = "0"
+        elif c == "b" or (c == "p" and b != "h"):
+            d = "1"
+        elif c in "dt":
+            d = "8" if b and b in "csz" else "2"
+        elif c in "fvwp":
+            d = "3"
+        elif c in "gkq":
+            d = "4"
+        elif c == "c":
+            d = ("4" if b and b in "ahkloqrux" else "8") if not i else "8" if a in "sz" else "4" if b and b in "ahkoqux" else "8"
+        elif c == "x":
+            d = "8" if a and a in "ckq" else "48"
+        else:
+            d = {"l": "5", "m": "6", "n": "6", "r": "7", "s": "8", "z": "8"}.get(c, "")
+        out += d
+    out = re.sub(r"(.)\1+", r"\1", out)
+    return out[:1] + out[1:].replace("0", "")
+
+
+_SOUNDS: dict = {"apps": None, "names": []}
+
+
+def _sounds() -> list[tuple[str, tuple[str, ...], live_apps.App]]:
+    """(Name, wie er klingt, Programm) – einmal ausgerechnet, bis sich die Programmliste ändert"""
+    pool = live_apps.apps()
+    if _SOUNDS["apps"] is not pool:
+        out = []
+        for a in pool:
+            ws = norm(a.name).split()
+            for x in {norm(a.name).replace(" ", ""), *(w for w in ws if len(w) >= 5 and (w == ws[0] or len(live_apps.find(w, strict=True)) == 1))}:
+                if len(x) >= 5 and x not in PLAIN:
+                    out.append((x, (klang(x), klang("s" + x)) if x.startswith("ch") else (klang(x),), a))  # „Schät“ ist „Chat“, „Krom“ ist „Chrome“
+        _SOUNDS.update(apps=pool, names=out)
+    return _SOUNDS["names"]
+
+
+def alike(name: str) -> str:
+    """Das installierte Programm, das genauso klingt. Im Zweifel leer. Heißen mehrere so („Dogger“: drei mit „Docker“), kommt dieses Wort zurück, dann fragt Flexano nach."""
+    import difflib
+    flat = norm(name).replace(" ", "")
+    if len(flat) < 4 or norm(name) in PLAIN or not live_apps.supported():
+        return ""
+    best: dict[str, tuple[float, str, str]] = {}
+    mine = klang(flat)
+    for x, codes, a in _sounds():
+        sound_ = max(1.0 if mine == c else difflib.SequenceMatcher(None, mine, c).ratio() for c in codes)
+        if sound_ < 0.85:
+            continue
+        letters = difflib.SequenceMatcher(None, flat, x).ratio()
+        if (sound_ == 1.0 and letters >= 0.5) or letters >= (0.6 if len(flat) > 7 else 0.72):
+            best[a.id] = max(best.get(a.id, (0.0, "", "")), (sound_ + letters, a.name, x))
+    top = sorted(best.values(), reverse=True)
+    near_ = [z for z in top if top[0][0] - z[0] <= 0.1]
+    if len(near_) == 1:
+        return near_[0][1]
+    return near_[0][2].capitalize() if near_ and len({z[2] for z in near_}) == 1 else ""
+
+
+_SIDE = r"(?:wieder|vielleicht|eventuell|halt|eben|endlich|mal|bitte|jetzt|für mich|für uns|mir|uns|dafür|stattdessen|auch|noch|nochmal|schnell|kurz|einfach|dann|danach|doch|gleich|den|die|das|der|dem|ein|eine|einen|mein|meine|meinen|programm|app)"
+
+
+def program(name: str) -> dict | None:
+    """„dafür Chrome“, „Cloud für mich“ → welches installierte Programm ist gemeint? heard: So klang es, gemeint ist wohl target."""
+    name = re.sub(rf"^(?:{_SIDE}\s+)+|(?:\s+{_SIDE})+$", "", name.strip(" ,.!?„“\"'"), flags=re.I)
+    if not name or len(name.split()) > 3 or norm(name) in PLAIN or not live_apps.supported():
+        return None
+    if live_apps.find(name, strict=True):
+        return {"target": name}
+    if site(name):
+        return None
+    a = alike(name)
+    return {"target": a, "meant": True, "heard": name} if a else None
+
+
+def start_or_close(part: str) -> dict | None:
+    """Öffnen oder schließen mit Beiwerk oder verhörtem Namen"""
+    m = re.fullmatch(r"(?:ich )?(?P<v>öffne|starte|schließe|beende|mach)n?\s+(?P<n>.+?)(?:\s+(?P<e>auf|zu))?", live_lokal.tidy(part), re.I)
+    if not m or (m["v"].lower() == "mach") != bool(m["e"]):
+        return None
+    got = program(m["n"])
+    return {"do": "close" if m["e"] == "zu" or m["v"].lower() in ("schließe", "beende") else "open", **got} if got else None
 
 
 # ------------------------------------------------------------------ 2. Sprachmodell
@@ -436,11 +596,15 @@ def sound(line: str, text: str) -> dict | None:
             return {"do": "open", "target": name}
         return {"do": "toggle", "target": name, "on": on == "an"} if _said(text, name) else None
     if head == "öffnen":
-        if site(rest):
+        if site(rest) and not (live_apps.supported() and any(norm(rest) == norm(n) for a in live_apps.apps() for n in a.names)):
             return {"do": "web", "text": site(rest), "target": rest}
         hits = live_apps.find(rest, strict=True) if live_apps.supported() else []
+        if not hits and _said(text, rest) and (got := program(rest)):
+            return {"do": "open", **got}
         if re.search(r"\b(erste|zweite|dritte|letzte|oberste)[nrs]?\b", text, re.I) and not any(_said(text, n) for n in _names(rest)):
             return None  # „Such … und öffne den ersten“ meint ein Ergebnis, kein Programm
+        if norm(rest) in live_apps.ALIAS and re.search(rf"\b{re.escape(low)}\s+(von|vom|an|für|aus|über|mit)\b", text, re.I):
+            return None  # „Öffne den Brief von Mama“ meint diesen Brief, nicht das Schreibprogramm
         named = {a.id for a in live_apps.apps() if any(n in _words(text) for x in a.names for n in {norm(x), norm(x).split(" ")[0]} if len(n) > 5 and n not in PLAIN)} if hits else set()
         if named and not named & {a.id for a in hits}:
             return None  # Er hat ein Programm genannt, und das Modell will ein anderes
@@ -451,11 +615,13 @@ def sound(line: str, text: str) -> dict | None:
         if low == "tab" or re.search(r"\btab\b", text, re.I):
             return dict(_KEY["tab zu"])
         if low in ("fenster", "programm", "das", "app"):
-            rest_ = [w for w in _words(text) if w not in GLUE and not re.fullmatch(r"schließ\w*|zumachen|beende\w*|weg\w*|nicht|mehr|programm|fenster|app|anwendung|sache|ding|fertig|damit|brauch\w*|kann\w*|tu\w*", w)]
+            rest_ = [w for w in _words(text) if w not in GLUE and not re.fullmatch(r"schließ\w*|zumachen|beende\w*|weg\w*|nicht|mehr|programm|fenster|app|anwendung|sache|ding|fertig|damit|brauch\w*|kann\w*|tu\w*", w) and not (w in COMMENT and w not in NOT)]
             if not rest_:
                 return {"do": "close", "target": ""}
             name = next((w for w in rest_ if live_apps.supported() and live_apps.find(w, strict=True)), "")  # nennt er ein Programm, ist das gemeint. Sonst lieber nichts schließen
             return {"do": "close", "target": name} if name else None
+        if _said(text, rest) and (got := program(rest)) and got.get("heard"):
+            return {"do": "close", **got}
         return {"do": "close", "target": rest} if live_apps.supported() and live_apps.find(rest, strict=True) and any(_said(text, n) for n in _names(rest)) else None
     if head == "fenster":
         return {"do": {"groß": "max", "klein": "min", "desktop": "desktop"}[low]}
@@ -518,8 +684,12 @@ def _names(name: str) -> list[str]:
 
 TO_OTHERS = re.compile(r"\W*(schatz|schatzi|liebling|mama|mami|papa|oma|opa|kinder|leute)\b", re.I)  # da ist jemand anderes gemeint
 # Damit macht Flexano nie etwas auf Zuruf, egal was das Sprachmodell daraus liest
-HANDSOFF = re.compile(r"\b(bestell(e|en|t)?|kauf(e|en|t)?|überweis(e|en|t)?|bezahl(e|en|t)?|installier(e|en|t)?|deinstallier(e|en|t)?|lösch(e|en|t)?|formatier(e|en|t)?|verschick(e|en|t)?|abschicken|absenden|kündig(e|en|t)?|anrufen)\b|\bruf\w* .*\ban\b"
+HANDSOFF = re.compile(r"\b(bestell(e|en|t)?|kauf(e|en|t)?|überweis(e|en|t)?|bezahl(e|en|t)?|installier(e|en|t)?|deinstallier(e|en|t)?|lösch(e|en|t)?|formatier(e|en|t)?|verschick(e|en|t)?|abschicken|absenden|(schick|send)(e|en|t)?\b.*\ban \w+|kündig(e|en|t)?|anrufen)\b|\bruf\w* .*\ban\b"
                       r"|\b(fahr|schalt|mach|starte)\w*\b.*\b(computer|laptop|rechner|pc|kiste|system)\b.*\b(aus|runter|herunter|neu)\b|\b(computer|laptop|rechner|pc)\b.*\b(ausschalten|ausmachen|herunterfahren|runterfahren|neustarten|neu starten)\b", re.I)
+
+
+# Nur dann glaubt Flexano dem Sprachmodell, dass es um etwas Heikles geht. Sonst hält es „Mach das Ding da weg“ für Löschen.
+TOUCHY = re.compile(r"lösch|entfern|kauf|bestell|schick|\bsend|\binstall|install|überweis|zahl|\bbuch|kündig|\bruf|anruf|telefonier|nachricht|bescheid|\bmail|ausschalt|runter|\baus\b|neu ?start|starte .*neu|\babo|spend|für immer|papierkorb|wegwerf|leer|format|lad\w*|druck|poste|teil", re.I)
 
 
 def joined(jobs: list) -> list:
@@ -543,6 +713,8 @@ def tell(jobs: list) -> str:
             out.append(j)
             continue
         do, what = j["do"], str(j.get("target") or j.get("text") or "")
+        if do == "offen":
+            continue
         out.append({"open": f"{what} öffnen", "close": f"{what or 'Fenster'} schließen", "max": "Fenster groß machen", "min": "Fenster ablegen", "desktop": "Schreibtisch zeigen", "web": f"im Internet: {what}",
                     "search": f"suchen: {what}", "input": f"eintippen: {what}", "field": f"eintippen: {j.get('text')}", "click": f"auf „{what}“ klicken", "show": f"„{what}“ zeigen",
                     "toggle": f"„{what}“ {'an' if j.get('on') else 'aus'}schalten", "key": named.get(j.get("keys"), "").replace("tab ", "Tab "), "calc": f"rechnen: {what}",
@@ -565,7 +737,7 @@ async def think(text: str) -> tuple[str, list[dict]]:
         if not lines:
             break
         if lines[0] in ("frage", "heikel", "unklar"):
-            return lines[0], []
+            return ("unklar" if lines[0] == "heikel" and not TOUCHY.search(text) else lines[0]), []
         got = [sound(z, text) for z in lines]
         if all(got):
             return "tun", joined(got)
@@ -608,7 +780,7 @@ def sure(part: str) -> dict | None:
         return None  # „Wo ist Speichern?“ meint einen Knopf, „Wo ist der nächste Bäcker?“ nicht: Das unterscheidet das Sprachmodell
     if not _VERB.match(first.strip(",.")) or re.match(r"\w+t$", first.strip(",.")):  # „Mein Bruder schreibt morgen …“ ist kein Diktat
         return None
-    if re.search(r"^schreibe? \w+ dass\b", t, re.I):  # eine Nachricht an jemanden, kein Diktat
+    if re.search(r"^schreibe? \w+ dass\b|^(schick|send)\w* .*\ban \w+", t, re.I):  # eine Nachricht an jemanden, kein Diktat
         return None
     return w
 
@@ -626,44 +798,111 @@ def smooth(text: str) -> str:
     """Die Spracherkennung setzt Kommas („Finde raus, wie groß …“), der Befehl geht aber weiter. Und „im Internet schauen, was …“ heißt suchen."""
     if re.match(r"\W*(schreib|tipp|gib|trag)", text, re.I):
         return text  # Diktiertes behält seine Kommas
+    if m := re.fullmatch(r"\W*(?:(?:es |das )?(?:wäre?|wär's)\b[\w ]{0,20}|ich (?:will|möchte|hätte gerne?|würde mich freuen)),? (?:wenn|dass) du (?:mir |uns |mal |bitte |kurz )*(.+?) (aufmachst|öffnest|startest|anmachst|zumachst|schließt|beendest)\W*", text, re.I):
+        return f"{'schließe' if m[2].lower() in ('zumachst', 'schließt', 'beendest') else 'öffne'} {m[1]}"
     t = re.sub(r",\s+(?=(wie|was|wer|wen|wem|wo|wann|warum|wieso|welche\w*|ob|dass)\b)", " ", text)
     m = re.fullmatch(r"\W*(?:kannst|könntest|würdest) du (?:mal |bitte |kurz |mir )*(?:im|in|bei) (?:internet|netz|web|google) (?:mal )?(?:schauen|gucken|nachschauen|nachgucken|nachsehen|suchen|rausfinden) (.+)", t, re.I)
     return f"such im internet nach {m.group(1)}" if m else t
 
 
-def patterns(text: str, fixed) -> list | None:
+def _topic(job, fixed, app: str) -> str:
+    """Worum es nach diesem Schritt geht: „Öffne den Rechner, … und schließ ihn wieder“"""
+    if isinstance(job, str):
+        return next((str(a["app"]) for a in reversed(fixed(job) or []) if a["a"] == "open"), app)
+    return str(job["target"]) if job["do"] in ("open", "close") and job.get("target") else app
+
+
+def piece(part: str, fixed, odd: bool = False, app: str = "") -> dict | str | None:
+    """Ein Satzteil ohne Sprachmodell"""
+    if got := refer(part, app) or quick(part) or close(part):
+        return got
+    if not HANDSOFF.search(part) and (steps := fixed(part)):
+        return part if not odd or steps[0]["a"] == "open" else None
+    return None if odd else sure(part) or start_or_close(part)
+
+
+def patterns(text: str, fixed, app: str = "", result: str = "", last: list | None = None) -> list | None:
     """Ohne Sprachmodell: jeder Teil des Satzes muss eindeutig sein. fixed(teil) → Schritte fester Befehle oder None"""
     text = smooth(text)
+    if got := context(text, app, result, last):
+        return [got]
     if got := quick(text) or close(text) or near(text):
         return [got]
     jobs: list = []
     odd = aside(text) or bool(re.search(r"\b(ein|einen|der|den|paar|gute[nr]?) tipps?\b", text, re.I))
     for part in live_lokal.split(live_lokal.tidy(text)):
-        got = quick(part) or close(part)
-        if not got and not HANDSOFF.search(part) and (steps := fixed(part)):
-            got = part if not odd or steps[0]["a"] == "open" else None  # type: ignore[assignment]
-        got = got or (None if odd else sure(part))
-        if not got:
+        if comment(part) and not quick(part):
+            if jobs and NOT & set(_words(part)):
+                return None  # „Öffne Firefox, nein, doch nicht“
+            continue
+        if not (got := piece(part, fixed, odd, app)):
             return None
         jobs.append(got)
+        app = _topic(got, fixed, app)
     return joined(jobs) or None
 
 
-async def understand(text: str, fixed, last: list | None = None) -> tuple[str, list]:
-    """Was will der Nutzer? („tun“, Aufträge) · („frage“, []) · („heikel“, []) · („unklar“, []) · ("", []): kein Sprachmodell da, dann gelten nur die Muster."""
+HARMLESS = {"open", "close", "volume", "light", "media", "scroll", "max", "min", "desktop", "calc", "search", "web"}
+
+
+async def mixed(text: str, fixed, app: str = "") -> tuple[str, list] | None:
+    """Ein Teil des Satzes ist klar, ein anderer nicht: Den unklaren liest das Sprachmodell für sich. Bleibt er unklar, macht Flexano das Klare davor
+    und fragt nach dem Rest – aber nur, wenn das Klare harmlos ist. None: Der Satz gehört als Ganzes gelesen."""
+    if HANDSOFF.search(text) or TO_OTHERS.match(text) or FOREIGN.search(text) or aside(text) or re.match(r"\W*(schreib|tipp|gib|trag)", live_lokal.tidy(text), re.I):
+        return None
+    parts = [p for p in live_lokal.split(live_lokal.tidy(text)) if not comment(p)]
+    if not 2 <= len(parts) <= 5 or any(NOT & set(_words(p)) for p in parts):
+        return None
+    clear = []
+    for p in parts:
+        clear.append(got := piece(p, fixed, False, app))
+        app = _topic(got, fixed, app) if got else app
+    if not any(clear) or any(norm(_topic(g, fixed, "")) in PLAIN for g in clear if g):
+        return None  # „Öffne bitte das Fenster, hier ist es stickig“
+    jobs: list = []
+    for i, (p, got) in enumerate(zip(parts, clear)):
+        if got:
+            jobs.append(got)
+            continue
+        kind, more = await think(p)
+        if kind == "heikel":
+            return kind, []
+        if kind == "tun":
+            jobs += more
+            continue
+        if not i or not all(isinstance(j, dict) and j["do"] in HARMLESS or isinstance(j, str) and all(a["a"] in ("open", "say", "scroll") for a in fixed(j) or [{"a": ""}]) for j in jobs):
+            return None
+        return "tun", [*joined(jobs), {"do": "offen", "text": p}]
+    return "tun", joined(jobs)
+
+
+# Es geht um Flexano selbst. Darauf antwortet live.Live._about_me() mit dem, was wirklich war – das kleine Modell erfindet da etwas.
+DONE = re.compile(r"\bwas (hast|machst|tust) du\b.*\b(gemacht|getan|gerade|eben|da)\b", re.I)
+BLAME = re.compile(r"\bdu (verstehst|kapierst|checkst|hörst|raffst) (mich |es |das |mir )?(\w+ )?(nicht|nie|nix|nichts|kein\w*)\b|\b(verstehst|kapierst|checkst|raffst) du (mich |es |das )?(\w+ )?(nicht|nie|nix|nichts)\b|\bdu bist (\w+ ){0,3}(dumm|doof|blöd|dämlich|unfähig|schlecht)\b"
+                   r"|\b(warum|wieso|weshalb) (machst|hast|tust|öffnest|verstehst) du\b.*\b(nicht|nichts|nix)\b|\bdas (ist|war) (\w+ ){0,2}(dumm|doof|blöd|dämlich|falsch|mist|quatsch)\b", re.I)
+
+
+async def understand(text: str, fixed, last: list | None = None, app: str = "", result: str = "") -> tuple[str, list]:
+    """Was will der Nutzer? last, app, result: worum es zuletzt ging (siehe context). („tun“, Aufträge), der letzte kann {"do": "offen"} sein: nicht verstanden · („frage“, []) · („heikel“, []) · („unklar“, []) · ("", []): kein Sprachmodell da, dann gelten nur die Muster."""
     text = smooth(text)
     if last and AGAIN.match(text) and all(isinstance(j, dict) and j["do"] in REPEAT for j in last):
         return "tun", [dict(j) for j in last]
+    if got := context(text, app, result, last):
+        return "tun", [got]
+    if DONE.search(text) or (BLAME.search(text) and not patterns(text, fixed, app)):
+        return "frage", []
     ask = denken.ready() and live_lokal.on()
-    if not (jobs := patterns(text, fixed)) or (denken.is_talk(text) and not live_fest.parse(text) and not re.match(r"\W*(wo|zeig)\b", text, re.I)):
+    if not (jobs := patterns(text, fixed, app)) or (denken.is_talk(text) and not live_fest.parse(text) and not re.match(r"\W*(wo|zeig)\b", text, re.I)):
         if chatty(text):
             return "frage", []
         if not ask:
             return "", []
+        if mix := await mixed(text, fixed, app):
+            return mix
         kind, got = await think(text)
-        if re.match(r"\W*(wo|zeig)\b", text, re.I) and (kind in ("frage", "unklar") or kind == "tun" and got[0]["do"] == "click") and (w := live_lokal.wish(live_lokal.tidy(text))) and w["do"] == "show":
+        if re.match(r"\W*(wo|zeig)\b", text, re.I) and (kind in ("frage", "unklar") or kind == "tun" and got[0]["do"] == "click") and (w := live_lokal.wish(live_lokal.tidy(text))) and w["do"] == "show" and not IT & set(_words(str(w["target"]))):
             return "tun", [w]  # erst auf dem Bildschirm nachsehen. Gibt es das dort nicht, wird die Frage beantwortet
-        if kind == "unklar" and (w := live_lokal.wish(t := live_lokal.tidy(text))) and w["do"] in ("click", "toggle", "show") and live_lokal.START.match(t) and not aside(text) and len(t.split()) <= 5 and not re.search(r"\bund\b", t):
+        if kind == "unklar" and (w := live_lokal.wish(t := live_lokal.tidy(text))) and w["do"] in ("click", "toggle", "show") and live_lokal.START.match(t) and not aside(text) and not re.match(r"\W*(wir|er|sie|der|die|das|ihr|mein\w*)\b", text, re.I) and not IT & set(_words(str(w["target"]))) and len(t.split()) <= 5 and not re.search(r"\bund\b", t):
             return "tun", [w]  # „Geh auf Einstellungen“: Vielleicht heißt hier ein Knopf so. Gibt es ihn nicht, sagt Flexano das
         return kind, got
     return "tun", jobs

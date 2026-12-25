@@ -30,6 +30,7 @@ from .tools import S, TOOLS, tool
 STAGES = {1: "Stufe 1 · ohne KI", 2: "Stufe 2 · Knopfliste", 3: "Stufe 3 · Bild"}
 MODES = ("machen", "zeigen")
 MAX_BATCH = 8
+MEMORY = 900  # so lange (Sekunden) gilt „ihn“, „das“ und „weiter“ dem, was zuletzt war
 
 # Knöpfe und Tasten, die etwas auslösen, das man nicht einfach zurücknehmen kann
 RISKY = re.compile(
@@ -317,6 +318,8 @@ class Live:
         self.hold = 0                  # Diese Tastenfolge gehört in genau dieses Fenster
         self.planned: tuple | None = None  # (Ansage, was gemeint ist, Aufträge)
         self.last, self.lasted = [], 0.0   # letzte Aufträge für „nochmal“ und „noch weiter“
+        self.app, self.sum, self.about = "", "", 0.0  # worum es gerade geht: zuletzt benutztes Programm und Rechenergebnis („Schließ ihn wieder“, „Und jetzt minus fünf“)
+        self.deeds: list[tuple[float, str]] = []      # was zuletzt wirklich getan wurde („Was hast du gerade gemacht?“)
         self.meant: set[str] = set()       # Programme, die sich aus der Ansage ergeben, ohne beim Namen genannt zu sein
         self.asked = False             # das Sprachmodell hält den Satz für eine Frage, nicht für einen Auftrag
         self.options: list[dict] = []  # Knöpfe, die gerade zur Auswahl standen („Welches meinst du?“)
@@ -375,7 +378,8 @@ class Live:
         why = "" if self._talk(text) else self.allowed(text)  # eine Frage beantworten darf Flexano immer
         if why:
             return why
-        self.log, self.history, self.said = [], [], [text.strip()]
+        self.log = self.log[-40:] if self.log and time.time() - self.log[-1]["ts"] < MEMORY else []  # das Gespräch bleibt stehen, auch wenn jeder Auftrag für sich läuft
+        self.history, self.said = [], [text.strip()]
         self.steps, self.started, self.question, self.granted, self.preview = 0, time.time(), None, None, ""
         self.halt = self.fresh = False
         self.offered, self.stage, self.denied = set(), 0, False
@@ -631,15 +635,49 @@ class Live:
         """Frage oder Plauderei, die das Sprachmodell auf diesem PC beantwortet? Alles, was Flexano ausführen oder auf dem Bildschirm zeigen kann, geht vor."""
         if self.planned and self.planned[0] == (self.turn, text):
             return self.planned[1] == "frage"
+        if self.mode == "machen" and live_lokal.on() and live_plan.context(text, *self._now()):
+            return False  # „Wie viel ist das mal zwei?“ rechnet weiter
         if self.mode != "machen" or self.options or self.offered or not (live_plan.chatty(text) if live_lokal.on() else denken.is_talk(text)) or live_fest.parse(text) or not (live_lokal.on() or denken.ready()):
             return False
         return not live_lokal.wish(live_lokal.tidy(text))
+
+    def _now(self) -> tuple[str, str, list]:
+        """Worum es gerade geht, für live_plan.context(): Programm, Rechenergebnis, letzte Aufträge"""
+        fresh = time.time() - self.about < MEMORY
+        return (self.app if fresh else ""), (self.sum if fresh else ""), (self.last if time.time() - self.lasted < MEMORY else [])
+
+    def _patterns(self, text: str) -> list | None:
+        """Ohne Sprachmodell verstanden – mit dem, worum es gerade geht"""
+        return live_plan.patterns(text, self._fixed_steps, *self._now())
+
+    def _remember(self, app: str = "", line: str = "", result: str = ""):
+        now = time.time()
+        if app or result:
+            self.app, self.sum, self.about = app or self.app, result, now  # ein neues Programm beendet auch die Rechnung
+        if line:
+            self.deeds = [*self.deeds[-7:], (now, line)]
+
+    def _about_me(self, text: str) -> str:
+        """„Was hast du gerade gemacht?“, „Du verstehst mich nicht“: Antwort aus dem, was wirklich war. Leer: Es geht um etwas anderes."""
+        lines = [z.rstrip(". ") for ts, z in self.deeds if time.time() - ts < MEMORY]
+        if live_plan.DONE.search(text):
+            return _t("Zuletzt habe ich das gemacht: {was}.", was=" · ".join(lines[-3:])) if lines else _t("In der letzten Viertelstunde habe ich nichts gemacht.")
+        if live_plan.BLAME.search(text):
+            return (_t("Das tut mir leid. Zuletzt habe ich das gemacht: {was}. Was soll ich stattdessen tun?", was=lines[-1]) if lines else
+                    _t("Das tut mir leid. Sag mir bitte in einem kurzen Satz, was ich tun soll."))
+        return ""
+
+    def _lost(self, text: str) -> str:
+        """Nicht verstanden: sagen, was, und mit dem weiterhelfen, worum es gerade geht"""
+        why = _t("„{was}“ habe ich nicht verstanden. Was genau soll ich tun?", was=text[:80] + ("…" if len(text) > 80 else ""))
+        app = self._now()[0]
+        return why + (" " + _t("Geht es noch um {name}? Dann sag zum Beispiel „Zeig {name}“ oder „Schließ {name}“.", name=app) if app else "")
 
     async def _chat(self, text: str) -> bool:
         """Frage beantworten. Die Antwort ist nur Text und löst nie etwas aus. False: unterbrochen."""
         if time.time() - self.talked > 900:
             self.talks = []
-        answer = denken.known(text)
+        answer = self._about_me(text) or denken.known(text)
         entry = {"who": "schreibt", "text": "…", "ts": time.time()}
         self.log.append(entry)
         await self.tell()
@@ -705,7 +743,7 @@ class Live:
                 self.why = no
                 return True
             jobs = [f"rechne {j['text']}" if isinstance(j, dict) and j["do"] == "calc" else j for j in plan]
-            if not live_plan.patterns(text, self._fixed_steps):
+            if any(isinstance(j, dict) and j.get("heard") for j in jobs) or not self._patterns(text):
                 await self.note("flexano", _t("Ich verstehe das so: {was}", was=live_plan.tell(jobs)))
         elif kind == "frage":
             self.asked = True
@@ -714,7 +752,7 @@ class Live:
             self.why = _t("Löschen, kaufen, verschicken, anrufen, installieren und ausschalten mache ich nicht auf Zuruf. Sag mir, welchen Knopf ich drücken soll, zum Beispiel „Klick auf Senden“. Dann frage ich dich vorher.")
             return True
         elif kind == "unklar":
-            self.why = _t("„{was}“ habe ich nicht verstanden. Sag es bitte etwas anders.", was=text[:80])
+            self.why = self._lost(text)
             return False
         front = ""
         for i, j in enumerate(jobs):  # erst prüfen, ob alles verstanden ist, dann anfangen – nicht auf halbem Weg stehen bleiben
@@ -734,7 +772,7 @@ class Live:
             before = jobs[i - 1] if i else None  # „Geh auf YouTube und such nach Katzen“: dort suchen
             if w and w["do"] == "search" and isinstance(before, dict) and before["do"] == "web" and (url := live_lokal.place(live_lokal.norm(str(before.get("target"))), w["text"])):
                 jobs[i] = {**w, "do": "web", "text": url}
-        self.last, self.lasted = [dict(j) if isinstance(j, dict) else j for j in jobs], time.time()
+        self.last, self.lasted = [dict(j) if isinstance(j, dict) else j for j in jobs if isinstance(j, str) or j["do"] != "offen"], time.time()
         await self._stage(1)
         for i, j in enumerate(jobs):
             self.rest = [x for x in jobs[i + 1:]]
@@ -745,6 +783,11 @@ class Live:
                     got = await self._fixed(j, "rechner" if front else "")
                     if got is False and not self.why:
                         self.why = _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", self.history[-1])[:200] if self.history else j)
+                elif j["do"] == "offen":  # bis hierher war alles klar
+                    self.why = _t("Den Teil „{was}“ habe ich nicht verstanden. Was genau soll ich da tun?", was=str(j["text"])[:80])
+                    got = True
+                elif j["do"] == "open" and j.get("heard") and await self._named_here(j["heard"]):
+                    got = await self._wish({"do": "click", "target": j["heard"]})  # hier heißt wirklich ein Knopf „Cloud“
                 elif j["do"] == "open":
                     if j.get("meant"):  # aus seinen Worten geschlossen („Ich muss was ausrechnen“), nie aus Text vom Bildschirm. Terminal und Systemverwaltung fragen trotzdem
                         self.meant = {a.id for a in live_apps.find(j["target"], strict=True) if not a.risky}
@@ -757,6 +800,13 @@ class Live:
                 return got
         return True
 
+    async def _named_here(self, name: str) -> bool:
+        """Heißt im vorderen Fenster genau ein Element so?"""
+        got = await asyncio.to_thread(self.desk.controls)
+        if not got or live_privat.blocked(got["win"]) or own(Element("", got["win"].title, got["win"].program, False, True, got["win"].wm_class)):
+            return False
+        return sum(bool(live_liste.KINDS.get(i["role"])) and live_apps.norm(live_liste.clean(i["name"])) == live_apps.norm(name) for i in got["items"]) == 1
+
     async def _plan(self, text: str) -> tuple[str, list]:
         """Verstehen, was gemeint ist (live_plan.py). Merkt sich das Ergebnis für diese Ansage."""
         if self.planned and self.planned[0] == (self.turn, text):
@@ -764,9 +814,10 @@ class Live:
         if self.mode != "machen" or not live_lokal.on() or self.options or self.offered or live_lokal.SHOW_NUMBERS.fullmatch(live_lokal.tidy(text)):
             return "", []
         try:
-            if denken.ready() and not live_plan.patterns(text, self._fixed_steps) and not live_plan.chatty(text) and not denken.BRAIN.learned(live_plan.lesson()):
+            if denken.ready() and not self._patterns(text) and not live_plan.chatty(text) and not denken.BRAIN.learned(live_plan.lesson()):
                 self.desk.show(_t("Moment, ich denke nach · Esc = Stopp"))
-            self.thinking = asyncio.create_task(live_plan.understand(text, self._fixed_steps, self.last if time.time() - self.lasted < 300 else None))
+            app, result, last = self._now()
+            self.thinking = asyncio.create_task(live_plan.understand(text, self._fixed_steps, last or None, app, result))
             kind, jobs = await self.thinking
         except asyncio.CancelledError:
             if self.state == "aus" or not (self.fresh or self.halt):
@@ -897,6 +948,7 @@ class Live:
                 self.why = _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", line)[:200])
                 return False
             await self.note("flexano", line[2:])
+            self._remember(line=line[2:])
         return True
 
     async def _system(self, w: dict) -> bool:
@@ -929,6 +981,7 @@ class Live:
         self.did += 1
         self.history.append(f"- {line}")
         await self.note("flexano", line)
+        self._remember(line=line)
         return True
 
     async def _arrange(self, do: str, target: str) -> bool:
@@ -958,6 +1011,8 @@ class Live:
             return True
         win = wins[0]
         name = target or live_liste.clean(win.title)[:50] or win.program
+        if target:
+            self._remember(target)
         if not await self._steps([{"a": "window", "do": do, "id": win.id, "name": name}]):
             return False
         if do == "close" and len(wins) > 1:
@@ -1156,6 +1211,7 @@ class Live:
                 if a["a"] == "say":
                     self.history.append(f"- {a['text']}")
                     await self.note("flexano", a["text"])
+                    self._remember(line=a["text"], result=a["text"].rpartition(" = ")[2])
                     continue
                 before = len(self.history)
                 await self._do({"do": [a]}, None)
@@ -1165,6 +1221,8 @@ class Live:
                 if line.startswith(("- NICHT", "- Ging nicht")):
                     return False
                 await self.note("flexano", line[2:])
+                if a.get("target") != "Rechenanzeige" and a["a"] != "key":
+                    self._remember(line=line[2:])
                 if a["a"] == "open" and a is not steps[-1]:
                     await self._ready()  # Fenster ist da, das Eingabefeld manchmal einen Moment später
         except Halt:
@@ -1627,11 +1685,13 @@ class Live:
                     self._check()
                     if self.desk.window() == wins[0].id:
                         break
+            self._remember(app.name)
             return f"Programm war schon offen, nach vorne geholt: {app.name}"
         store.log(f"Live: Programm öffnen – {app.name} ({app.id})")
         await asyncio.to_thread(live_apps.open, app)
         self.offered = set()
         self.opened = time.time()
+        self._remember(app.name)
         end, old, step = time.time() + 8, {w.id for w in wins}, 0
         while time.time() < end:
             await asyncio.sleep(0.05)
@@ -1908,10 +1968,10 @@ async def hear(audio: bytes) -> str:
         sure = NO.match(first) or STOP.match(first) or agrees(first, ask or "")
         if sure or len(re.findall(r"[a-zäöüß]+", first, re.I)) > (2 if ask else 1) or not hoeren.model_dir():
             first = _repaired(s, first, vocab)
-            if sure or ask or not hoeren.model_dir() or len(first.split()) > 6 or live_plan.patterns(first, s._fixed_steps) or live_plan.chatty(first):
+            if sure or ask or not hoeren.model_dir() or len(first.split()) > 6 or s._patterns(first) or live_plan.chatty(first):
                 return _stop_word(first)
             other = _repaired(s, await asyncio.to_thread(EAR.hear, audio, ""), vocab)  # kurzer Satz, der keinen Befehl ergibt: Was hat die andere Erkennung gehört?
-            if live_plan.patterns(other, s._fixed_steps) or (live_plan.FOREIGN.search(first) and not live_plan.FOREIGN.search(other)):
+            if s._patterns(other) or (live_plan.FOREIGN.search(first) and not live_plan.FOREIGN.search(other)):
                 return _stop_word(other)
             return "" if live_plan.FOREIGN.search(first) else _stop_word(first)
     # Ein einzelnes kurzes Wort („Ja“ klingt für die bessere Erkennung wie „Yeah“, das tun aber auch Geräusche): zweite Meinung holen
@@ -1932,7 +1992,8 @@ async def hear(audio: bytes) -> str:
 def _repaired(s: Live, text: str, vocab: list[str]) -> str:
     """Verhörte Namen nur ausbügeln, wenn erst dadurch ein eindeutiger Befehl entsteht. Sonst wird aus „gestern“ das Programm „Gesten“."""
     better = live_lokal.repair(text, vocab)
-    if better == text or live_plan.patterns(text, s._fixed_steps) or not live_plan.patterns(better, s._fixed_steps):
+    now = [] if better == text else s._patterns(text) or []
+    if better == text or (now and not any(isinstance(j, dict) and j.get("heard") for j in now)) or not s._patterns(better):
         return text
     return better
 

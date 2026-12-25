@@ -20,7 +20,7 @@ SITES = {"youtube": "youtube.com", "google": "google.com", "wikipedia": "de.wiki
 VERBS = ["gib", "google", "öffne", "klick", "klicke", "drück", "drücke", "scroll", "scrolle", "schalte", "mach", "wechsle", "tippe", "schreibe", "rechne", "starte", "suche", "schließe",
          "minimiere", "wähle", "aktiviere", "deaktiviere", "speichern", "kopiere", "geh auf", "gehe"]
 SLANG = r"alter|alta|alda|digg[ae]r?|bruder|bro|brudi|mann|man|mensch|junge|ey+|boah+|jo|komm( schon)?|los|hör mal|pass auf|endlich|schnell|kurz|einmal|einfach|doch|halt|eben|flexano"
-FILLERS = re.compile(rf"^(ähm?|öhm?|hm+|also|so|ok|okay|ja|nein|hey|hallo|und|na|gut|genau|ich (möchte|will|wollte|brauche?|hätte gerne?)|du (sollst|musst|kannst)|dass du|jetzt|{SLANG})[\s,.!]+", re.I)
+FILLERS = re.compile(rf"^(ähm?|öhm?|hm+|also|so|ok|okay|ja|nein|hey|hallo|und|na|gut|genau|ich (möchte|will|wollte|brauche?|bräuchte?|hätte gerne?)|du (sollst|musst|kannst)|dass du|jetzt|{SLANG})[\s,.!]+", re.I)
 TRAILING = re.compile(r"[\s,]+(alter|alta|digg[ae]r?|bruder|bro|mann|man|ey|endlich|danke|okay|ja)$", re.I)
 # So spricht man, und so hört es die Spracherkennung: „öffnet“, „öffnen Sie“, „klickt“ … meinen alle dasselbe
 FORMS = {f: base for base, forms in {

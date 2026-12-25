@@ -29,6 +29,10 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   Limit. Passt mehreres, fragt es nach; passt nichts, sagt es das. „Zeig Nummern“ beschriftet alles Klickbare, danach reicht „Klick 7“.
   Wer mag, erlaubt zusätzlich KI-Anbieter (Stufe 2 und 3). Sprache ohne Internet braucht faster-whisper samt Modell auf dem PC
 - **Versteht, was du meinst:** Das Sprachmodell auf dem PC liest den ganzen Satz und wählt aus allen Handlungen, statt nur feste Sätze zu kennen. „Ich muss was ausrechnen“ öffnet den Taschenrechner. Es bekommt nur, was du sagst, nie Text vom Bildschirm
+- **Merkt sich, worum es geht:** „Schließ ihn wieder“, „Zeig ihn mir und dann rechne 8 plus 3“, „Und jetzt minus fünf“ oder „Nein, ich meinte Chrome“ beziehen sich auf das, was gerade war (eine Viertelstunde lang). Auch der Gesprächsverlauf bleibt stehen
+- **Macht, was klar ist, und fragt nach dem Rest:** Bisher scheiterte an einem unklaren Halbsatz der ganze Auftrag. Bei Klicks und Eingaben gilt weiter: ganz oder gar nicht
+- **Verhörte Programmnamen:** „Öffne Cloud“ öffnet Claude, wenn kein Programm und kein sichtbarer Knopf so heißt. Flexano sagt dazu, wie es dich verstanden hat. Terminal und Systemverwaltung öffnet es nach dem Klang nur per Knopf
+- **Ehrliche Antworten über sich selbst:** „Was hast du gerade gemacht?“ beantwortet Flexano aus dem, was wirklich passiert ist, nicht mit dem Sprachmodell
 - **Mehr Handlungen:** Lautstärke, Helligkeit, Musik und Video, Fenster schließen, vergrößern und ablegen, Schreibtisch zeigen, „noch weiter“
 - **Nichts Heikles auf Zuruf:** Löschen, kaufen, verschicken, anrufen, installieren und ausschalten macht Flexano nicht aus einem Satz heraus
 - **Fensterbefehle kommen an:** Unter Linux ging das Nach-vorne-Holen und Minimieren manchmal verloren
