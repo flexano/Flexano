@@ -3486,5 +3486,8 @@
  "Im Internet öffnen: {was}": "Open online: {was}",
  "Gratis-KI denkt mit": "Free AI thinking along",
  "Die Gratis-KI antwortet gerade nicht mehr. Sag es bitte gleich nochmal.": "The free AI has stopped answering. Please say it again in a moment.",
- "Tut mir leid. Was soll ich stattdessen tun?": "Sorry. What should I do instead?"
+ "Tut mir leid. Was soll ich stattdessen tun?": "Sorry. What should I do instead?",
+ "Dort steht etwas anderes als das, was ich zuletzt getippt habe. Markier bitte, was weg soll.": "There is something other than what I last typed. Please select what should go.",
+ "Das zuletzt Getippte in „{name}“ löschen": "Delete what was last typed in “{name}”",
+ "Es hat sich ein anderes Fenster davorgeschoben, deshalb habe ich aufgehört.": "Another window came to the front, so I stopped."
 }

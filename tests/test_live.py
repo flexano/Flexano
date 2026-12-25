@@ -31,6 +31,8 @@ class FakeDesk:
     def windows(self): return []
     def popups(self): return []
     def controls(self): return None
+    def holds(self, *texts): return None
+    def mine(self, text): return "", False, False
     def bars(self): return []
     def to_front(self, h): self.win = h
     def minimize(self, h): self.done.append(("min", h))

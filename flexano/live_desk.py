@@ -367,6 +367,24 @@ class Desk:
         got = self.controls()
         return "\n".join(i["name"] for i in got["items"] if i["name"] and not i["password"])[:6000] if got else ""
 
+    def holds(self, *texts: str) -> bool | None:
+        """Steht im aktiven Feld wirklich einer dieser eben getippten Texte? None: nicht festzustellen."""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.active()
+            got = self._ax().ask(timeout=3.0, op="holds", pid=w.pid, title=w.title, texts=list(texts)) if w.id and w.pid else None
+            return bool(got.get("right")) if got else None
+        return None
+
+    def mine(self, text: str) -> tuple[str, bool, bool]:
+        """Steht im aktiven Feld noch, was Flexano dort getippt hat? („all“, „part“ = jetzt markiert, „empty“, „other“ oder leer = nicht festzustellen; einzeilig? steht direkt vor der Schreibmarke ein Zeichen, das kein Leerzeichen ist?)"""
+        if osapi.IS_LINUX:
+            from . import live_linux
+            w = live_linux.active()
+            got = self._ax().ask(timeout=3.0, op="mine", pid=w.pid, title=w.title, text=text) if w.id and w.pid else None
+            return (str(got.get("where") or ""), bool(got.get("single")), bool(got.get("joined"))) if got else ("", False, False)
+        return "", False, False
+
     def control(self, listing: dict, i: int) -> dict | None:
         """Element i aus dieser Liste direkt vor dem Klick nochmal prüfen: gleicher Name, gleiche Art, sichtbar, nichts darüber.
         {"name", "role", "password", "x", "y"} – oder None, dann wird nicht geklickt."""

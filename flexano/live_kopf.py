@@ -39,8 +39,9 @@ SCHRITTE:
 {"do":"schließen","name":"…"} ohne name: das vordere Fenster
 {"do":"fenster","wie":"groß|klein|desktop","name":"…"} groß machen, ablegen, Schreibtisch zeigen
 {"do":"rechnen","text":"8+3"} nur Zahlen und + - * / ( ). 17 % von 250 → 250*0.17
-{"do":"tippen","text":"…"} dort eintippen, wo der Cursor steht. Will er einen Text (Mail, Brief, Gedicht), schreib ihn selbst, fertig ausformuliert, ohne Platzhalter. Kennst du seinen Namen nicht, lass die Unterschrift weg
+{"do":"tippen","text":"…"} dort eintippen, wo der Cursor steht. Diktiert er den Wortlaut („schreib, ich komme später“), tipp genau den, mit richtiger Rechtschreibung, ohne etwas dazuzudichten. Nur wenn er einen Text bestellt („schreib eine Mail an …“, „ein Gedicht über …“), schreib ihn selbst, fertig ausformuliert, ohne Platzhalter. Kennst du seinen Namen nicht, lass die Unterschrift weg
 {"do":"feld","name":"Betreff","text":"…"} in ein benanntes Feld schreiben
+{"do":"ersetzen","text":"…"} was du zuletzt getippt oder gesucht hast, durch diesen neuen Text ersetzen. Gib den ganzen Text aus ZULETZT GETIPPT an, nur mit seiner Änderung
 {"do":"taste","name":"…"} eine von: TASTEN. Eben Getipptes wieder weg: rückgängig
 {"do":"klicken","name":"…"} Knopf, Link, Menüpunkt im vorderen Fenster · {"do":"schalten","name":"Dunkelmodus","an":true}
 {"do":"scrollen","wie":"runter|hoch|anfang|ende"}
@@ -56,11 +57,14 @@ SO DENKST DU:
 - „ihn“, „das“, „wieder“, „das andere“, „davon“ meinen etwas aus dem Gespräch. „und jetzt minus fünf“ rechnet mit dem letzten Ergebnis weiter. „Nee, Hundevideos“ wiederholt den letzten Auftrag mit dem neuen Wort, am selben Ort.
 - Hat Flexano etwas gefragt, ist die Ansage meist die Antwort: Nach „Docker Desktop, Docker Service?“ heißt „Desktop“ Docker Desktop. Hol dann auch nach, was unter NOCH OFFEN steht.
 - Korrigiert er dich („Nein, ich meinte …“), mach sofort das Richtige und schließ, was du falsch geöffnet hast.
+- „Gib ein …“, „schreib …“, „such …“ heißt eintippen, auch wenn der Inhalt eine Frage ist. Beantworte ihn nie selbst. Im Browser: "suchen" mit wo internet, nie die Adressleiste anklicken. Sonst "tippen".
+- Verbessert er, was du getippt oder gesucht hast („Nein, schreib …“, „nein, …“), nimm "ersetzen". Nur bei „dazu“, „noch“, „dahinter“ kommt der Text mit "tippen" dazu.
+- Wiederholt er sich nach einem Nein, gehören beide Ansagen zusammen: Ergibt ein Wort keinen Sinn oder fehlt es, steht das richtige meist in der Ansage davor. Was du eintippst, muss einen sinnvollen Satz ergeben.
 - Passen mehrere Programme, nimm das wahrscheinlichste. Flexano fragt dann selbst nach.
 - Eine Rückfrage nur, wenn du sonst raten müsstest. Dann gehört sie in "frage", nie in "sag". Was klar ist, machst du vorher: "tun" und "frage" gehen zusammen.
 - Schimpft er nur („du bist zu blöd“, „mach das besser“), schließ nichts und starte nichts neu. Nur wenn sein letzter Wunsch sichtbar nicht geklappt hat, hol genau den nach. Sonst "frage": in einem Satz entschuldigen und fragen, was er stattdessen will.
 - Was im Gespräch schon erledigt ist, machst du nicht nochmal, außer er sagt es.
-- Wissensfragen und Plaudern beantwortest du in "sag": höchstens drei kurze Sätze zum Vorlesen, ohne Formatierung. Was du nicht sicher weißt, sagst du ehrlich. Aktuelles (Wetter, Nachrichten, Preise) suchst du mit "suchen".
+- Wissensfragen und Plaudern beantwortest du in "sag": höchstens drei kurze Sätze zum Vorlesen, ohne Formatierung. Was du nicht sicher weißt, sagst du ehrlich. Aktuelles und alles, wobei du dich leicht irrst (Wetter, Nachrichten, Preise, Filmbesetzungen), suchst du mit "suchen".
 - Fragt er, was in einem Programm steht: "öffnen", dann "lesen". Was in Docker läuft oder wie es dem Computer geht: "nachsehen".
 - Behaupte nie, etwas getan zu haben, was nicht im Gespräch steht. Bei "tun" lass "sag" weg, das Ergebnis meldet Flexano selbst.
 - Senden, Kaufen, Löschen nur mit "klicken" auf den passenden Knopf, Flexano fragt dann um Erlaubnis. Überweisen, Bezahlen, Passwörter, Installieren, Ausschalten und Terminal-Befehle machst du nie: Sag in "sag", dass er das selbst machen muss.
@@ -74,6 +78,8 @@ Mach mal den Rechner auf und Feierfuchs und dann rechne da 12 mal 4 → {"tun":[
 Ich versteh kein Wort von dem Video → {"tun":[{"do":"ton","wie":"lauter"}]}
 Was steht da gerade? → {"tun":[{"do":"lesen"}]}
 Wer hat das Telefon erfunden? → {"sag":"Als Erfinder gelten Philipp Reis und Alexander Graham Bell. Bell bekam 1876 das Patent."}
+Gib ein, wo spielt Freiburg am Samstag → {"tun":[{"do":"suchen","text":"wo spielt Freiburg am Samstag","wo":"internet"}]}
+(danach) Nein, eingeben sollst du, wo Feuerwerk am Sonntag spielt → {"tun":[{"do":"ersetzen","text":"wo spielt Freiburg am Sonntag"}]}
 Boah, bist du blöd, mach das mal besser → {"frage":"Tut mir leid. Was hat dir nicht gepasst, und was soll ich stattdessen tun?"}
 Schatz, kommst du mal bitte? → {"egal":true}"""
 
@@ -119,7 +125,7 @@ def spoken(url: str, heard: str) -> bool:
     return bool(host) and rest <= said and all(p in said or p in "".join(live_apps.norm(heard).split()) for p in host)
 
 
-def request(text: str, talk: list[tuple[str, str]], front: str = "", windows: list[str] = (), result: str = "", todo: str = "", known: dict | None = None) -> str:
+def request(text: str, talk: list[tuple[str, str]], front: str = "", windows: list[str] = (), result: str = "", todo: str = "", known: dict | None = None, typed: str = "") -> str:
     """Das Veränderliche der Anfrage. Es steht hinten, damit der Anbieter den gleichbleibenden Anfang wiederverwenden kann."""
     lines = ["GESPRÄCH:", *([f"{who}: {what[:240]}" for who, what in talk] or ["(fängt gerade an)"]), "",
              f"VORNE: {front or 'nichts'}", f"OFFEN: {', '.join(windows) or 'nichts'}"]
@@ -129,6 +135,8 @@ def request(text: str, talk: list[tuple[str, str]], front: str = "", windows: li
         lines.append("GEMERKT: " + ", ".join(f"„{k}“ = {v}" for k, v in list(known.items())[-20:]))
     if todo:
         lines.append(f"NOCH OFFEN: {todo}")
+    if typed.strip():  # im Gespräch steht nur der Anfang; beim Verbessern ginge der Rest sonst verloren
+        lines.append(f"ZULETZT GETIPPT: „{typed.strip()[:4000]}“")
     lines += [f"JETZT: {DAYS[time.localtime().tm_wday]}, {time.strftime('%d.%m.%Y, %H:%M')} Uhr", "", f"NEUE ANSAGE: {text[:600]}"]
     return "\n".join(lines)
 
@@ -168,8 +176,10 @@ def job(d: dict) -> dict | None:
     if do == "rechnen":
         got = live_fest.calc(text)
         return {"do": "calc", "text": got[0], "result": got[1]} if got else None
+    if do == "ersetzen":
+        return {"do": "replace", "text": str(d["text"])[:4000]} if text else None
     if do == "tippen":
-        return {"do": "input", "text": text[:4000]} if text else None
+        return {"do": "input", "text": str(d["text"])[:4000]} if text else None
     if do == "feld":
         return {"do": "field", "target": name, "text": text[:4000]} if name and text else None
     if do == "taste":
@@ -222,7 +232,7 @@ def plan(reply: str) -> dict | None:
     if not (jobs or say or ask or data.get("egal")):
         return None
     note = data.get("merken") if isinstance(data.get("merken"), dict) else {}
-    return {"jobs": jobs, "bad": bad, "say": say, "ask": ask, "note": note, "skip": bool(data.get("egal")) and not (jobs or say or ask)}
+    return {"jobs": tidy_jobs(jobs), "bad": bad, "say": say, "ask": ask, "note": note, "skip": bool(data.get("egal")) and not (jobs or say or ask)}
 
 
 def remember(note: dict, said: str) -> None:
@@ -240,6 +250,48 @@ SHUT = re.compile(r"\b(schlie(ß|ss)\w*|schloss|zu(ge)?mach\w*|beend\w*|weg\w*|r
                   r"|close|quit)\b|\bzu\b(?=\s*($|[.,;!?]|machen|bitte|jetzt|und|mal\b|wieder|gehen))", re.I)
 SCOLD = re.compile(r"\b(blöd\w*|dumm\w*|doof\w*|schei(ß|ss)\w*|shit|mist|kacke|nervst?|nervt|idiot\w*|schlecht\w*|unfähig\w*|besser|überarbeite\w*|streng dich)\b", re.I)
 ACT = re.compile(r"\b(öffne\w*|aufmach\w*|auf|starte?\w*|zeig\w*|such\w*|rechn\w*|klick\w*|drück\w*|schreib\w*|tipp\w*|gib|scroll\w*|geh|spiel\w*|lies|lauter|leiser|heller|dunkler|nochmal|noch ?mal|wiederhol\w*|speicher\w*|\d+)\b", re.I)
+
+
+FIX = re.compile(r"^\W*(nein|nee|nö|ne|quatsch|falsch|doch nicht)\b|\b(ich mein(t)?e|gemeint|sondern|statt ?dessen|anstatt|verbesser\w*|korrigier\w*|ersetz\w*|änder\w*|falsch geschrieben|verschrieben|lieber)\b", re.I)
+ADD = re.compile(r"\b(dazu|noch(?! ?mal)|außerdem|zusätzlich|dahinter|darunter|danach|weiter|ergänz\w*|füg\w*|anhäng\w*|häng\w*)\b", re.I)
+BAR = re.compile(r"adress|address|\burl\b|suche mit|search with", re.I)  # so heißt die Adressleiste in Firefox und Chrome
+LINK = re.compile(r"(https?://)?(www\.)?[\w-]+(\.[a-z]{2,})+(/\S*)?", re.I)
+
+
+def correcting(text: str) -> bool:
+    """Verbessert er sich? Dann kommt der neue Text an die Stelle des alten, statt dahinter."""
+    return bool(FIX.search(text or "")) and not ADD.search(text)
+
+
+def dictated(text: str) -> dict | None:
+    """„Gib ein, wer …?“: Was einzutippen ist. Das Modell beantwortet solche Fragen sonst manchmal selbst, statt sie einzugeben."""
+    t = live_lokal.tidy(text)
+    if not re.match(r"(gib|gibt|gebe|gebt|trag|tipp\w*|schreib\w*|such\w*|google|googel)\b", t, re.I):
+        return None
+    got = live_lokal.free(t)
+    return {**got, "free": True} if got else None
+
+
+def adding(text: str) -> bool:
+    return bool(ADD.search(text or ""))
+
+
+def tidy_jobs(jobs: list[dict]) -> list[dict]:
+    """„Adressleiste anklicken, tippen, Enter“ ist eine Suche: Die Leiste markiert Flexano dabei selbst, sonst bliebe der alte Text stehen."""
+    out, i = [], 0
+    while i < len(jobs):
+        j, skip = jobs[i], 1 if i + 1 < len(jobs) and jobs[i + 1].get("keys") == "ctrl+a" else 0
+        after = jobs[i + 1 + skip] if i + 1 + skip < len(jobs) else {}
+        text = j["text"] if j["do"] == "field" else after.get("text") if j["do"] == "click" and after.get("do") in ("input", "replace") else None
+        if text and BAR.search(str(j.get("target") or "")):
+            i += 1 if j["do"] == "field" else 2 + skip
+            if i < len(jobs) and jobs[i].get("keys") == "enter":
+                i += 1
+            out.append({"do": "web", "text": text, "target": text} if LINK.fullmatch(text) else {"do": "search", "text": text, "target": text, "net": True})
+            continue
+        out.append(j)
+        i += 1
+    return out
 
 
 def closing(text: str) -> bool:

@@ -7,6 +7,7 @@ Pro Zeile eine Anfrage als JSON auf stdin, pro Zeile eine Antwort auf stdout:
     {"id": 1, "op": "at", "x": 100, "y": 200, "pid": 1234, "title": "…"}   → Element an dieser Stelle
     {"id": 2, "op": "focus", "pid": 1234, "title": "…"}                     → Feld mit dem Tastatur-Fokus
     {"id": 3, "op": "list", "pid": 1234, "title": "…"}                      → alle sichtbaren Knöpfe und Felder des Fensters (ohne Feldinhalte)
+    {"id": 5, "op": "mine", "pid": 1234, "title": "…", "text": "…"}        → steht dieser selbst getippte Text noch im Feld? (nennt nie den Inhalt)
     {"id": 4, "op": "check", "token": 7, "i": 12}                           → Element 12 aus Liste 7: noch da? wo? liegt etwas darüber?
 Antwort: {"id": …, "ok": true, "name": "…", "role": "…", "password": false}  oder  {"id": …, "ok": false}
 Nur Standardbibliothek und gi – keine Flexano-Module, damit das Skript für sich allein läuft.
@@ -209,6 +210,94 @@ def focus(pid: int, title: str) -> dict:
         if hit is not None:
             return _describe(hit)
     return {"ok": False}
+
+
+def _body(acc) -> str | None:
+    """Inhalt eines bearbeitbaren Felds – None, wenn es keins ist, ein Passwort-Feld ist oder sich nicht eindeutig lesen lässt. Bleibt in diesem Prozess."""
+    if acc is None or not _has(acc, Atspi.StateType.EDITABLE) or _describe(acc)["password"]:
+        return None
+    try:
+        if acc.get_text_iface() is None:
+            return None
+        n = acc.get_character_count()
+        body = Atspi.Text.get_text(acc, 0, n) if 0 < n <= 200_000 else "" if n == 0 else None
+    except Exception:
+        return None
+    return None if body is None or "\ufffc" in body else body
+
+
+def _holding(root, text: str):
+    """Sichtbares Feld, in dem genau dieser Text steht (nach dem Absenden einer Suche hat es oft keinen Fokus mehr)"""
+    seen, todo, end, hits = 0, [root], time.time() + 0.6, []
+    while todo and seen < MAX_NODES and time.time() < end:
+        acc = todo.pop()
+        seen += 1
+        if _role(acc) in TEXT_ROLES and _has(acc, Atspi.StateType.SHOWING) and (_body(acc) or "").strip() == text.strip():
+            hits.append(acc)
+        try:
+            todo += [c for c in (acc.get_child_at_index(i) for i in range(min(acc.get_child_count(), 300))) if c is not None]
+        except Exception:
+            continue
+    return hits[0] if len(hits) == 1 else None
+
+
+def holds(pid: int, title: str, texts: list) -> dict:
+    """Kam das Getippte richtig an? right: Im Feld mit dem Fokus steht einer dieser Texte (dahinter darf der Browser etwas ergänzt haben)."""
+    body = None
+    for _ in range(6):  # das Programm braucht einen Moment für die letzten Buchstaben
+        acc = LAST_FOCUS["acc"]
+        if acc is None or LAST_FOCUS["pid"] != pid or not _has(acc, Atspi.StateType.FOCUSED):
+            acc = next((h for h in map(_search_focus, _frames(pid, title)[:3]) if h is not None), None)
+        body = _body(acc)
+        if body is None:
+            return {"ok": False}
+        if any(body.strip().startswith(str(t).strip()) for t in texts):
+            return {"ok": True, "right": True}
+        time.sleep(0.05)
+    return {"ok": True, "right": False}
+
+
+def mine(pid: int, title: str, text: str) -> dict:
+    """Steht im Feld mit dem Fokus noch, was Flexano dort getippt hat? where: „all“ (nur das), „part“ (dann ist es jetzt markiert), „empty“, „other“.
+    Den Inhalt nennt die Antwort nie."""
+    frames, acc = _frames(pid, title)[:3], LAST_FOCUS["acc"]
+    if acc is None or LAST_FOCUS["pid"] != pid or not _has(acc, Atspi.StateType.FOCUSED):
+        acc = next((h for h in map(_search_focus, frames) if h is not None), None)
+    body = _body(acc)
+    if text.strip() and (body is None or text.strip() not in body):
+        other = next((h for h in (_holding(f, text) for f in frames) if h is not None), None)
+        if other is not None and other.grab_focus():
+            acc, body = other, _body(other)
+            time.sleep(0.05)
+    if body is None:
+        return {"ok": False}
+    try:
+        end = acc.get_caret_offset()
+    except Exception:
+        end = -1
+    out = {"ok": True, "single": not _has(acc, Atspi.StateType.MULTI_LINE), "joined": 0 < end <= len(body) and not body[end - 1].isspace()}
+    if not body.strip():
+        return {**out, "where": "empty"}
+    if not text.strip() or text not in body:
+        return {**out, "where": "all" if text.strip() and body.strip() == text.strip() else "other"}
+    if body.strip() == text.strip():
+        return {**out, "where": "all"}
+    try:
+        start = end - len(text) if body[max(0, end - len(text)):end] == text else body.index(text) if body.count(text) == 1 else -1
+        if start < 0:
+            return {**out, "where": "other"}
+        if not (Atspi.Text.set_selection(acc, 0, start, start + len(text)) if acc.get_n_selections() else Atspi.Text.add_selection(acc, start, start + len(text))):
+            return {**out, "where": "other"}
+        for _ in range(12):  # Firefox meldet die Markierung erst kurz danach
+            got = Atspi.Text.get_selection(acc, 0) if acc.get_n_selections() else None
+            if got is not None and (got.start_offset, got.end_offset) == (start, start + len(text)):
+                return {**out, "where": "part"}
+            time.sleep(0.04)
+        Atspi.Text.remove_selection(acc, 0)  # nichts markiert zurücklassen: Der nächste Buchstabe würde es ersetzen
+        acc.set_caret_offset(end)
+        return {**out, "where": "other"}
+    except Exception:
+        return {**out, "where": "other"}
 
 
 CONTROLS = {n for n in ("PUSH_BUTTON", "TOGGLE_BUTTON", "CHECK_BOX", "RADIO_BUTTON", "LINK", "MENU", "MENU_ITEM", "CHECK_MENU_ITEM", "RADIO_MENU_ITEM",
@@ -436,6 +525,10 @@ def handle(req: dict) -> dict:
         return listing(pid, title)
     if op == "read":
         return reading(pid, title)
+    if op == "holds":
+        return holds(pid, title, list(req.get("texts") or []))
+    if op == "mine":
+        return mine(pid, title, str(req.get("text") or ""))
     if op == "check":
         return check(int(req["token"]), int(req["i"]))
     if op == "press":

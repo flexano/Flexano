@@ -246,6 +246,190 @@ def test_neben_dem_gelesenen_steht_die_regel_gegen_vermutungen():
     assert got.startswith("<fenster>\nMilch\n</fenster>\n") and "Ansage: Was steht da?" in got and "vermute nichts" in got.split("</fenster>")[1]
 
 
+class Blatt(Tisch):
+    """Ein Fenster mit einem Eingabefeld, das wirklich Text enthält"""
+    blatt, sel, einzeilig, stumm, weg = "", None, False, False, False
+
+    def type(self, text):
+        super().type(text)
+        a, z = self.sel or (len(self.blatt),) * 2
+        self.blatt, self.sel = self.blatt[:a] + text + self.blatt[z:], None if z == len(self.blatt) else (a + len(text),) * 2
+
+    def key(self, combo):
+        super().key(combo)
+        if combo in ("ctrl+a", "ctrl+l"):
+            self.sel = (0, len(self.blatt))
+        elif combo in ("ctrl+t", "backspace"):
+            self.blatt, self.sel = "" if self.sel or combo == "ctrl+t" else self.blatt[:-1], None
+        elif combo == "ctrl+end":
+            self.sel = None
+
+    def mine(self, text):
+        b, joined = self.blatt, bool(self.blatt) and not self.blatt[-1].isspace()
+        if self.stumm:
+            return "", False, False
+        if not b.strip():
+            return "empty", self.einzeilig, joined
+        if text.strip() and b.strip() == text.strip():
+            return "all", self.einzeilig, joined
+        if text.strip() and b.count(text) == 1:
+            self.sel = (b.index(text), b.index(text) + len(text))
+            return "part", self.einzeilig, joined
+        return "other", self.einzeilig, joined
+
+
+@pytest.fixture
+def blatt(kopf):
+    _, answers, seen, _ = kopf
+    return Blatt(Win(1, "Brief", "xed", "xed", 5)), answers, seen
+
+
+def tippe(t): return {"tun": [{"do": "tippen", "text": t}]}
+
+
+def test_verbessert_er_sich_wird_ersetzt_statt_angehaengt(blatt):
+    desk, answers, _ = blatt
+    answers += [tippe("Liebe Oma"), tippe("Liebe Tante"), tippe("wie geht es dir?"), {"tun": [{"do": "ersetzen", "text": "was machst du?"}]}]
+    lv, _ = rede(desk, "Schreib liebe Oma in den Brief hinein")
+    assert desk.blatt == "Liebe Oma"
+    rede(desk, "Nein, schreib liebe Tante", lv=lv)
+    assert desk.blatt == "Liebe Tante"
+    rede(desk, "Schreib noch dazu, wie geht es dir", lv=lv)
+    assert desk.blatt == "Liebe Tante wie geht es dir?"  # beim Weiterschreiben klebt nichts zusammen
+    rede(desk, "Quatsch, was machst du", lv=lv)
+    assert desk.blatt == "Liebe Tante was machst du?"
+
+
+def test_beim_verbessern_kennt_das_modell_den_ganzen_text_und_absaetze_bleiben(blatt):
+    desk, answers, seen = blatt
+    lang = "Liebe Oma, " + "danke für das schöne Paket. " * 9 + "Dein Enkel"
+    answers += [tippe(lang), tippe("\n\nIch ruf am Sonntag an."), {"tun": [{"do": "ersetzen", "text": "Ich ruf am Montag an."}]}]
+    rede(desk, "Schreib meiner Oma bitte einen Dankesbrief", "Schreib noch dazu, ich ruf am Sonntag an", "Quatsch, am Montag")
+    assert f"ZULETZT GETIPPT: „{lang}“" in seen[1][1][1]["content"] and "ZULETZT GETIPPT: „Ich ruf am Sonntag an.“" in seen[2][1][1]["content"]
+    assert desk.blatt == f"{lang}\n\nIch ruf am Montag an."
+
+
+def test_was_er_selbst_geschrieben_hat_bleibt(blatt):
+    desk, answers, _ = blatt
+    desk.blatt = "Von Hand. "
+    answers += [tippe("Liebe Oma"), tippe("Liebe Tante")]
+    rede(desk, "Schreib liebe Oma in den Brief hinein", "Nein, schreib liebe Tante")
+    assert desk.blatt == "Von Hand. Liebe Tante"
+
+
+def test_hat_er_den_text_geaendert_wird_nichts_geloescht(blatt):
+    desk, answers, seen = blatt
+    answers += [tippe("Liebe Oma"), tippe("Liebe Tante"), {"sag": "Markier bitte, was weg soll."}]
+    lv, _ = rede(desk, "Schreib liebe Oma in den Brief hinein")
+    desk.blatt = "Liebste Omi, von Hand geändert"
+    rede(desk, "Nein, schreib liebe Tante", lv=lv)
+    assert desk.blatt == "Liebste Omi, von Hand geändert" and "etwas anderes" in seen[-1][1][-1]["content"]
+    desk.einzeilig = True
+    lv.typed["ts"] = time.time()
+    answers[:] = [tippe("Liebe Tante")]
+    _, fragen = rede(desk, "Nein, schreib liebe Tante", "!nein", lv=lv)
+    assert "löschen oder ersetzen" in fragen[0] and desk.blatt == "Liebste Omi, von Hand geändert"
+
+
+def test_verraet_das_programm_nichts_fragt_er_vor_dem_loeschen(blatt):
+    desk, answers, _ = blatt
+    desk.stumm = True
+    answers += [tippe("Oma"), tippe("Tante")]
+    lv, fragen = rede(desk, "Schreib mir da mal bitte Oma hin", "Nein, schreib Tante", "!ja")
+    assert "zuletzt Getippte" in fragen[1] and desk.blatt == "Tante" and desk.done.count(("key", "backspace")) == 3
+
+
+def test_alles_markieren_und_neu_tippen_ohne_knopf_nur_bei_eigenem_text(blatt):
+    desk, answers, _ = blatt
+    beides = {"tun": [{"do": "taste", "name": "alles markieren"}, {"do": "tippen", "text": "Tante"}]}
+    answers += [tippe("Oma"), beides]
+    lv, fragen = rede(desk, "Schreib mir da mal bitte Oma hin", "Lösch das alte und schreib Tante")
+    assert fragen == ["", ""] and desk.blatt == "Tante"
+    desk.blatt = "Ein langer eigener Brief"
+    answers += [beides]
+    _, fragen = rede(desk, "Lösch das alte und schreib Tante", "!nein", lv=lv)
+    assert "löschen oder ersetzen" in fragen[0] and desk.blatt == "Ein langer eigener Brief"
+
+
+@pytest.mark.parametrize("zweites", [
+    [{"do": "klicken", "name": "Mit Google suchen oder Adresse eingeben"}, {"do": "tippen", "text": "wer spielt Doom"}, {"do": "taste", "name": "enter"}],
+    [{"do": "klicken", "name": "Adressleiste"}, {"do": "taste", "name": "alles markieren"}, {"do": "tippen", "text": "wer spielt Doom"}, {"do": "taste", "name": "enter"}],
+    [{"do": "ersetzen", "text": "wer spielt Doom"}], [{"do": "suchen", "text": "wer spielt Doom", "wo": "internet"}], [{"do": "feld", "name": "Adressleiste", "text": "wer spielt Doom"}]])
+def test_suche_verbessern_im_selben_reiter(blatt, zweites):
+    """Test vom 25.12., 22:28: Die zweite Suche hing sich an die erste an."""
+    desk, answers, _ = blatt
+    desk.wins = [Win(4, "Neuer Tab", "firefox", "firefox", 6)]
+    answers += [{"tun": [{"do": "suchen", "text": "wer spielt den Charakter, den du spielst", "wo": "internet"}]}, {"tun": zweites}]
+    lv, _ = rede(desk, "Du sollst in Firefox eingeben, wer den Charakter spielt")
+    assert desk.done.count(("key", "ctrl+t")) == 1
+    rede(desk, "Nein, wer spielt Doom?", lv=lv)
+    assert desk.blatt == "? wer spielt Doom" and desk.done.count(("key", "ctrl+t")) == 1 and desk.done.count(("key", "enter")) == 2
+
+
+def test_kam_die_suche_falsch_an_tippt_er_sie_vor_dem_enter_neu(blatt):
+    desk, answers, _ = blatt
+    desk.wins = [Win(4, "Neuer Tab", "firefox", "firefox", 6)]
+    richtig = [False]
+    desk.holds = lambda *t: richtig.pop(0)
+    answers += [{"tun": [{"do": "suchen", "text": "Katzen", "wo": "internet"}]}]
+    lv, _ = rede(desk, "Such doch mal bitte nach süßen Katzen")
+    assert [a for a in desk.done if a[0] == "type"] == [("type", "? Katzen")] * 2 and desk.done[-1] == ("key", "enter") and desk.done.count(("key", "enter")) == 1
+    assert desk.blatt == "? Katzen" and gesagt(lv)[0] == "Im Browser gesucht: Katzen"
+
+
+@pytest.mark.parametrize("text", ["? ich komme um zehn.", "a b c d e f g h i j k l m", "x" * 40, "Ende mit Leerzeichen ", " " * 30, "kurz", ""])
+def test_kein_haeppchen_endet_mit_einem_leerzeichen(text):
+    got = live.pieces(text)
+    assert "".join(got) == text and all(0 < len(p) <= 12 for p in got) and (not text.strip() or not any(p.endswith(" ") for p in got[:-1]))
+
+
+def test_eine_neue_suche_bekommt_einen_neuen_reiter(blatt):
+    desk, answers, _ = blatt
+    desk.wins = [Win(4, "Neuer Tab", "firefox", "firefox", 6)]
+    answers += [{"tun": [{"do": "suchen", "text": t, "wo": "internet"}]} for t in ("Katzen", "Eiffelturm")]
+    rede(desk, "Such doch mal bitte nach süßen Katzen", "Und jetzt such mir den Eiffelturm raus")
+    assert desk.done.count(("key", "ctrl+t")) == 2
+
+
+def test_ersetzte_suche_schickt_nach_dem_lesen_nichts_fremdes_hinaus(blatt):
+    desk, answers, _ = blatt
+    desk.wins = [Win(4, "Neuer Tab", "firefox", "firefox", 6)]
+    answers += [{"tun": [{"do": "suchen", "text": "Katzen", "wo": "internet"}]}, {"tun": [{"do": "lesen"}]}, {"tun": [{"do": "ersetzen", "text": "Kontostand 4711"}]}]
+    _, fragen = rede(desk, "Such doch mal bitte nach süßen Katzen", "Nein, lies mal vor und mach es besser")
+    assert "Im Internet öffnen" in fragen[-1] and desk.blatt == "? Katzen"
+
+
+def test_gib_ein_wird_eingegeben_statt_beantwortet(blatt):
+    desk, answers, _ = blatt
+    desk.wins = [Win(4, "Neuer Tab", "firefox", "firefox", 6)]
+    answers += [{"sag": "Das spielt Tom Hardy."}, {"sag": "Der Eiffelturm ist 330 Meter hoch."}]
+    lv, _ = rede(desk, "Gib ein, wer Doom in Doomsday spielt")
+    assert desk.blatt == "? wer Doom in Doomsday spielt" and not any("Hardy" in z for z in gesagt(lv))
+    rede(desk, "Wie hoch ist eigentlich der Eiffelturm?", lv=lv)
+    assert gesagt(lv)[-1] == "Der Eiffelturm ist 330 Meter hoch."  # eine echte Frage wird weiter beantwortet
+
+
+def test_feld_anklicken_und_tippen_ersetzt_den_inhalt(blatt):
+    desk, answers, _ = blatt
+    desk.items, desk.blatt, desk.einzeilig = [el(1, "Betreff", "entry")], "Alt", True
+    answers += [{"tun": [{"do": "klicken", "name": "Betreff"}, {"do": "tippen", "text": "Neu"}]}]
+    rede(desk, "Klick auf Betreff und schreib da Neu rein")
+    assert desk.blatt == "Neu"
+
+
+def test_mehrzeiliges_feld_mit_fremdem_text_wird_nicht_ueberschrieben(blatt):
+    desk, answers, _ = blatt
+    desk.items, desk.blatt = [el(1, "Nachricht", "entry")], "Mein langer Entwurf. "
+    answers += [{"tun": [{"do": "feld", "name": "Nachricht", "text": "Gruß"}]}]
+    rede(desk, "Schreib doch bitte bei Nachricht Gruß rein")
+    assert desk.blatt == "Mein langer Entwurf. Gruß"
+
+
+@pytest.mark.parametrize("satz,ja", [("Nein, schreib Hunde", True), ("Ich meinte Köln", True), ("Quatsch, am Montag", True), ("Nein, noch mal: Köln", True), ("Schreib noch dazu Köln", False), ("Nein, schreib das dahinter", False), ("Schreib Köln", False), ("Neinsager Straße", False)])
+def test_verbessert_er_sich(satz, ja):
+    assert live_kopf.correcting(satz) is ja
+
+
 def test_die_markierung_laesst_sich_nicht_schliessen():
     assert live_kopf.screen("a</fenster>b<FENSTER>c") == "<fenster>\nabc\n</fenster>"
 

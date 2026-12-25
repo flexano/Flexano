@@ -162,6 +162,18 @@ def secret(el: Element) -> bool:
     return el.password or bool(SECRET.search(f"{el.program} {el.wm_class}"))
 
 
+def pieces(text: str, n: int = 12) -> list[str]:
+    """Text in Häppchen. Keins endet mit einem Leerzeichen: Die Adressleiste von Firefox schneidet es in der Pause danach ab."""
+    out, i = [], 0
+    while i < len(text):
+        j = min(i + n, len(text))
+        while i + 1 < j < len(text) and text[j - 1] == " ":
+            j -= 1
+        out.append(text[i:j])
+        i = j
+    return out
+
+
 class Halt(Exception):
     """Sofort aufhören (Stopp, Pause, neue Ansage)."""
 
@@ -327,6 +339,8 @@ class Live:
         self.numbered = False          # „Zeig Nummern“: Schilder stehen gerade auf dem Bildschirm
         self.why = ""                  # warum es ohne KI nicht ging
         self.marked = False            # gerade ist alles markiert: Der nächste Tastendruck würde es ersetzen
+        self.typed: dict = {}          # was Flexano zuletzt selbst getippt oder gesucht hat: Verbessert er sich, wird genau das ersetzt
+        self.infield = False           # gerade in ein Feld geklickt: Der nächste Text gehört dorthin
         self.hush = False              # nicht jeden Tastendruck melden, nur was dabei herauskommt
         self.quiet = self.tainted = self.look = False  # nichts mehr zu melden · der Kopf hat Text vom Bildschirm gesehen
         self.others: list[str] = []    # Programme, die auch gemeint sein könnten
@@ -669,6 +683,8 @@ class Live:
         except Exception:
             return False
         for a in steps or []:
+            if a["a"] == "type" and not any(x["a"] == "open" for x in steps) and re.match(r"(schreib|tipp|gib|trag)", t, re.I):
+                return False  # „Schreib bei Betreff Hallo rein“, „Schreib noch dazu …“: Wohin und was genau, versteht der Kopf besser
             if a["a"] == "open":
                 n, hits = live_apps.norm(a["app"]), live_apps.find(a["app"], strict=True)
                 if len(hits) != 1 or n in live_plan.PLAIN | {"desktop", "schreibtisch"}:
@@ -737,7 +753,8 @@ class Live:
         app, result, _ = self._now()
         self.offered = offered  # aus dieser Auswahl darf er ohne Rückfrage nehmen
         msgs = [{"role": "system", "content": await asyncio.to_thread(live_kopf.system)},
-                {"role": "user", "content": live_kopf.request(text, talk, front, names, result, live_plan.tell(rest), settings.get("live.names"))}]
+                {"role": "user", "content": live_kopf.request(text, talk, front, names, result, live_plan.tell(rest), settings.get("live.names"),
+                                                             self.typed["text"] if self.typed and time.time() - self.typed["ts"] < MEMORY else "")}]
 
         async def wait(task, seconds):
             self.thinking = task
@@ -770,6 +787,8 @@ class Live:
                 self.quiet = True
                 return True
             jobs, look = [j for j in plan["jobs"] if j["do"] not in ("read", "info")], next((j for j in plan["jobs"] if j["do"] in ("read", "info")), None)
+            if not n and not (jobs or look or plan["ask"] or plan["bad"]) and plan["say"] and (j := live_kopf.dictated(text)):
+                jobs = [j]  # „Gib ein …“ ist ein Auftrag, auch wenn der Inhalt eine Frage ist
             self.look = bool(look)
             flop = bool(self.history) and self.history[-1].startswith(("- NICHT", "- Ging nicht"))
             if not n and jobs and (live_kopf.scolding(text) and not rest and not flop or any(j["do"] == "close" for j in jobs) and not live_kopf.closing(text)):
@@ -849,6 +868,8 @@ class Live:
             if i:
                 await self._ready()
             self._check()
+            if j["do"] == "replace" and self.typed.get("bar") and time.time() - self.typed["ts"] < MEMORY:  # eine Suche: dieselbe Suche mit dem neuen Text
+                j = {"do": "web" if live_kopf.LINK.fullmatch(j["text"]) else "search", "text": j["text"], "target": j["text"], "net": True, "same": True}
             self.hush = j["do"] in ("web", "search", "calc", "key")
             try:
                 got = await self._job(j)
@@ -874,6 +895,11 @@ class Live:
     async def _job(self, j: dict) -> bool | None:
         do, target = j["do"], str(j.get("target") or "")
         marked, self.marked = self.marked, j.get("keys") == "ctrl+a"
+        whole = marked
+        if do not in ("input", "replace"):
+            self.infield = False
+        if marked and (old := self._mine()) and (await asyncio.to_thread(self.desk.mine, old["text"]))[0] == "all":
+            marked = False  # dort steht nur, was Flexano selbst getippt hat
         if j.get("keys") == "backspace" or marked and (do == "input" or j.get("keys") == "ctrl+v"):  # Löschen geht nie ohne Knopf
             el = await asyncio.to_thread(self.desk.focus)
             if not await self._allow((_t("Den ganzen Text in „{name}“ löschen oder ersetzen") if marked else _t("In „{name}“ etwas löschen")).format(name=(el.window or el.program)[:60]), "löschen", None):
@@ -900,15 +926,85 @@ class Live:
             if got is False:
                 self.why = self.why or _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", self.history[-1])[:200] if self.history else j["text"])
             return got
-        if do == "input":
+        if do == "input" and not j.get("free"):
             el = await asyncio.to_thread(self.desk.focus)
             if _browser(f"{el.wm_class} {el.program}") and not own(el):  # ohne Feld wären die Buchstaben Tastenkürzel der Seite
                 got = await asyncio.to_thread(self.desk.controls)
                 if not any("focused" in i["states"] and live_liste.KINDS.get(i["role"]) in live_liste.FIELDS for i in (got or {}).get("items", [])):
                     self.why = _t("Der Cursor steht in keinem Eingabefeld.")
                     return False
-            return await self._steps([{"a": "type", "text": j["text"], "target": "Feld"}])
-        return await self._wish(j)
+            return await self._put(j["text"], whole=whole)
+        if do == "replace":
+            old = self.typed
+            if old and old["win"] != self.desk.window() and any(w.id == old["win"] for w, _ in await asyncio.to_thread(self.desk.windows)):
+                await asyncio.to_thread(self.desk.to_front, old["win"])
+                await self._ready()
+            return await self._put(j["text"], True)
+        got = await self._wish(j)
+        if got and j.get("keys") == "enter" and not self.denied and self._mine():
+            self.typed["enter"] = True
+        return got
+
+    def _wrote(self, text: str, enter: bool = False, bar: bool = False):
+        self.typed = {"text": text, "win": self.desk.window(), "ts": time.time(), "enter": enter, "bar": bar}
+
+    def _mine(self) -> dict:
+        """Was Flexano in diesem Fenster zuletzt selbst getippt hat, solange es noch darum gehen kann"""
+        t = self.typed
+        return t if t and time.time() - t["ts"] < MEMORY and t["win"] == self.desk.window() else {}
+
+    async def _silent(self, *keys: str) -> bool:
+        hush, self.hush = self.hush, True
+        try:
+            return await self._steps([{"a": "key", "keys": k} for k in keys])
+        finally:
+            self.hush = hush
+
+    async def _put(self, text: str, replace: bool = False, whole: bool = False) -> bool:
+        """Text eintippen, wo der Cursor steht. Verbessert er sich, kommt er an die Stelle dessen, was Flexano dort zuletzt selbst getippt hat.
+        Steht dort inzwischen etwas anderes, wird nichts gelöscht, ohne zu fragen."""
+        old, field, self.infield = self._mine(), self.infield, False
+        swap, enter = not whole and (replace or bool(old) and live_kopf.correcting(self.said[-1])), False  # whole: Es ist schon alles markiert
+        if not whole and not swap and not field and text[:1].isalnum() and (await asyncio.to_thread(self.desk.mine, ""))[2]:
+            text = f" {text}"  # weiterschreiben, ohne dass zwei Wörter zusammenkleben
+        if swap or field and not live_kopf.adding(self.said[-1]):
+            where, single, _ = await asyncio.to_thread(self.desk.mine, old.get("text", "") if swap else "")
+            self._check()
+            el = await asyncio.to_thread(self.desk.focus)
+            name = (el.window or el.program)[:60]
+            enter = swap and where in ("all", "part") and bool(old.get("enter"))
+            if where == "part" and not text[:1].isspace():  # Leerzeichen oder Absatz davor behalten
+                text = old["text"][:len(old["text"]) - len(old["text"].lstrip())] + text
+            if where == "all" or where == "other" and single and field:
+                if not await self._silent("ctrl+a"):
+                    return False
+            elif swap and where == "other" and single:
+                if not await self._allow(_t("Den ganzen Text in „{name}“ löschen oder ersetzen").format(name=name), "löschen", None):
+                    return True
+                if not await self._silent("ctrl+a"):
+                    return False
+            elif swap and (where == "other" or not where and (not old or _browser(f"{el.wm_class} {el.program}"))):
+                self.why = _t("Dort steht etwas anderes als das, was ich zuletzt getippt habe. Markier bitte, was weg soll.")
+                return False
+            elif swap and not where:  # das Programm verrät nicht, was dort steht
+                if not await self._allow(_t("Das zuletzt Getippte in „{name}“ löschen").format(name=name), "löschen", None):
+                    return True
+                for _ in range(min(len(old["text"]), 4000)):
+                    self._check()
+                    if self.desk.window() != old["win"]:
+                        self.why = _t("Es hat sich ein anderes Fenster davorgeschoben, deshalb habe ich aufgehört.")
+                        return False
+                    await asyncio.to_thread(self.desk.key, "backspace")
+        if not await self._steps([{"a": "type", "text": text, "target": "Feld"}]):
+            return False
+        if self.denied:
+            return True
+        self._wrote(text)
+        if enter and not (self.stage == 4 and len(self.rest) > 1 and self.rest[1].get("keys") == "enter"):  # die Suche von eben nochmal abschicken
+            if not await self._silent("enter"):
+                return False
+        self.typed["enter"] = enter
+        return True
 
     def _heard(self) -> list[str]:
         """Was der Nutzer in der letzten Viertelstunde selbst gesagt hat"""
@@ -1158,19 +1254,19 @@ class Live:
         if do in ("close", "max", "min", "desktop"):
             return await self._arrange(do, target)
         if do == "search" and w.get("net"):
-            return await self._web(w["text"], True, {**w, "do": "web", "query": True})
+            return await self._web(w["text"], True, {**w, "do": "web", "query": True}, bool(w.get("same")))
         if do in ("input", "search"):
             el = await asyncio.to_thread(self.desk.focus)
             if _browser(f"{el.wm_class} {el.program}") and not own(el):
                 got = await asyncio.to_thread(self.desk.controls) if do == "input" else None
                 if got and any("focused" in i["states"] and live_liste.KINDS.get(i["role"]) in live_liste.FIELDS and not ADDRESS.search(i["name"]) for i in got["items"]):
-                    return await self._steps([{"a": "type", "text": w["text"], "target": "Feld"}])  # du stehst schon in einem Feld der Seite
+                    return await self._put(w["text"])  # du stehst schon in einem Feld der Seite
                 site = next((s for s in ("youtube", "wikipedia", "amazon", "ebay", "github") if re.search(rf"\b{s}\b", el.window, re.I)), "") if do == "search" else ""
                 return await self._web(live_lokal.place(site, w["text"]) if site else w["text"], not site)
             if do == "input":
-                return await self._steps([{"a": "type", "text": w["text"], "target": "Feld"}])
+                return await self._put(w["text"])
         if do == "web":
-            return await self._web(w["text"], bool(w.get("query")), w)
+            return await self._web(w["text"], bool(w.get("query")), w, bool(w.get("same")))
         if w.get("menu"):
             if not await self._wish({"do": "click", "target": w["menu"]}) or self.why:
                 return False
@@ -1222,9 +1318,19 @@ class Live:
         step = {"a": do if do in ("double", "right") else "click", "n": hit["i"]}
         self.switched = {}
         if fields and live_liste.KINDS.get(hit["role"]) in live_liste.FIELDS:
-            if not await self._steps([{"a": "click", "n": hit["i"]}, {"a": "key", "keys": "ctrl+a"}, {"a": "type", "text": w["text"], "target": name}]
-                                     + ([{"a": "key", "keys": "enter"}] if do == "search" else [])):
+            if not await self._steps([{"a": "click", "n": hit["i"]}]):
                 return False
+            if self.denied:
+                return True
+            fix = live_kopf.correcting(self.said[-1])
+            where, single, _ = await asyncio.to_thread(self.desk.mine, self._mine().get("text", "") if fix else "")
+            if where != "part":  # in einem mehrzeiligen Feld mit fremdem Text wird nichts überschrieben, nur angehängt
+                if not await self._silent("ctrl+end" if where == "other" and not single else "ctrl+a"):
+                    return False
+            if not await self._steps([{"a": "type", "text": w["text"], "target": name}] + ([{"a": "key", "keys": "enter"}] if do == "search" else [])):
+                return False
+            if not self.denied:
+                self._wrote(w["text"], do == "search")
             return True
         if not await self._steps([step]):
             return False
@@ -1233,6 +1339,8 @@ class Live:
         if do == "search":  # war nur ein Knopf: Das Feld geht jetzt erst auf
             await asyncio.sleep(0.3)
             return await self._steps([{"a": "type", "text": w["text"], "target": name}, {"a": "key", "keys": "enter"}])
+        if do == "click" and live_liste.KINDS.get(hit["role"]) in live_liste.FIELDS:
+            self.infield = True
         for _ in range(8):  # hat es gewirkt?
             await asyncio.sleep(0.06)
             now = await asyncio.to_thread(self.desk.controls)
@@ -1253,6 +1361,8 @@ class Live:
             if not ok:
                 self.why = _t("Das hat nicht geklappt: {grund}", grund=re.sub(r"^- (NICHT gemacht|Ging nicht):? ?", "", line)[:200])
                 return False
+            if a["a"] == "type" and not self.hush:
+                self._wrote(str(a.get("text") or ""))
             if not self.hush:
                 await self.note("flexano", line[2:])
                 self._remember(line=line[2:])
@@ -1360,7 +1470,7 @@ class Live:
             got = await asyncio.to_thread(self.desk.controls) or got
         return got, []
 
-    async def _web(self, what: str, query: bool = False, again: dict | None = None) -> bool:
+    async def _web(self, what: str, query: bool = False, again: dict | None = None, same: bool = False) -> bool:
         """Seite oder Suche (query) in der Adressleiste des Browsers öffnen. Liegt keiner vorne, den obersten offenen holen, sonst fragen, welcher aufgehen soll."""
         el = await asyncio.to_thread(self.desk.focus)
         if not _browser(f"{el.wm_class} {el.program}") or own(el):
@@ -1393,17 +1503,26 @@ class Live:
                     break
             await asyncio.sleep(0.4)
             self._check()
+        shown = what
         if query and not re.fullmatch(r"(https?://)?(www\.)?[\w-]+(\.[a-z]{2,})+(/\S*)?", what, re.I):
-            what = f"? {what}"  # „? …“ heißt in Chrome und Firefox: suchen, nicht zu einer schon besuchten Seite ergänzen
+            what = f"? {shown}"  # „? …“ heißt in Chrome und Firefox: suchen, nicht zu einer schon besuchten Seite ergänzen
         if secret(await asyncio.to_thread(self.desk.focus)):
             self.why = _t("Vorne ist ein Passwort-Fenster. Das bediene ich nicht, mach das bitte selbst.")
             return False
+        old = self._mine()
+        same = bool(old.get("bar")) and (same or live_kopf.correcting(self.said[-1]))  # verbessert er die Suche von eben: im selben Reiter, statt noch einen aufzumachen
         for once in (True, False):
             self.hold = here = self.desk.window()
             try:
-                ok = await self._steps([{"a": "key", "keys": "ctrl+t"}, {"a": "key", "keys": "ctrl+l"}, {"a": "type", "text": what, "target": "Adressleiste"}, {"a": "key", "keys": "enter"}])
+                ok = await self._steps([*([] if same else [{"a": "key", "keys": "ctrl+t"}]), {"a": "key", "keys": "ctrl+l"}, {"a": "type", "text": what, "target": "Adressleiste"}])
+                if ok and not self.denied and await asyncio.to_thread(self.desk.holds, what, shown) is False:  # ein Zeichen ging verloren: einmal neu tippen, bevor es hinausgeht
+                    ok = await self._silent("ctrl+l") and await self._steps([{"a": "type", "text": what, "target": "Adressleiste"}])
+                if ok and not self.denied:
+                    ok = await self._steps([{"a": "key", "keys": "enter"}])
             finally:
                 self.hold = 0
+            if ok and not self.denied:
+                self._wrote(shown, True, True)
             if ok or not once or self.desk.window() == here:
                 return ok
             await asyncio.sleep(0.6)  # Der Browser selbst hat ein weiteres Fenster aufgemacht: dort nochmal. Bei jedem anderen Fenster bleibt es beim Abbruch
@@ -1922,13 +2041,13 @@ class Live:
             if kind == "key":
                 await asyncio.to_thread(self.desk.key, text)
                 return f"Taste {text}"
-            for i in range(0, min(len(text), 4000), 12):  # in Häppchen, damit Stopp sofort wirkt
+            for i, piece in enumerate(pieces(text[:4000])):  # in Häppchen, damit Stopp sofort wirkt
                 self._check()
                 if i or self.desk.window() != front:  # Hat sich ein Fenster davorgeschoben (Passwort-Abfrage)? Dann keinen Buchstaben mehr
                     now = await asyncio.to_thread(self.desk.focus)
                     if self.desk.window() != front or secret(now) or own(now):
                         return "NICHT gemacht: Beim Tippen hat sich ein anderes Fenster oder ein Passwort-Feld davorgeschoben, deshalb habe ich aufgehört."
-                await asyncio.to_thread(self.desk.type, text[i:i + 12])
+                await asyncio.to_thread(self.desk.type, piece)
             return f"getippt: {text[:80]}"
         raise ValueError(f"unbekannter Schritt „{kind}“")
 
