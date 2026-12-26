@@ -489,7 +489,7 @@ def usage_report(days: int = 30) -> dict:
             if r["ts"] >= t0:
                 tot["today_calls"] += 1; tot["today_cost"] += cost; tot["today_tokens"] += tin + tout; k["today"] += 1
         else:
-            lim = r["err"] == "limit"
+            lim = r["err"] in ("limit", "tag", "guthaben")
             m["errors"] += 1; k["errors"] += 1; tot["errors"] += 1
             if lim:
                 m["limits"] += 1; k["limits"] += 1; tot["limits"] += 1

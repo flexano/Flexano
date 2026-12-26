@@ -136,9 +136,14 @@ AUTH_ERR = re.compile(r"401|403|invalid.{0,20}key|unauthori[sz]ed|forbidden|inco
 
 async def add_and_test(p: str, key: str, verbose: bool = False) -> dict:
     """Key speichern und testen. Lehnt der Anbieter den Key ab, wird er gleich wieder entfernt."""
+    from . import providers
     before = len(settings.api_keys(p))
     settings.add_api_key(p, key)
-    r = await test_provider(p, verbose=False)
+    tok = providers.KEY_ONLY.set(settings.api_keys(p).index(key.strip()))  # genau diesen prüfen, nicht einen, der schon lange läuft
+    try:
+        r = await test_provider(p, verbose=False)
+    finally:
+        providers.KEY_ONLY.reset(tok)
     if not r.get("ok") and AUTH_ERR.search(r.get("error") or "") and len(settings.api_keys(p)) > before:
         settings.remove_api_key(p, len(settings.api_keys(p)) - 1)
         r["error"] = _t("Der Anbieter hat den Key abgelehnt – ist er vollständig kopiert? (Er wurde nicht gespeichert.)")

@@ -213,38 +213,34 @@ def square(img):
     return out
 
 
-LIMIT = re.compile(r"^(429|413)\b|rate.?limit|too many requests|tokens per minute|requests per minute|\bTPM\b|\bRPM\b", re.I)
-DAILY = re.compile(r"per day|\bTPD\b|\bRPD\b|daily|pro tag", re.I)  # Tageslimit: Warten lohnt nicht
-AGAIN = re.compile(r"try again in (?:(\d+)m)?\s*([\d.]+)\s*(ms|s)\b", re.I)
+def _dauer(secs: float) -> str:
+    return f"{secs / 3600:.0f} Std." if secs >= 5400 else f"{max(1, int(secs // 60))} Min."
 
 
 def reason(ref: str, e) -> str:
     """Kurzer Grund statt roher Fehlermeldung: „qwen3.8-27b: Limit“."""
+    from .providers import fehlerart, wartezeit
     m = str(e)
     name = ref.split(":", 1)[-1].split("/")[-1]
-    if isinstance(e, asyncio.TimeoutError) or "zeitüberschreitung" in m.lower():
-        why = "zu langsam"
-    elif LIMIT.search(m) and DAILY.search(m):
-        w = AGAIN.search(m)
-        why = "Tageslimit erreicht" + (f", etwas frei in {w.group(1)} Min." if w and w.group(1) else "")
-    elif LIMIT.search(m) or "quota" in m.lower():
-        why = "Limit"
-    elif re.match(r"^(5\d\d)\b", m):
-        why = f"Anbieter gestört ({m[:3]})"
-    elif re.match(r"^(401|403)\b", m):
-        why = "Key abgelehnt"
-    else:
-        why = m.split(":", 1)[0][:40] or "Fehler"
-    return f"{name}: {why}"
+    art = "zeit" if isinstance(e, asyncio.TimeoutError) else fehlerart(m)
+    wait = wartezeit(m) or 0
+    why = {"zeit": "zu langsam", "tag": "Tageslimit erreicht" + (f", etwas frei in {_dauer(wait)}" if wait >= 60 else ""), "limit": "Limit",
+           "zu_gross": "Anfrage zu lang", "guthaben": "Guthaben aufgebraucht", "key": "Key abgelehnt", "weg": "gibt es dort nicht mehr",
+           "verbindung": "keine Verbindung", "stoerung": "Anbieter gestört" + (f" ({m[:3]})" if m[:3].isdigit() else "")}.get(art)
+    return f"{name}: {why or m.split(':', 1)[0][:40] or 'Fehler'}"
 
 
 def retry_after(msg: str) -> float:
     """Wie lange laut Anbieter gewartet werden soll (Groq: „Please try again in 1.5s“). Sonst 3 Sekunden."""
-    m = AGAIN.search(msg or "")
-    if not m:
-        return 3.0
-    secs = float(m.group(2)) / (1000 if m.group(3).lower() == "ms" else 1) + 60 * int(m.group(1) or 0)
-    return min(max(secs + 0.3, 0.5), 30.0)
+    from .providers import wartezeit
+    secs = wartezeit(msg)
+    return 3.0 if secs is None else min(max(secs + 0.3, 0.5), 30.0)
+
+
+def limit_wait(e) -> float:
+    """Kurz am Minutenlimit? Dann so viele Sekunden warten. 0 = Warten hilft nicht (Tageslimit, Anfrage zu lang, anderer Fehler)."""
+    from .providers import fehlerart
+    return retry_after(str(e)) if fehlerart(str(e)) == "limit" else 0.0
 
 
 def crop_around(img, x: float, y: float, side: int):
@@ -1743,9 +1739,8 @@ class Live:
                     rep = await self._answer(self.thinking, 25)
                 except (asyncio.TimeoutError, ProviderError) as e:
                     errs.append(reason(ref, e))
-                    if LIMIT.search(str(e)) and not DAILY.search(str(e)):
-                        w = retry_after(str(e))
-                        self.wait_s = min(self.wait_s, w) if self.wait_s else w
+                    if frei := limit_wait(e):
+                        self.wait_s = min(self.wait_s, frei) if self.wait_s else frei
                     continue
                 finally:
                     self.thinking = None
@@ -1803,9 +1798,8 @@ class Live:
                 continue
             except ProviderError as e:
                 errs.append(reason(ref, e))
-                if LIMIT.search(str(e)) and not DAILY.search(str(e)):
-                    w = retry_after(str(e))
-                    self.wait_s = min(self.wait_s, w) if self.wait_s else w
+                if frei := limit_wait(e):
+                    self.wait_s = min(self.wait_s, frei) if self.wait_s else frei
                 continue
             finally:
                 self.thinking = None
@@ -1862,10 +1856,10 @@ class Live:
                 return x, y
             except ProviderError as e:
                 # Kommt direkt nach dem ersten Blick und läuft deshalb leicht ins Minuten-Limit: einmal abwarten statt ungenau klicken
-                if last or not LIMIT.search(str(e)) or DAILY.search(str(e)):
+                if last or not (frei := limit_wait(e)):
                     store.log(f"Live: zweiter Blick ausgefallen – {reason(ref, e)}")
                     return x, y
-                end = time.time() + retry_after(str(e))
+                end = time.time() + frei
                 await self.note("flexano", _t("Kurz warten – Limit beim Anbieter ({s} s) …", s=max(1, round(end - time.time()))))
                 while time.time() < end:
                     await asyncio.sleep(0.1)

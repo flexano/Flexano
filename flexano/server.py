@@ -1438,9 +1438,7 @@ async def keys_add(provider: str, body: dict):
 @app.delete("/api/keys/{provider}/{index}")
 async def keys_remove(provider: str, index: int):
     settings.remove_api_key(provider, index)
-    providers.KEY_ACTIVE.pop(provider, None)
-    for k in [k for k in providers.KEY_COOLDOWN if k[0] == provider]:
-        providers.KEY_COOLDOWN.pop(k, None)
+    providers.key_changed(provider)
     return {"ok": True}
 
 

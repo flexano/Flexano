@@ -336,12 +336,18 @@ def info(what: str) -> str:
 
 
 # ------------------------------------------------------------------ fragen
-def _pause(msg: str) -> float:
+def _pause(e: Exception) -> float:
     """So lange (Sekunden) braucht man dieses Modell nicht mehr zu fragen."""
-    from .live import DAILY, LIMIT, retry_after
-    if LIMIT.search(msg):
-        return 900 if DAILY.search(msg) else retry_after(msg)
-    return 600 if re.match(r"40[0134]\b", msg) else 60
+    from .live import retry_after
+    from .providers import fehlerart, wartezeit
+    if isinstance(e, asyncio.TimeoutError):
+        return 60
+    art, msg = fehlerart(str(e)), str(e)
+    if art == "limit":
+        return retry_after(msg)
+    if art == "tag":  # der Anbieter sagt meist genau, wann wieder eine Anfrage frei wird
+        return min(max(wartezeit(msg) or 900, 30), 3600)
+    return {"zu_gross": 5, "guthaben": 3600, "key": 600, "weg": 600, "verbindung": 15}.get(art, 60)
 
 
 async def think(messages: list[dict], wait, again: bool = True) -> tuple[dict, str, object] | None:
@@ -369,7 +375,7 @@ async def think(messages: list[dict], wait, again: bool = True) -> tuple[dict, s
         try:
             rep = await wait(task, 16 if slow else 8)
         except (asyncio.TimeoutError, ProviderError) as e:
-            COOL[ref] = time.time() + _pause(str(e))
+            COOL[ref] = time.time() + _pause(e)
             continue
         if got := plan(rep.text):
             return got, rep.model or ref, rep
