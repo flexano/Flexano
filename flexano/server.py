@@ -1139,7 +1139,7 @@ async def upload(file: UploadFile = File(...), knowledge: int = 0):
     msg = ""
     if knowledge:
         try:
-            msg = features.knowledge_add(dest)
+            msg = await asyncio.to_thread(features.knowledge_add, dest)
         except Exception as e:
             msg = f"Konnte nicht aufnehmen: {e}"
     return {"path": str(dest), "msg": msg}
@@ -1227,7 +1227,10 @@ async def plugin_del(file: str):
 
 @app.post("/api/plugins/test")
 async def plugin_test(body: dict):
-    return {"result": await features.plugin_run(body["name"], body.get("args") or {})}
+    try:
+        return {"result": await features.plugin_run(body["name"], body.get("args") or {})}
+    except RuntimeError as e:
+        return {"result": str(e)}
 
 
 # ---- Auslöser & Webhooks

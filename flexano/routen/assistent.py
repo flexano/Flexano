@@ -284,7 +284,7 @@ async def auftrag_planen(body: dict):
     except ValueError as e:
         raise HTTPException(400, _t(str(e)))
 
-# Abgeschottet: eigener „leerer“ Ursprung → das Projekt-JavaScript kann Flexano' Schnittstelle nicht bedienen
+# Abgeschottet: eigener „leerer“ Ursprung → das Projekt-JavaScript kann Flexanos Schnittstelle nicht bedienen
 _PROJ_CSP = ("sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock "
              "allow-downloads allow-orientation-lock allow-presentation")
 

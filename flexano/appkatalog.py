@@ -114,7 +114,7 @@ def _venv_bin(name: str) -> str | None:
 
 
 def node_bin_dir() -> Path | None:
-    """Ordner mit node/npx aus Flexano' eigenem Node.js – oder None."""
+    """Ordner mit node/npx aus Flexanos eigenem Node.js – oder None."""
     if not NODE_DIR.exists():
         return None
     for d in sorted(NODE_DIR.iterdir(), reverse=True):  # neueste Version zuerst
@@ -156,7 +156,7 @@ def _node_asset() -> tuple[str, str]:
 
 
 async def install_node(progress=None) -> str:
-    """Node.js (aktuelle LTS) von nodejs.org laden, Prüfsumme kontrollieren, in Flexano' Ordner entpacken."""
+    """Node.js (aktuelle LTS) von nodejs.org laden, Prüfsumme kontrollieren, in Flexanos Ordner entpacken."""
     import hashlib
     import tarfile
     import tempfile

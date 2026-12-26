@@ -246,7 +246,7 @@ async def t_network(a, ctx):
     host = str(a.get("host") or "").strip()
     if act == "info":
         ip, gw = own_ip(), await gateway()
-        lines = [f"Diese PC: {socket.gethostname()} – IP {ip}" + (f" (Netz {own_network(ip)})" if own_network(ip) else ""),
+        lines = [f"Dieser PC: {socket.gethostname()} – IP {ip}" + (f" (Netz {own_network(ip)})" if own_network(ip) else ""),
                  f"Router: {gw or 'unbekannt'}"]
         try:
             from .tools import TOOLS

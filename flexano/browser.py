@@ -1,4 +1,4 @@
-"""Flexano' eigener Browser.
+"""Flexanos eigener Browser.
 
 Ein getrenntes Browser-Profil (data/browser-profile), das nur Flexano benutzt.
 Der Agent liest Seiten als nummerierte Liste von Bedienelementen und klickt/tippt

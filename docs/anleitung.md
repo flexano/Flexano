@@ -108,7 +108,7 @@ Unter „Regler & Stärke“ steht bei jeder Wahl, was sie für **Dauer, Tokens 
 - Die **Live-Ansicht** zeigt wie ein Terminal jeden Befehl mit Ausgabe und jede PC-Aktion. Befehle mit **Admin-Rechten (sudo)** sind orange markiert. Danach klappt sie zu (Klick öffnet sie wieder). Ausschaltbar: Einstellungen → Chat → „Live-Ansicht“.
 
 ## Team-Fenster
-Im **Team**-Stammbaum öffnet ein Klick auf einen Agenten sein Fenster: **Steckbrief** (wer er ist) · **Einstellen** (Name, Rolle, Persönlichkeit, Modell, Werkzeuge; beim Chef: Flexano' Name und Art) · **Schreiben** (direkt mit diesem Agenten chatten). Jeder Agent kennt seine eigene Rolle und stellt sich so vor.
+Im **Team**-Stammbaum öffnet ein Klick auf einen Agenten sein Fenster: **Steckbrief** (wer er ist) · **Einstellen** (Name, Rolle, Persönlichkeit, Modell, Werkzeuge; beim Chef: Flexanos Name und Art) · **Schreiben** (direkt mit diesem Agenten chatten). Jeder Agent kennt seine eigene Rolle und stellt sich so vor.
 
 ## Telefonieren & Sprachnachrichten
 - **Flexano ruft dich an:** Sag z. B. „Ruf mich an, wenn der Download fertig ist“. Dann klingelt es im Dashboard (mit Ton) und auf dem Handy (Telegram mit „Annehmen“-Knopf, ntfy, Discord …). Ein Tipp öffnet die Anruf-Seite, und ihr redet freihändig, mit Dazwischenreden. „Auflegen“ oder „Tschüss“ beendet den Anruf.
@@ -316,7 +316,7 @@ Dashboard → **🛠 Werkstatt**:
 ## Umzug & Sync mit Hermes und OpenClaw
 
 Dashboard → **🔄 Umzug & Sync**: Notizen, Wissen über dich, Persönlichkeit (SOUL.md), Skills, OpenClaw-Tagebuch
-(→ Wissensbasis) und Hermes-Zeitpläne zu Flexano holen – oder Flexano' Wissen und Skills zu Hermes/OpenClaw schicken –
+(→ Wissensbasis) und Hermes-Zeitpläne zu Flexano holen – oder Flexanos Wissen und Skills zu Hermes/OpenClaw schicken –
 oder **dauerhaft abgleichen** (alle X Minuten, in beide Richtungen; bei geänderten Skills gewinnt die neuere Fassung).
 Vor Änderungen an Hermes/OpenClaw-Dateien legt Flexano eine Sicherung (`*.flexano-sicherung-*`) daneben. Übernommene
 Zeitpläne sind erst aus, damit nichts doppelt läuft. Ordner: `~/.hermes` und `~/.openclaw` (änderbar).

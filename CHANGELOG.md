@@ -353,7 +353,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   und brauchen sie ein Python-Paket, fragt Flexano vorher. Fertige Apps sucht und verbindet die KI jetzt selbst
   (`app_search`, `app_connect`), bevor sie etwas neu baut
 - **Sicherheit:** Nach fremden Inhalten (Webseite, App, Schnittstelle) fragen SSH-Befehle, verändernde Web-Anfragen und
-  Android-Befehle immer nach. Die KI kann Flexano' eigene Schnittstelle nicht aufrufen und schreibt neue Funktionen
+  Android-Befehle immer nach. Die KI kann Flexanos eigene Schnittstelle nicht aufrufen und schreibt neue Funktionen
   nicht mehr an der Werkstatt vorbei. „Nur lesen“ gilt auch für andere Geräte
 
 ## 1.8.0 – Flexano baut sich selbst Funktionen, Plan & Regeln, Notion
@@ -464,7 +464,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - Flexano antwortet in der Sprache, in der du schreibst (Einstellung „Antwortsprache“: `auto` oder fest, z. B. Deutsch)
 - Telegram- und Discord-Befehlsmenüs erscheinen in der eingestellten Sprache und werden beim Umstellen neu angemeldet
 - Datum, Uhrzeit und Zahlen im passenden Format der Sprache
-- Weitere Sprachen lassen sich leicht ergänzen: eine Datei pro Sprache in `flexano/i18n/`, übersetzt mit Flexano' eigenen
+- Weitere Sprachen lassen sich leicht ergänzen: eine Datei pro Sprache in `flexano/i18n/`, übersetzt mit Flexanos eigenen
   KI-Modellen (`tools/i18n_translate.py`), geprüft mit `tools/i18n_check.py`
 
 ## 1.2.0 – jetzt auch für Windows und Mac

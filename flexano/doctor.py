@@ -427,7 +427,7 @@ async def explain(models_level: int | None = None) -> str:
                                       "Nenne KEINE konkreten Modellnamen, die nicht im Bericht stehen.\n"
                                       "- Anbieter-Limits (429, quota, per day) erholen sich von selbst (Minuten bis zum nächsten Tag); Flexano weicht solange auf andere "
                                       "Modelle aus. Mehr Anbieter eintragen (z. B. Cerebras, SambaNova, Mistral) gibt mehr Ausweichmöglichkeiten.\n"
-                                      "- „413 Request too large“ bei Groq betrifft Flexano' interne Arbeitsschritte, nicht die Länge der Nutzer-Nachrichten; "
+                                      "- „413 Request too large“ bei Groq betrifft Flexanos interne Arbeitsschritte, nicht die Länge der Nutzer-Nachrichten; "
                                       "Flexano weicht dann automatisch aus. Der Nutzer muss dafür nichts tun."},
         {"role": "user", "content": text[:12000]}], None, quiet, "doktor")
     return rep.text

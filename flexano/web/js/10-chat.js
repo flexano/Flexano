@@ -465,7 +465,7 @@ async function bench() {
   await api("POST", "/api/scout/bench", { refs }); toast(t("Teste {n} Modelle – dauert 1–3 Minuten", { n: Math.min(refs.length, 16) })); loadScout();
 }
 
-// ================================================================ BROWSER (Flexano' eigener)
+// ================================================================ BROWSER (Flexanos eigener)
 let BWT = null, BWURL = "";
 async function loadBrowser() {
   const st = await api("GET", "/api/browser");

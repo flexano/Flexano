@@ -12,7 +12,7 @@ Herunterladen von einem anderen Rechner:   curl -O http://<flexano-pc>:8765/flex
   python3 flexano-dev.py an NAME | aus NAME         ein-/ausschalten
   python3 flexano-dev.py testen NAME WERKZEUG '{"x": 1}'
   python3 flexano-dev.py route NAME ROUTE '{"x": 1}'
-  python3 flexano-dev.py bauen werkzeug|erweiterung|skill "Beschreibung" [ORDNER]   Flexano' KI baut es für dich
+  python3 flexano-dev.py bauen werkzeug|erweiterung|skill "Beschreibung" [ORDNER]   Flexanos KI baut es für dich
   python3 flexano-dev.py fragen "Text"              Flexano etwas fragen
   python3 flexano-dev.py logs [ANZAHL]
   python3 flexano-dev.py mcp                        MCP-Server für KI-Coding-Tools (Claude Code, Cursor, Windsurf, Cline, Zed …)
@@ -39,7 +39,7 @@ def conf():
         except Exception:
             pass
     tok = os.environ.get("FLEXANO_DEV_TOKEN") or c.get("token", "")
-    if not tok:  # auf demselben PC wie Flexano: Schlüssel direkt aus Flexano' Datei nehmen
+    if not tok:  # auf demselben PC wie Flexano: Schlüssel direkt aus Flexanos Datei nehmen
         local = Path(__file__).resolve().parent / "data" / "secrets.json"
         try:
             tok = json.loads(local.read_text()).get("dev_token", "")
@@ -104,7 +104,7 @@ MCP_TOOLS = [
      {"name": {"type": "string"}, "werkzeug": {"type": "string"}, "args": {"type": "object"}}, ["name", "werkzeug"]),
     ("flexano_route_testen", "Ruft eine Schnittstelle (ROUTES) einer Erweiterung auf.",
      {"name": {"type": "string"}, "route": {"type": "string"}, "body": {"type": "object"}}, ["name", "route"]),
-    ("flexano_logs", "Die letzten Einträge aus Flexano' Protokoll (Fehler, Warnungen).", {"anzahl": {"type": "integer"}}, []),
+    ("flexano_logs", "Die letzten Einträge aus Flexanos Protokoll (Fehler, Warnungen).", {"anzahl": {"type": "integer"}}, []),
     ("flexano_fragen", "Gibt Flexano (dem KI-Assistenten) eine Aufgabe und liefert die Antwort.", {"text": {"type": "string"}}, ["text"]),
 ]
 

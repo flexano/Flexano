@@ -370,7 +370,7 @@ def missing_packages(pkgs: list[str]) -> list[str]:
 
 
 async def install_packages(pkgs: list[str]) -> tuple[bool, str]:
-    """Pakete aus PyPI in Flexano' eigene Umgebung installieren (keine Adressen, keine Optionen – nur Paketnamen)."""
+    """Pakete aus PyPI in Flexanos eigene Umgebung installieren (keine Adressen, keine Optionen – nur Paketnamen)."""
     bad = [p for p in pkgs if not PKG_RE.match(p)]
     if bad:
         return False, "Ungültige Paketnamen: " + ", ".join(bad)

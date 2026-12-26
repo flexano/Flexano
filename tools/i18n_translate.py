@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fehlende Übersetzungen mit Flexano' eigenen KI-Modellen erzeugen.
+"""Fehlende Übersetzungen mit Flexanos eigenen KI-Modellen erzeugen.
 
   python tools/i18n_translate.py                 alle Sprachen, nur fehlende Texte
   python tools/i18n_translate.py en fr           nur diese Sprachen

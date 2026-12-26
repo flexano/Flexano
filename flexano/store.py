@@ -57,6 +57,30 @@ def q(sql: str, args=(), one=False):
     return (rows[0] if rows else None) if one else rows
 
 
+def insert(sql: str, args=()) -> int:
+    """Einfügen → Nummer des neuen Eintrags (nicht „die höchste“: die könnte inzwischen jemand anderem gehören)."""
+    with _db_lock:
+        try:
+            cur = _db.execute(sql, args)
+            _db.commit()
+            return cur.lastrowid
+        except Exception:
+            _db.rollback()
+            raise
+
+
+def many(*steps) -> None:
+    """Mehrere Änderungen ganz oder gar nicht: many((sql, zeilen), …) – viel schneller als einzeln."""
+    with _db_lock:
+        try:
+            for sql, rows in steps:
+                _db.executemany(sql, rows)
+            _db.commit()
+        except Exception:
+            _db.rollback()
+            raise
+
+
 def log(msg: str, level: str = "info"):
     q("INSERT INTO logs(level,msg,ts) VALUES(?,?,?)", (level, str(msg)[:4000], time.time()))
     q("DELETE FROM logs WHERE id < (SELECT MAX(id) - 3000 FROM logs)")

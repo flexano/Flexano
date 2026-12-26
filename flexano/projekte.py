@@ -595,7 +595,7 @@ async def t_project_run(a, ctx):
         need = missing_packages([l for l in req.read_text("utf-8").split() if l and not l.startswith("#")])
         if need:
             if not (getattr(ctx, "approve", None) and await ctx.approve("pakete", "Das Programm braucht diese Python-Pakete:\n" +
-                                                                       "\n".join(f"• {p}" for p in need) + "\nInstallieren (in Flexano' eigene Umgebung)?",
+                                                                       "\n".join(f"• {p}" for p in need) + "\nInstallieren (in Flexanos eigene Umgebung)?",
                                                                        {"packages": need})):
                 return "Ohne die Pakete startet das Programm nicht – der Nutzer hat sie nicht erlaubt."
             ok, out = await install_packages(need)

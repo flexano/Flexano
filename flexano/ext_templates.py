@@ -85,7 +85,7 @@ call('info');setInterval(()=>call('info'),1000);
     "kanal": {
         "extension.json": M(name="{{name}}", title="{{name}}", description="Eigener Chat-Kanal (Beispiel: liest Nachrichten aus einer Datei)", icon="📡",
                             version="1.0.0", settings={"intervall": {"label": "Prüfen alle … Sekunden", "type": "number", "default": 5}}),
-        "main.py": '''"""Eigener Chat-Kanal: Schreib eine Zeile in daten/eingang.txt – Flexano' Antwort landet in daten/ausgang.txt.
+        "main.py": '''"""Eigener Chat-Kanal: Schreib eine Zeile in daten/eingang.txt – Flexanos Antwort landet in daten/ausgang.txt.
 So kann man jede beliebige Quelle anbinden (eigene App, Gerät, Webseite …)."""
 import asyncio
 

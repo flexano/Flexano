@@ -420,7 +420,7 @@ const HELP = [
     x: t("„**Fass mir jeden Morgen um 8 die Nachrichten zusammen**“ – Flexano legt einen Zeitplan an. Auslöser reagieren auf Ereignisse (z. B. neue Datei). Beim **Schlafen** geht Flexano nachts die Gespräche durch, räumt das Gedächtnis auf, verbessert Skills und prüft die Modelle."),
     chat: [], term: [] },
   { id: "team", ic: "users", t: t("Team & Sub-Agenten"), s: t("Spezialisten für große Aufgaben"), page: "agents",
-    x: t("Bei großen Aufgaben verteilt Flexano Teile an **Spezialisten** (Sub-Agenten) – z. B. Recherche, Programmieren, Prüfen. Unter **Team** siehst du den Stammbaum. **Ein Klick auf einen Agenten** öffnet sein Fenster: **Steckbrief** (wer er ist, Aufgabe, Modell, Chef, Team), **Einstellen** (Name, Rolle, Persönlichkeit, Modell, Werkzeuge – beim Chef auch Flexano' Name und Art) und **Schreiben** (direkt mit genau diesem Agenten chatten)."),
+    x: t("Bei großen Aufgaben verteilt Flexano Teile an **Spezialisten** (Sub-Agenten) – z. B. Recherche, Programmieren, Prüfen. Unter **Team** siehst du den Stammbaum. **Ein Klick auf einen Agenten** öffnet sein Fenster: **Steckbrief** (wer er ist, Aufgabe, Modell, Chef, Team), **Einstellen** (Name, Rolle, Persönlichkeit, Modell, Werkzeuge – beim Chef auch Flexanos Name und Art) und **Schreiben** (direkt mit genau diesem Agenten chatten)."),
     chat: [], term: [] },
   { id: "skills", ic: "book-open", t: t("Skills & eigene Werkzeuge"), s: t("Gelerntes und Selbstgebautes"), page: "skills",
     x: t("**Skills** sind Anleitungen, die Flexano sich selbst schreibt, wenn es eine Aufgabe gelöst hat – so wird es mit der Zeit besser. Unter **Werkstatt** baut Flexano eigene Werkzeuge und Erweiterungen (z. B. einen Gewohnheiten-Tracker); sie laufen erst nach deiner Freigabe."),

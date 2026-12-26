@@ -1,22 +1,23 @@
 """Zusatzfunktionen: Budget-Wächter, Wissensbasis, Rückgängig, Aufgabenliste, eigene Werkzeuge, Bilder verstehen."""
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import base64
+import filecmp
 import json
 import mimetypes
 import re
 import shutil
 import sys
+import tempfile
 import time
 import uuid
-import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from . import ablage, dokumente, prozesse, store
 from .config import DATA, settings
-from . import store
 
 # ================================================================== Budget-Wächter
 def is_free_model(ref: str) -> bool:
@@ -77,50 +78,81 @@ store.q("CREATE TABLE IF NOT EXISTS kdocs(id TEXT PRIMARY KEY, name TEXT, path T
 store.q("CREATE VIRTUAL TABLE IF NOT EXISTS kchunks USING fts5(content, doc_id UNINDEXED, idx UNINDEXED)")
 
 
-def extract_text(path: Path) -> str:
-    suf = path.suffix.lower()
-    if suf == ".pdf":
-        from pypdf import PdfReader
-        return "\n\n".join((p.extract_text() or "") for p in PdfReader(str(path)).pages)
-    if suf == ".docx":
-        with zipfile.ZipFile(path) as z:
-            xml = z.read("word/document.xml").decode("utf-8", "replace")
-        xml = re.sub(r"</w:p>", "\n", xml)
-        return re.sub(r"<[^>]+>", "", xml)
-    if suf in (".html", ".htm"):
-        from .tools import html_to_text
-        return html_to_text(path.read_text("utf-8", "replace"))[1]
-    return path.read_text("utf-8", "replace")
+def _chunks(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
+    """Text in Abschnitte schneiden – möglichst an Absätzen oder Satzenden, mit etwas Überlappung."""
+    out, i = [], 0
+    while i < len(text):
+        end = min(len(text), i + size)
+        if end < len(text):
+            for sep in ("\n\n", "\n", ". ", " "):
+                cut = text.rfind(sep, i + size // 2, end)
+                if cut > 0:
+                    end = cut + len(sep)
+                    break
+        if part := text[i:end].strip():
+            out.append(part)
+        if end >= len(text):
+            break
+        i = max(i + 1, end - overlap)
+        if (space := text.find(" ", i, end)) > 0:  # nicht mitten im Wort anfangen
+            i = space + 1
+    return out
 
 
 def knowledge_add(src: Path, name: str | None = None) -> str:
     src = Path(src)
-    text = extract_text(src)
-    if not text.strip():
+    if not src.is_file():
+        return f"{src.name} ist keine Datei."
+    title = name or src.name
+    try:
+        text = dokumente.text_aus(src)
+    except dokumente.Unlesbar as e:
+        return str(e)
+    if not text.strip() or "\0" in text[:4000]:
         return f"Kein Text in {src.name} gefunden."
+    note = ""
+    for r in store.q("SELECT name, path, added FROM kdocs WHERE chars=? OR name=?", (len(text), title)):
+        try:
+            same = filecmp.cmp(src, r["path"], shallow=False)
+        except OSError:
+            same = False
+        if same:
+            return f"„{title}“ ist schon in der Wissensbasis" + (f" (als „{r['name']}“)" if r["name"] != title else "") + "."
+        if r["name"] == title:  # gleicher Name, anderer Inhalt: beide behalten, aber unterscheidbar
+            note = f" Ein anderes Dokument mit diesem Namen (vom {datetime.fromtimestamp(r['added']):%d.%m.%Y}) bleibt daneben bestehen."
+    if note:
+        title = f"{title} ({datetime.now():%d.%m.%Y %H:%M})"
+    parts = _chunks(text)
     did = uuid.uuid4().hex[:10]
     dest = KDIR / f"{did}_{src.name}"
-    if src.resolve() != dest.resolve():
-        shutil.copy(src, dest)
-    store.q("INSERT INTO kdocs VALUES(?,?,?,?,?)", (did, name or src.name, str(dest), time.time(), len(text)))
-    size, overlap, i, n = 1200, 200, 0, 0
-    while i < len(text):
-        chunk = text[i:i + size]
-        store.q("INSERT INTO kchunks(content, doc_id, idx) VALUES(?,?,?)", (chunk, did, n))
-        i += size - overlap
-        n += 1
-    return f"„{name or src.name}“ in die Wissensbasis aufgenommen ({len(text)} Zeichen, {n} Abschnitte)."
+    shutil.copy(src, dest)
+    store.many(("INSERT INTO kdocs VALUES(?,?,?,?,?)", [(did, title, str(dest), time.time(), len(text))]),
+               ("INSERT INTO kchunks(content, doc_id, idx) VALUES(?,?,?)", [(c, did, n) for n, c in enumerate(parts)]))
+    return f"„{title}“ in die Wissensbasis aufgenommen ({len(text)} Zeichen, {len(parts)} Abschnitte).{note}"
+
+
+_FILL = set("der die das den dem des ein eine einen einem einer und oder aber ist sind war hat haben wie was wer wann warum wo für mit von vom zum zur bei auf aus nach "
+            "über unter nicht auch noch nur ich mir mich mein meine du dir sie wir uns the and for with what when where how are was".split())
+
+
+def _stem(w: str) -> str:
+    """Grobe Grundform, damit „Kündigungsfristen“ auch „Kündigungsfrist“ findet."""
+    for end in ("ungen", "ern", "en", "er", "es", "e", "n", "s"):
+        if w.endswith(end) and len(w) - len(end) >= 5:
+            return w[:-len(end)]
+    return w
 
 
 def knowledge_search(query: str, k: int = 5) -> list[dict]:
-    terms = [t for t in re.findall(r"\w+", query) if len(t) > 2]
+    terms = list(dict.fromkeys(t for t in re.findall(r"\w+", str(query).lower()) if len(t) > 2 and t not in _FILL))[:20]
     if not terms:
         return []
-    fts = " OR ".join(f'"{t}"' for t in terms)
+    fts = " OR ".join(f'"{_stem(t)}"*' if len(t) > 3 else f'"{t}"' for t in terms)
     try:
-        return store.q("""SELECT c.content, d.name FROM kchunks c JOIN kdocs d ON d.id=c.doc_id
-                          WHERE kchunks MATCH ? ORDER BY rank LIMIT ?""", (fts, k))
+        return store.q("""SELECT c.content, d.name, d.id, c.idx FROM kchunks c JOIN kdocs d ON d.id=c.doc_id
+                          WHERE kchunks MATCH ? ORDER BY rank LIMIT ?""", (fts, max(1, min(50, k))))
     except Exception:
+        swallowed()
         return []
 
 
@@ -155,9 +187,10 @@ def checkpoint(path: Path, reason: str = "") -> None:
     if existed:
         if path.stat().st_size > 20_000_000:
             shutil.rmtree(d)
+            store.log(f"Kein Sicherungspunkt für {path} – die Datei ist größer als 20 MB", "warn")
             return
         shutil.copy2(path, d / "datei")
-    (d / "meta.json").write_text(json.dumps({"path": str(path), "existed": existed, "ts": time.time(), "reason": reason}))
+    ablage.write_json(d / "meta.json", {"path": str(path), "existed": existed, "ts": time.time(), "reason": reason})
     # nur die letzten 300 behalten
     for old in sorted(CPDIR.iterdir())[:-300]:
         shutil.rmtree(old, ignore_errors=True)
@@ -167,7 +200,7 @@ def checkpoints_list(limit: int = 100) -> list[dict]:
     out = []
     for d in sorted(CPDIR.iterdir(), reverse=True)[:limit]:
         try:
-            m = json.loads((d / "meta.json").read_text())
+            m = json.loads((d / "meta.json").read_text("utf-8"))
             out.append({"id": d.name, **m})
         except Exception:
             swallowed()
@@ -175,10 +208,10 @@ def checkpoints_list(limit: int = 100) -> list[dict]:
 
 
 def checkpoint_restore(cid: str) -> str:
-    d = CPDIR / cid
-    if not d.exists() or "/" in cid:
+    d = CPDIR / str(cid).strip()
+    if not re.fullmatch(r"\d+", str(cid).strip()) or not (d / "meta.json").exists():
         return "Sicherungspunkt nicht gefunden."
-    m = json.loads((d / "meta.json").read_text())
+    m = json.loads((d / "meta.json").read_text("utf-8"))
     p = Path(m["path"])
     checkpoint(p, "vor dem Rückgängigmachen")
     if m["existed"]:
@@ -202,18 +235,25 @@ def todos(status: str | None = None):
 def _todos_changed():
     """Handy-Widgets & Co. Bescheid geben (nur wenn Flexano läuft)."""
     try:
-        import asyncio
         from . import push
         if push.BROADCAST:
-            asyncio.get_running_loop().create_task(push.BROADCAST({"type": "todos_changed"}))
-    except Exception:
-        swallowed()
+            asyncio.get_running_loop()
+            nebenbei(push.BROADCAST({"type": "todos_changed"}))
+    except RuntimeError:
+        pass  # kein Server-Takt (Terminal-Befehl) – niemand da, dem man Bescheid geben könnte
 
 
 def todo_add(text: str, due: str = "", note: str = "") -> int:
-    store.q("INSERT INTO todos(text,status,created,due,note) VALUES(?,?,?,?,?)", (text, "offen", time.time(), due, note))
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("Die Aufgabe ist leer")
+    tid = store.insert("INSERT INTO todos(text,status,created,due,note) VALUES(?,?,?,?,?)", (text, "offen", time.time(), due or "", note or ""))
     _todos_changed()
-    return store.q("SELECT MAX(id) m FROM todos", one=True)["m"]
+    return tid
+
+
+def todo_get(tid: int) -> dict | None:
+    return store.q("SELECT * FROM todos WHERE id=?", (tid,), one=True)
 
 
 def todo_set(tid: int, **kw):
@@ -233,17 +273,23 @@ PDIR = DATA / "plugins"
 PDIR.mkdir(exist_ok=True)
 RUNNER = '''
 import json, sys, importlib.util
+args = json.loads(sys.stdin.buffer.read() or b"{}")
+sys.stdin = open(__import__("os").devnull)
 spec = importlib.util.spec_from_file_location("plugin", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-res = m.run(json.loads(sys.argv[2]))
-print(res if isinstance(res, str) else json.dumps(res, ensure_ascii=False, default=str))
+res = m.run(args)
+if hasattr(res, "__await__"):
+    import asyncio
+    async def _w(): return await res
+    res = asyncio.run(_w())
+print("" if res is None else res if isinstance(res, str) else json.dumps(res, ensure_ascii=False, default=str))
 '''
-PLUGIN_TEMPLATE = '''"""{description}"""
+PLUGIN_TEMPLATE = '''# {title}
 # Von Flexano erstellt am {date}. Ein Werkzeug = diese Datei. run(args) gibt Text zurück.
 NAME = {name!r}
 DESCRIPTION = {description!r}
 PARAMETERS = {parameters}
-REQUIRED = {required}
+REQUIRED = {required!r}
 
 
 {code}
@@ -266,7 +312,7 @@ def _plugin_meta(path: Path) -> dict | None:
                 continue
             if key in ("NAME", "DESCRIPTION", "PARAMETERS", "REQUIRED"):
                 meta[key.lower()] = val
-    if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
+    if not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "run" for n in tree.body):
         meta["error"] = "Funktion run(args) fehlt"
     return meta
 
@@ -283,30 +329,37 @@ def plugins_all() -> list[dict]:
 
 
 def plugin_create(name: str, description: str, parameters: dict, required: list, code: str, by_agent: bool = True) -> str:
-    name = re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_")[:40]
-    if not name or "def run" not in code:
+    import pprint
+    name = re.sub(r"[^a-z0-9_]", "_", str(name).lower()).strip("_")[:40]
+    code = str(code)
+    if m := re.search(r"```(?:python|py)?[ \t]*\n(.*?)\n```", code, re.S):  # Code im Markdown-Block
+        code = m.group(1)
+    if not name or not re.search(r"^(?:async )?def run\b", code, re.M):
         return "Name fehlt oder der Code hat keine Funktion run(args)."
-    text = PLUGIN_TEMPLATE.format(description=description.replace('"""', "'"), date=time.strftime("%d.%m.%Y %H:%M"), name=name,
-                                  parameters=json.dumps(parameters or {}, ensure_ascii=False, indent=4),
-                                  required=json.dumps(required or []), code=code.strip())
+    text = PLUGIN_TEMPLATE.format(title=" ".join(str(description).split())[:200], date=time.strftime("%d.%m.%Y %H:%M"), name=name, description=str(description),
+                                  parameters=pprint.pformat(parameters or {}, width=110, sort_dicts=False), required=[str(r) for r in required or []], code=code.strip())
     need = by_agent and settings.get("security.plugins_need_approval", True)
-    target = PDIR / (f"{name}.py.pending" if need else f"{name}.py")
-    (PDIR / f"{name}.py").unlink(missing_ok=True)
-    target.write_text(text, "utf-8")
-    meta = _plugin_meta(target)
+    live, waiting = PDIR / f"{name}.py", PDIR / f"{name}.py.pending"
+    with tempfile.TemporaryDirectory(prefix="flexano-werkzeug-") as d:  # erst prüfen, dann speichern: Ein Fehler lässt das alte Werkzeug in Ruhe
+        probe = Path(d) / f"{name}.py"
+        probe.write_text(text, "utf-8")
+        meta = _plugin_meta(probe) or {}
     if meta.get("error"):
-        target.unlink()
         return f"Werkzeug fehlerhaft: {meta['error']}"
-    return (f"Werkzeug „plugin_{name}“ angelegt. Es wartet auf Freigabe im Dashboard (Werkzeuge → Eigene Werkzeuge)."
-            if need else f"Werkzeug „plugin_{name}“ ist sofort einsatzbereit.")
+    ablage.write_text(waiting if need else live, text)
+    if need:
+        return (f"Werkzeug „plugin_{name}“ angelegt. Es wartet auf Freigabe im Dashboard (Werkzeuge → Eigene Werkzeuge)."
+                + (" Bis dahin gilt die bisherige Fassung." if live.exists() else ""))
+    waiting.unlink(missing_ok=True)
+    return f"Werkzeug „plugin_{name}“ ist sofort einsatzbereit."
 
 
 def plugin_approve(file: str, ok: bool):
     p = PDIR / Path(file).name
-    if not p.exists():
+    if not p.is_file():
         return
     if ok:
-        p.rename(PDIR / p.name.replace(".py.pending", ".py"))
+        p.replace(PDIR / p.name.replace(".py.pending", ".py"))
     else:
         p.unlink()
 
@@ -316,25 +369,55 @@ def plugin_delete(file: str):
 
 
 async def plugin_run(name: str, args: dict) -> str:
-    p = PDIR / f"{name}.py"
-    if not p.exists():
+    p = PDIR / f"{Path(name).name}.py"
+    if not p.is_file():
         return "Werkzeug nicht gefunden oder nicht freigegeben."
-    proc = await asyncio.create_subprocess_exec(sys.executable, "-I", "-c", RUNNER, str(p), json.dumps(args),
-                                                cwd=settings.get("tools.workdir"), stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT)
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), 120)
-    except asyncio.TimeoutError:
-        proc.kill()
-        return "Zeitlimit überschritten."
-    return out.decode("utf-8", "replace")[-8000:]
+    work = Path(settings.get("tools.workdir"))
+    work.mkdir(parents=True, exist_ok=True)
+    r = await prozesse.run([sys.executable, "-I", "-X", "utf8", "-c", RUNNER, str(p)], cwd=work, timeout=120, stdin=json.dumps(args).encode())
+    out = prozesse.sauber(r.out).strip()
+    if r.timed_out:
+        return "Zeitlimit (120 s) überschritten – das Werkzeug wurde beendet." + (f"\nBis dahin: {out[-1500:]}" if out else "")
+    if r.code:
+        raise RuntimeError(f"Das Werkzeug ist abgestürzt:\n{out[-3000:]}")
+    return out[-8000:] or "(keine Ausgabe)"
 
 
 # ================================================================== Bilder verstehen
+MAX_SIDE = 1600  # größer sehen Bild-Modelle nicht – mehr kostet nur Zeit und sprengt ihre Grenzen
+
+
 def image_from_file(path: str) -> dict:
+    """Bilddatei für ein Bild-Modell: richtig herum, höchstens 1600 Punkte breit, als PNG oder JPEG."""
     p = Path(path)
+    raw = p.read_bytes()
     mime = mimetypes.guess_type(p.name)[0] or "image/png"
-    return {"mime": mime, "data": base64.b64encode(p.read_bytes()).decode()}
+    try:
+        import io
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(raw)) as im:
+            turned = (im.getexif() or {}).get(274, 1) not in (0, 1)
+            if max(im.size) > MAX_SIDE or turned or len(raw) > 3_000_000 or im.format not in ("PNG", "JPEG", "WEBP"):
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((MAX_SIDE, MAX_SIDE))
+                buf = io.BytesIO()
+                if im.mode in ("RGBA", "LA", "P") and "transparency" in im.info or im.mode in ("RGBA", "LA"):
+                    im = im.convert("RGBA")
+                    flat = Image.new("RGB", im.size, "white")
+                    flat.paste(im, mask=im.getchannel("A"))
+                    im = flat
+                if len(raw) < 1_500_000 and p.suffix.lower() == ".png":  # Bildschirmfotos: gestochen scharf lassen
+                    im.save(buf, "PNG")
+                    mime = "image/png"
+                else:
+                    im.convert("RGB").save(buf, "JPEG", quality=88)
+                    mime = "image/jpeg"
+                raw = buf.getvalue()
+            else:
+                mime = Image.MIME.get(im.format, mime)
+    except Exception:
+        swallowed()  # unbekanntes Format – dann eben, wie es ist
+    return {"mime": mime, "data": base64.b64encode(raw).decode()}
 
 
 async def describe_images(images: list[dict], question: str = "") -> str:
@@ -450,115 +533,149 @@ def ffmpeg_exe() -> str | None:
         return None
 
 
-async def _run(*args, timeout=180) -> tuple[int, bytes]:
-    import asyncio as _a
-    from . import osapi
-    p = await _a.create_subprocess_exec(*args, stdout=_a.subprocess.PIPE, stderr=_a.subprocess.STDOUT,
-                                        stdin=_a.subprocess.DEVNULL, **osapi.hidden())  # kein aufblitzendes Konsolenfenster
-    try:
-        out, _ = await _a.wait_for(p.communicate(), timeout)
-    except _a.TimeoutError:
-        p.kill()  # nicht ewig weiterlaufen lassen
-        raise
-    return p.returncode, out
+async def _run(*args, timeout=180, keep: int = 60_000_000) -> tuple[int, bytes]:
+    """Programm unsichtbar ausführen → (Code, Ausgabe). Dauert es zu lange, wird es samt Kindern beendet (TimeoutError)."""
+    r = await prozesse.run(list(args), timeout=timeout, keep=keep)
+    if r.timed_out:
+        raise asyncio.TimeoutError(f"{Path(str(args[0])).name} hat nach {int(timeout)} Sekunden nicht geantwortet")
+    return r.code, r.data
 
 
 async def video_info(path: str) -> dict:
     """Dauer eines Videos (über ffmpeg)."""
-    import re as _re
     exe = ffmpeg_exe()
     if not exe:
         return {}
     _, out = await _run(exe, "-hide_banner", "-i", path, timeout=30)
-    m = _re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", out.decode("utf-8", "replace"))
+    m = re.search(r"Duration: (\d+):(\d+):(\d+\.?\d*)", out.decode("utf-8", "replace"))
     return {"seconds": int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))} if m else {}
 
 
+MODEL_EXT = {".glb", ".gltf", ".obj", ".stl", ".ply", ".fbx", ".3mf", ".dae"}
+MAX_FILES = 10
+
+
 async def prepare_attachments(files: list[dict], question: str, emit=None) -> tuple[str, list]:
-    """Wandelt Anhänge in Text um, den jedes Modell versteht: Video → Standbilder + Ton, Musik → Text, Dateien → Pfad/Inhalt."""
-    import base64 as _b64
-    import tempfile
-    from pathlib import Path as _P
-    from . import providers
+    """Wandelt Anhänge in Text um, den jedes Modell versteht: Video → Standbilder + Ton, Musik → Text, Dokumente → Inhalt."""
     notes, images = [], []
-    work = _P(settings.get("tools.workdir"))
+    work = Path(settings.get("tools.workdir")).resolve()
 
     async def say(t):
         if emit:
             await emit({"type": "status", "text": t})
-    for f in files[:6]:
-        p = _P(f.get("path", "")).expanduser().resolve()
-        if not (p == work.resolve() or work.resolve() in p.parents) or not p.is_file():
+    room = 24_000  # so viel Text aus Dateien geht höchstens mit – der Rest lässt sich mit read_file nachlesen
+    for i, f in enumerate(files):
+        p = Path(str(f.get("path") or "")).expanduser().resolve()
+        name = str(f.get("name") or p.name)
+        if not (p == work or work in p.parents) or not p.is_file():
+            notes.append(f"[Anhang {name} ist nicht (mehr) da]")
             continue
-        ext, name = p.suffix.lower(), f.get("name") or p.name
+        if i >= MAX_FILES:  # nichts still weglassen
+            notes.append(f"[Datei angehängt: {name} – liegt unter {p}. Noch nicht angesehen, bei Bedarf mit read_file oder look_at_image]")
+            continue
         try:
-            if ext in IMAGE_EXT:
-                images.append({"mime": f"image/{'jpeg' if ext in ('.jpg', '.jpeg') else ext[1:]}", "data": _b64.b64encode(p.read_bytes()).decode()})
-                notes.append(f"[Bild angehängt: {name} – liegt unter {p}. Bearbeiten mit media_edit (zuschneiden, Filter, Text, Logo, KI-Änderung …)]")
-            elif ext in AUDIO_EXT and not f.get("kind") == "video":
-                await say(f"Höre mir „{name}“ an …")
-                try:
-                    text = await providers.transcribe(p.read_bytes(), p.name)
-                    notes.append(f"[Audio angehängt: {name} ({p})]\nGesprochener Inhalt / Text:\n{text[:6000] or '(nichts Gesprochenes erkannt – evtl. reine Musik)'}")
-                    try:
-                        from .studio import audio_info
-                        ai = await audio_info(p)
-                        notes.append("Musik-Infos: " + ", ".join(f"{k}={v}" for k, v in ai.items()) +
-                                     " (bearbeiten: media_edit – kürzen, Tempo, Tonhöhe, unter ein Video legen, mischen …)")
-                    except Exception:
-                        swallowed()
-                except Exception as e:
-                    notes.append(f"[Audio angehängt: {name} ({p}) – Spracherkennung ging nicht: {str(e)[:120]}]")
-            elif ext in (".glb", ".gltf", ".obj", ".stl", ".ply", ".fbx", ".3mf", ".dae"):
-                await say(f"Schaue mir das 3D-Modell „{name}“ von allen Seiten an …")
-                from . import modell3d
-                res = await modell3d.inspect(p)
-                if res.get("ok"):
-                    s = res.get("stats") or {}
-                    notes.append(f"[3D-Modell angehängt: {name} – liegt unter {p}. Maße (B×H×T): {' × '.join(map(str, s.get('size') or []))} mm, "
-                                 f"{s.get('triangles')} Dreiecke, {s.get('meshes')} Teile. Es folgen 4 Ansichten (vorne, rechts, oben, schräg). "
-                                 f"Ändern/Erweitern: model3d_create mit attach=[\"{p}\"]. Umwandeln (z. B. in STL für den 3D-Drucker): model3d_convert.]")
-                    if str(res.get("preview", "")).startswith("data:image/png;base64,"):
-                        images.append({"mime": "image/png", "data": res["preview"].split(",", 1)[1]})
-                else:
-                    notes.append(f"[3D-Modell angehängt: {name} ({p}) – ließ sich nicht öffnen: {str(res.get('error'))[:200]}]")
-            elif ext in VIDEO_EXT or f.get("kind") == "video":
-                exe = ffmpeg_exe()
-                info = await video_info(str(p))
-                dur = info.get("seconds", 0)
-                notes.append(f"[Video angehängt: {name} ({p}), Länge {int(dur // 60)}:{int(dur % 60):02d} Min. Bearbeiten mit media_edit "
-                             f"(schneiden, Musik drunter, Text, Tempo, zusammenfügen, GIF …)]")
-                if exe:
-                    await say(f"Schaue mir das Video „{name}“ an …")
-                    tmp = _P(tempfile.mkdtemp(prefix="fp_vid_"))
-                    n = 4 if dur > 8 else 2
-                    for i in range(n):
-                        t = max(0.0, dur * (i + 0.5) / n) if dur else i
-                        out = tmp / f"bild{i}.jpg"
-                        await _run(exe, "-y", "-loglevel", "error", "-ss", f"{t:.2f}", "-i", str(p), "-frames:v", "1", "-vf", "scale=768:-2", str(out), timeout=60)
-                        if out.exists():
-                            images.append({"mime": "image/jpeg", "data": _b64.b64encode(out.read_bytes()).decode()})
-                    audio = tmp / "ton.mp3"
-                    await _run(exe, "-y", "-loglevel", "error", "-i", str(p), "-vn", "-ac", "1", "-b:a", "48k", "-t", "900", str(audio), timeout=240)
-                    if audio.exists() and audio.stat().st_size > 2000:
-                        try:
-                            text = await providers.transcribe(audio.read_bytes(), "ton.mp3")
-                            if text.strip():
-                                notes.append(f"Gesprochenes im Video:\n{text[:6000]}")
-                        except Exception:
-                            swallowed()
-                    notes.append(f"(Es folgen {n} Standbilder aus dem Video, gleichmäßig verteilt.)")
-            else:
-                hint = ""
-                if ext in (".txt", ".md", ".csv", ".json", ".py", ".js", ".html", ".xml", ".yaml", ".yml", ".log") and p.stat().st_size < 60000:
-                    hint = "\nInhalt:\n" + p.read_text("utf-8", "replace")[:8000]
-                elif ext == ".pdf":
-                    try:
-                        from pypdf import PdfReader
-                        hint = "\nText (Anfang):\n" + "\n".join((pg.extract_text() or "") for pg in PdfReader(str(p)).pages[:8])[:8000]
-                    except Exception:
-                        swallowed()
-                notes.append(f"[Datei angehängt: {name} – liegt unter {p}]{hint}")
+            n, imgs = await _attachment(p, name, str(f.get("kind") or ""), say, max(2000, min(12_000, room)))
+            notes += n
+            images += imgs
+            room -= sum(len(x) for x in n)
         except Exception as e:
-            notes.append(f"[Anhang {name} konnte nicht gelesen werden: {str(e)[:120]}]")
+            swallowed()
+            notes.append(f"[Anhang {name} ({p}) konnte nicht gelesen werden: {(str(e) or type(e).__name__)[:120]}]")
     return "\n\n".join(notes), images
+
+
+async def _attachment(p: Path, name: str, kind: str, say, limit: int) -> tuple[list[str], list[dict]]:
+    ext = p.suffix.lower()
+    if ext in IMAGE_EXT or ext in (".tif", ".tiff", ".avif"):
+        return [f"[Bild angehängt: {name} – liegt unter {p}. Bearbeiten mit media_edit (zuschneiden, Filter, Text, Logo, KI-Änderung …)]"], \
+            [await asyncio.to_thread(image_from_file, str(p))]
+    if ext in AUDIO_EXT and kind != "video":
+        return await _audio(p, name, say), []
+    if ext in MODEL_EXT:
+        return await _model(p, name, say)
+    if ext in VIDEO_EXT or kind == "video":
+        return await _video(p, name, say)
+    if ext == ".zip":
+        import zipfile
+        with zipfile.ZipFile(p) as z:
+            names = [i.filename for i in z.infolist() if not i.is_dir()]
+        return [f"[Archiv angehängt: {name} – liegt unter {p}, {len(names)} Dateien:]\n" + "\n".join(f"- {n}" for n in names[:60]) + ("\n…" if len(names) > 60 else "")], []
+    # Dokumente (PDF, Word, Excel …) und alles, was Text ist
+    if dokumente.kann(p):
+        await say(f"Lese „{name}“ …")
+    elif b"\0" in await asyncio.to_thread(lambda: p.open("rb").read(8192)):
+        return [f"[Datei angehängt: {name} – liegt unter {p}. Kein Text ({ext or 'ohne Endung'}, {p.stat().st_size} Bytes)]"], []
+    try:
+        text = (await asyncio.to_thread(dokumente.text_aus, p)).strip() if p.stat().st_size < 60_000_000 else ""
+    except dokumente.Unlesbar as e:
+        return [f"[Datei angehängt: {name} – liegt unter {p}. {e}]"], []
+    if not text:
+        return [f"[Datei angehängt: {name} – liegt unter {p}. Kein lesbarer Text darin gefunden]"], []
+    cut = len(text) > limit
+    if cut:
+        text = text[:limit].rsplit("\n", 1)[0] if "\n" in text[limit // 2:limit] else text[:limit]
+    more = f"\n[… gekürzt. Alles lesen: read_file mit path={p}]" if cut else ""
+    return [f"[Datei angehängt: {name} – liegt unter {p}]\nInhalt{' (Anfang)' if cut else ''}:\n{text}{more}"], []
+
+
+async def _audio(p: Path, name: str, say) -> list[str]:
+    from . import providers
+    await say(f"Höre mir „{name}“ an …")
+    try:
+        text = await providers.transcribe(await asyncio.to_thread(p.read_bytes), p.name)
+    except Exception as e:
+        return [f"[Audio angehängt: {name} ({p}) – Spracherkennung ging nicht: {str(e)[:120]}]"]
+    notes = [f"[Audio angehängt: {name} ({p})]\nGesprochener Inhalt / Text:\n{text[:12000] or '(nichts Gesprochenes erkannt – evtl. reine Musik)'}"]
+    try:
+        from .studio import audio_info
+        ai = await audio_info(p)
+        notes.append("Musik-Infos: " + ", ".join(f"{k}={v}" for k, v in ai.items()) +
+                     " (bearbeiten: media_edit – kürzen, Tempo, Tonhöhe, unter ein Video legen, mischen …)")
+    except Exception:
+        swallowed()
+    return notes
+
+
+async def _model(p: Path, name: str, say) -> tuple[list[str], list[dict]]:
+    await say(f"Schaue mir das 3D-Modell „{name}“ von allen Seiten an …")
+    from . import modell3d
+    res = await modell3d.inspect(p)
+    if not res.get("ok"):
+        return [f"[3D-Modell angehängt: {name} ({p}) – ließ sich nicht öffnen: {str(res.get('error'))[:200]}]"], []
+    s = res.get("stats") or {}
+    note = (f"[3D-Modell angehängt: {name} – liegt unter {p}. Maße (B×H×T): {' × '.join(map(str, s.get('size') or []))} mm, "
+            f"{s.get('triangles')} Dreiecke, {s.get('meshes')} Teile. Es folgen 4 Ansichten (vorne, rechts, oben, schräg). "
+            f"Ändern/Erweitern: model3d_create mit attach=[\"{p}\"]. Umwandeln (z. B. in STL für den 3D-Drucker): model3d_convert.]")
+    view = str(res.get("preview", ""))
+    return [note], [{"mime": "image/png", "data": view.split(",", 1)[1]}] if view.startswith("data:image/png;base64,") else []
+
+
+async def _video(p: Path, name: str, say) -> tuple[list[str], list[dict]]:
+    from . import providers
+    exe = ffmpeg_exe()
+    dur = (await video_info(str(p))).get("seconds", 0)
+    notes = [f"[Video angehängt: {name} ({p}), Länge {int(dur // 60)}:{int(dur % 60):02d} Min. Bearbeiten mit media_edit "
+             f"(schneiden, Musik drunter, Text, Tempo, zusammenfügen, GIF …)]"]
+    images: list[dict] = []
+    if not exe:
+        return notes, images
+    await say(f"Schaue mir das Video „{name}“ an …")
+    with tempfile.TemporaryDirectory(prefix="flexano-video-") as d:
+        n = 4 if dur > 8 else 2
+        for i in range(n):
+            out = Path(d) / f"bild{i}.jpg"
+            await _run(exe, "-y", "-loglevel", "error", "-ss", f"{max(0.0, dur * (i + 0.5) / n) if dur else i:.2f}", "-i", str(p), "-frames:v", "1",
+                       "-vf", "scale=768:-2", str(out), timeout=60)
+            if out.exists():
+                images.append({"mime": "image/jpeg", "data": base64.b64encode(out.read_bytes()).decode()})
+        audio = Path(d) / "ton.mp3"
+        await _run(exe, "-y", "-loglevel", "error", "-i", str(p), "-vn", "-ac", "1", "-b:a", "48k", "-t", "900", str(audio), timeout=240)
+        if audio.exists() and audio.stat().st_size > 2000:
+            try:
+                if text := (await providers.transcribe(audio.read_bytes(), "ton.mp3")).strip():
+                    notes.append(f"Gesprochenes im Video:\n{text[:12000]}")
+            except Exception:
+                swallowed()
+    if images:
+        notes.append(f"(Es folgen {len(images)} Standbilder aus dem Video, gleichmäßig verteilt.)")
+    return notes, images

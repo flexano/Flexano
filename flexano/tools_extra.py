@@ -2,20 +2,23 @@
 from __future__ import annotations
 from .fehler import swallowed
 
+import asyncio
+import re
 import time
-import urllib.parse
+from datetime import datetime
 
-from . import features, providers, store
-from .tools import S, _cut, _path, tool
+from . import features, providers, store, zeit
+from .tools import S, _cut, _int, _limit, _path, tool
 
 # ------------------------------------------------------------------ Bilder
 @tool("look_at_image", "vision", "Schaut sich ein Bild an (Datei, z. B. ein Screenshot) und beschreibt es. Mit question gezielt fragen.",
       {"path": S("Bilddatei"), "question": S("Worauf achten? (optional)")}, ["path"])
 async def t_look(a, ctx):
     p = _path(a["path"])
-    if not p.exists():
-        return f"Bild nicht gefunden: {p}"
-    return await features.describe_images([features.image_from_file(str(p))], a.get("question", ""))
+    if not p.is_file():
+        from . import dateien
+        return dateien.fehlt(p) if not p.exists() else f"{p} ist kein Bild, sondern ein Ordner."
+    return await features.describe_images([await asyncio.to_thread(features.image_from_file, str(p))], str(a.get("question") or ""))
 
 
 @tool("image_generate", "image_generate", "Malt ein Bild nach Beschreibung und speichert es (Galerie). Anbieter automatisch (Pollinations, NVIDIA, Gemini …). "
@@ -25,7 +28,7 @@ async def t_look(a, ctx):
 async def t_img(a, ctx):
     from . import media
     try:
-        r = await media.image(a["prompt"], int(a.get("width") or 1024), int(a.get("height") or 1024), a.get("provider") or "")
+        r = await media.image(a["prompt"], _int(a.get("width"), 1024, 64, 4096), _int(a.get("height"), 1024, 64, 4096), a.get("provider") or "")
     except Exception as e:
         return f"Bild konnte nicht erstellt werden: {e}"
     await ctx.emit({"type": "image", "path": r["path"]})
@@ -40,7 +43,7 @@ async def t_music(a, ctx):
     from . import media, viewer
     await ctx.emit({"type": "status", "text": "Erstelle Musik … (kann 1–3 Minuten dauern)"})
     try:
-        r = await media.music(a["prompt"], int(a.get("seconds") or 30), a.get("provider") or "")
+        r = await media.music(a["prompt"], _int(a.get("seconds"), 30, 1, 600), a.get("provider") or "")
     except Exception as e:
         return f"Musik konnte nicht erstellt werden: {e}"
     await viewer.show({"path": r["path"], "title": "🎵 " + (r.get("title") or a["prompt"][:60])}, ctx)
@@ -54,7 +57,7 @@ async def t_video(a, ctx):
     from . import media, viewer
     await ctx.emit({"type": "status", "text": "Erstelle Video … (kann einige Minuten dauern)"})
     try:
-        r = await media.video(a["prompt"], int(a.get("seconds") or 8), a.get("provider") or "")
+        r = await media.video(a["prompt"], _int(a.get("seconds"), 8, 1, 120), a.get("provider") or "")
     except Exception as e:
         return f"Video konnte nicht erstellt werden: {e}"
     await viewer.show({"path": r["path"], "title": "🎬 " + a["prompt"][:60]}, ctx)
@@ -65,7 +68,7 @@ async def t_video(a, ctx):
 @tool("knowledge_search", "knowledge", "Durchsucht die Wissensbasis (Dokumente, PDFs, Notizen, die der Nutzer hochgeladen hat).",
       {"query": S("Suchbegriffe"), "k": S("Anzahl Treffer (Standard 5)", "integer")}, ["query"])
 async def t_ksearch(a, ctx):
-    hits = features.knowledge_search(a["query"], int(a.get("k") or 5))
+    hits = features.knowledge_search(a["query"], _int(a.get("k"), 5, 1, 30))
     if not hits:
         return "Nichts in der Wissensbasis gefunden."
     return _cut("\n\n".join(f"### Aus „{h['name']}“\n{h['content']}" for h in hits), 9000)
@@ -75,9 +78,10 @@ async def t_ksearch(a, ctx):
       {"path": S("Datei")}, ["path"])
 async def t_kadd(a, ctx):
     p = _path(a["path"])
-    if not p.exists():
-        return f"Datei nicht gefunden: {p}"
-    return features.knowledge_add(p)
+    if not p.is_file():
+        from . import dateien
+        return dateien.fehlt(p) if not p.exists() else f"{p} ist ein Ordner – nimm die Dateien darin einzeln auf."
+    return await asyncio.to_thread(features.knowledge_add, p)
 
 
 # ------------------------------------------------------------------ Rückgängig
@@ -134,27 +138,56 @@ def plugin_tools():
 
 
 # ------------------------------------------------------------------ Aufgabenliste
-@tool("todo", "todo", "Die Aufgabenliste des Nutzers. action: add (text, due), list, done (id), start (id), delete (id), note (id, text).",
-      {"action": S("add|list|done|start|delete|note", enum=["add", "list", "done", "start", "delete", "note"]),
-       "text": S("Text"), "id": S("Nummer", "integer"), "due": S("Fällig als JJJJ-MM-TT. Ohne Jahresangabe: das NÄCHSTE kommende Datum (nie in der Vergangenheit).")}, ["action"])
+@tool("todo", "todo", "Die Aufgabenliste des Nutzers. action: add (text, due), list (offene, mit all=true auch erledigte), done (id), start (id), edit (id, text und/oder due), "
+      "note (id, text), delete (id). Statt id geht auch ein Teil des Textes.",
+      {"action": S("add|list|done|start|edit|note|delete", enum=["add", "list", "done", "start", "edit", "note", "delete"]),
+       "text": S("Text"), "id": S("Nummer der Aufgabe (oder ein Teil ihres Textes)"), "due": S("Fällig: '24.12.', 'morgen', 'nächster Freitag' oder JJJJ-MM-TT"),
+       "all": S("true = auch erledigte zeigen", "boolean")}, ["action"])
 async def t_todo(a, ctx):
-    act = a.get("action")
+    act, text, due = a.get("action"), str(a.get("text") or "").strip(), ""
+    if str(a.get("due") or "").strip():
+        d = zeit.tag(a["due"])
+        if d is None:
+            return f"Das Datum „{a['due']}“ verstehe ich nicht. Beispiele: 24.12., morgen, nächster Freitag."
+        due = d.isoformat()
     if act == "add":
-        tid = features.todo_add(a.get("text", ""), a.get("due", ""))
-        return f"Auf die Liste gesetzt (Nr. {tid})."
-    if act in ("done", "start", "delete", "note"):
-        if not a.get("id"):
+        if not text:
+            return "Es fehlt der Text der Aufgabe."
+        tid = features.todo_add(text, due)
+        return f"Auf die Liste gesetzt (Nr. {tid}){f', fällig {zeit.lang(d)}' if due else ''}."
+    if act in ("done", "start", "delete", "note", "edit"):
+        want = str(a.get("id") if a.get("id") not in (None, "") else text if act not in ("note", "edit") else "").strip().lstrip("#")
+        if not want:
             return "id fehlt."
-        tid = int(a["id"])
+        items = features.todos()
+        hit = [t for t in items if str(t["id"]) == want] or [t for t in items if want.lower() in t["text"].lower() and (t["status"] != "erledigt" or act == "delete")]
+        if len(hit) != 1:
+            return ("Das passt auf mehrere Aufgaben – nimm die Nummer:\n" if hit else "Diese Aufgabe gibt es nicht. Offen sind:\n") + _todo_lines(hit or [t for t in items if t["status"] != "erledigt"])
+        t = hit[0]
         if act == "delete":
-            features.todo_delete(tid)
+            features.todo_delete(t["id"])
         elif act == "note":
-            features.todo_set(tid, note=a.get("text", ""))
+            features.todo_set(t["id"], note=text)
+        elif act == "edit":
+            new = {k: v for k, v in (("text", text), ("due", due)) if v}
+            if not new:
+                return "Gib text oder due an."
+            features.todo_set(t["id"], **new)
         else:
-            features.todo_set(tid, status="erledigt" if act == "done" else "in_arbeit")
-        return "Erledigt."
+            features.todo_set(t["id"], status="erledigt" if act == "done" else "in_arbeit")
+        return {"delete": "Gelöscht", "done": "Erledigt", "start": "Angefangen"}.get(act, "Geändert") + f": {t['text']}"
     items = features.todos()
-    return "\n".join(f"{t['id']}. [{t['status']}] {t['text']}" + (f" (fällig {t['due']})" if t['due'] else "") for t in items) or "Liste ist leer."
+    done = sum(t["status"] == "erledigt" for t in items)
+    if str(a.get("all")).lower() not in ("true", "1", "ja"):
+        items = [t for t in items if t["status"] != "erledigt"]
+    return (_todo_lines(items) or "Nichts offen.") + (f"\n({done} erledigte nicht gezeigt)" if done and not any(t["status"] == "erledigt" for t in items) else "")
+
+
+def _todo_lines(items: list[dict]) -> str:
+    def due(t):
+        d = zeit.tag(t["due"]) if t.get("due") else None
+        return f" (fällig {d:%d.%m.%Y}, {zeit.abstand(d)})" if d else f" (fällig {t['due']})" if t.get("due") else ""
+    return "\n".join(f"{t['id']}. [{t['status']}] {t['text']}{due(t)}" + (f" – {t['note']}" if t.get("note") else "") for t in items)
 
 
 # ------------------------------------------------------------------ Wetter (Open-Meteo, kostenlos, ohne Key)
@@ -164,44 +197,79 @@ WMO = {0: "klar", 1: "überwiegend klar", 2: "teils bewölkt", 3: "bedeckt", 45:
        82: "heftige Schauer", 85: "Schneeschauer", 86: "Schneeschauer", 95: "Gewitter", 96: "Gewitter mit Hagel", 99: "Gewitter mit Hagel"}
 
 
-@tool("weather", "weather", "Genaue Wettervorhersage für einen Ort (bis 14 Tage) aus echten Wetterdaten. Besser als Websuche.",
-      {"place": S("Ort"), "days": S("Tage (Standard 3)", "integer")}, ["place"])
+async def _place(name: str) -> dict | None:
+    """Ort finden – auch „Freiburg, Deutschland“ oder „Paris, Texas“."""
+    c = providers.http()
+    first, _, region = str(name).partition(",")
+    r = await c.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": first.strip(), "count": 10 if region else 1, "language": "de"}, timeout=15)
+    r.raise_for_status()
+    hits = r.json().get("results") or []
+    want = region.strip().lower()
+    return next((h for h in hits if want and any(want in str(h.get(k) or "").lower() for k in ("country", "admin1", "admin2", "country_code"))), hits[0] if hits else None)
+
+
+@tool("weather", "weather", "Genaue Wettervorhersage für einen Ort (bis 14 Tage) aus echten Wetterdaten, für heute und morgen auch im Tagesverlauf. Besser als Websuche.",
+      {"place": S("Ort, z. B. 'Freiburg' oder 'Paris, Texas'"), "days": S("Tage (Standard 3)", "integer")}, ["place"])
 async def t_weather(a, ctx):
     c = providers.http()
-    g = (await c.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": a["place"], "count": 1, "language": "de"})).json()
-    if not g.get("results"):
-        return f"Ort „{a['place']}“ nicht gefunden."
-    loc = g["results"][0]
-    days = max(1, min(14, int(a.get("days") or 3)))
-    w = (await c.get("https://api.open-meteo.com/v1/forecast", params={
-        "latitude": loc["latitude"], "longitude": loc["longitude"], "timezone": "auto", "forecast_days": days,
-        "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
-        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset"})).json()
-    cur = w["current"]
-    lines = [f"Wetter für {loc['name']} ({loc.get('admin1', '')}, {loc.get('country', '')}) – Quelle: Open-Meteo",
+    days = _int(a.get("days"), 3, 1, 14)
+    try:
+        loc = await _place(a["place"])
+        if not loc:
+            return f"Ort „{a['place']}“ nicht gefunden."
+        r = await c.get("https://api.open-meteo.com/v1/forecast", timeout=15, params={
+            "latitude": loc["latitude"], "longitude": loc["longitude"], "timezone": "auto", "forecast_days": days,
+            "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+            "hourly": "temperature_2m,precipitation_probability,weather_code",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset"})
+        r.raise_for_status()
+        w = r.json()
+    except Exception as e:
+        return f"Der Wetterdienst ist gerade nicht erreichbar ({str(e)[:120] or type(e).__name__})."
+    cur, d, h = w["current"], w["daily"], w.get("hourly") or {}
+    lines = [f"Wetter für {', '.join(x for x in (loc['name'], loc.get('admin1'), loc.get('country')) if x)} – Quelle: Open-Meteo",
              f"Jetzt: {cur['temperature_2m']} °C (gefühlt {cur['apparent_temperature']} °C), {WMO.get(cur['weather_code'], cur['weather_code'])}, "
              f"Wind {cur['wind_speed_10m']} km/h, Luftfeuchte {cur['relative_humidity_2m']} %"]
-    d = w["daily"]
     for i, day in enumerate(d["time"]):
-        lines.append(f"{day}: {WMO.get(d['weather_code'][i], d['weather_code'][i])}, {d['temperature_2m_min'][i]}–{d['temperature_2m_max'][i]} °C, "
-                     f"Regen {d['precipitation_probability_max'][i]} % ({d['precipitation_sum'][i]} mm), Wind bis {d['wind_speed_10m_max'][i]} km/h")
+        dt = datetime.fromisoformat(day)
+        lines.append(f"{zeit.TAGE[dt.weekday()]}, {dt:%d.%m.}: {WMO.get(d['weather_code'][i], d['weather_code'][i])}, {d['temperature_2m_min'][i]}–{d['temperature_2m_max'][i]} °C, "
+                     f"Regen {d['precipitation_probability_max'][i]} % ({d['precipitation_sum'][i]} mm), Wind bis {d['wind_speed_10m_max'][i]} km/h, "
+                     f"Sonne {d['sunrise'][i][-5:]}–{d['sunset'][i][-5:]}")
+        if i < 2 and h.get("time"):  # Tagesverlauf: alle drei Stunden, nur was noch kommt
+            steps = [(t[-5:], j) for j, t in enumerate(h["time"]) if t.startswith(day) and int(t[-5:-3]) % 3 == 0 and int(t[-5:-3]) >= 6 and t >= cur["time"][:13]]
+            if steps:
+                lines.append("  Verlauf: " + " · ".join(f"{t} {round(h['temperature_2m'][j])}° {WMO.get(h['weather_code'][j], '')}"
+                                                        + (f" ({h['precipitation_probability'][j]} % Regen)" if h["precipitation_probability"][j] else "") for t, j in steps))
     return "\n".join(lines)
 
 
 # ------------------------------------------------------------------ Wikipedia
-@tool("wikipedia", "wikipedia", "Holt die Zusammenfassung eines Wikipedia-Artikels (deutsch, sonst englisch).",
-      {"topic": S("Thema"), "lang": S("Sprache, Standard de")}, ["topic"])
+@tool("wikipedia", "wikipedia", "Schlägt in Wikipedia nach (deutsch, sonst englisch): Einleitung des passenden Artikels, mit full=true der ganze Artikel.",
+      {"topic": S("Thema"), "lang": S("Sprache, Standard de"), "full": S("true = ganzer Artikel (optional)", "boolean")}, ["topic"])
 async def t_wiki(a, ctx):
     c = providers.http()
-    for lang in [a.get("lang") or "de", "en"]:
-        r = (await c.get(f"https://{lang}.wikipedia.org/w/api.php", params={"action": "opensearch", "search": a["topic"], "limit": 1, "format": "json"},
-                         headers={"User-Agent": "Flexano/1.0"})).json()
-        if r[1]:
-            title = r[1][0]
-            s = (await c.get(f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title)}",
-                             headers={"User-Agent": "Flexano/1.0"})).json()
-            return features.untrusted(f"# {s.get('title')}\n{s.get('extract', '')}\nQuelle: {s.get('content_urls', {}).get('desktop', {}).get('page', '')}", "Wikipedia")
-    return "Kein Artikel gefunden."
+    lang = str(a.get("lang") or "de").lower()
+    if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z]{2,10})?", lang):  # landet in der Adresse
+        lang = "de"
+    full = str(a.get("full")).lower() in ("true", "1", "ja")
+    err = ""
+    for lg in dict.fromkeys((lang, "en")):
+        try:
+            r = await c.get(f"https://{lg}.wikipedia.org/w/api.php", headers={"User-Agent": "Flexano/2"}, timeout=15, params={
+                "action": "query", "generator": "search", "gsrsearch": str(a["topic"])[:280], "gsrlimit": 1 if full else 4, "prop": "extracts|info", "inprop": "url",
+                "explaintext": 1, **({} if full else {"exintro": 1, "exlimit": "max"}), "format": "json", "redirects": 1})
+            r.raise_for_status()
+            pages = sorted((r.json().get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
+        except Exception as e:
+            err = str(e)[:120] or type(e).__name__
+            continue
+        pages = [p for p in pages if p.get("extract")]
+        if pages:
+            p = next((p for p in pages if p["title"].lower() == str(a["topic"]).strip().lower()), pages[0])
+            more = [q["title"] for q in pages if q is not p]
+            return features.untrusted(f"# {p['title']}\n{_cut(p['extract'], _limit() * (3 if full else 1))}\nQuelle: {p.get('fullurl', '')}"
+                                      + (f"\nAuch gefunden: {', '.join(more)}" if more else ""), "Wikipedia")
+    return f"Wikipedia ist gerade nicht erreichbar ({err})." if err else "Kein Artikel gefunden."
 
 
 # ------------------------------------------------------------------ Benachrichtigen (alle Kanäle)
@@ -246,7 +314,7 @@ async def t_ext_create(a, ctx):
 
 # ------------------------------------------------------------------ Eigener Browser
 @tool("browser", "browser",
-      "Flexano' EIGENER Browser (echtes Chrome, eigenes Profil) – für Seiten mit Klicks, Formularen, Logins, JavaScript. "
+      "Flexanos EIGENER Browser (echtes Chrome, eigenes Profil) – für Seiten mit Klicks, Formularen, Logins, JavaScript. "
       "Ablauf: open (url) → du bekommst nummerierte Bedienelemente [N] → click (ref=N) / type (ref=N, text, enter) / select / press (key) / "
       "scroll (direction) / back / text (ganzer Seitentext) / find (text) / look (Bildschirmfoto + Beschreibung) / screenshot / tabs / tab (ref) / close_tab / wait / close. "
       "Für reines Lesen ist web_fetch schneller. Der Nutzer sieht alles live im Dashboard und kann eingreifen.",
@@ -346,12 +414,21 @@ async def t_secret_request(a, ctx):
 
 
 # ------------------------------------------------------------------ Kalender
+async def _calendar_changed():
+    """Offene Kalender-Seiten auffrischen."""
+    try:
+        from .server import broadcast
+        await broadcast({"type": "calendar_changed"})
+    except Exception:
+        swallowed()
+
+
 @tool("calendar", "calendar",
       "Kalender des Nutzers: list (Termine im Zeitraum, from/to oder days), add (title, start 'YYYY-MM-DD HH:MM', end, all_day, kind, notes, "
       "remind_min, repeat daily/weekly/monthly/yearly, pause_auto = Automatik pausieren z. B. bei Urlaub), update (id + Felder), delete (id), "
       "free (freie Zeiten an einem Tag: date). Trag Termine ein, die der Nutzer nennt.",
       {"action": S("Aktion", enum=["list", "add", "update", "delete", "free"]), "id": S("Eintrag-ID"), "title": S("Titel"),
-       "start": S("Beginn 'YYYY-MM-DD HH:MM' (ganztägig: 'YYYY-MM-DD')"), "end": S("Ende"), "all_day": S("ganztägig", t="boolean"),
+       "start": S("Beginn 'YYYY-MM-DD HH:MM' oder in Worten: 'morgen um 9' (ganztägig: 'YYYY-MM-DD')"), "end": S("Ende"), "all_day": S("ganztägig", t="boolean"),
        "kind": S("termin, erinnerung, urlaub, fokus, geburtstag, aufgabe"), "notes": S("Notizen"), "remind_min": S("Minuten vorher erinnern", t="integer"),
        "repeat": S("daily, weekly, monthly, yearly"), "pause_auto": S("Automatik pausieren", t="boolean"), "days": S("Tage ab heute (bei list)", t="integer"),
        "from": S("von (bei list)"), "to": S("bis (bei list)"), "date": S("Tag (bei free)")}, ["action"])
@@ -361,35 +438,43 @@ async def t_calendar(a, ctx):
     act = a.get("action")
     try:
         if act == "add":
-            e = K.save({**a, "source": "flexano"})
-            try:
-                from .server import broadcast
-                await broadcast({"type": "calendar_changed"})
-            except Exception:
-                swallowed()
+            if not a.get("start"):
+                return "Es fehlt der Beginn (start), z. B. '2026-12-24 14:00' oder 'morgen um 9'."
+            e = K.save({**{k: v for k, v in a.items() if k != "id"}, "source": "flexano"})
+            await _calendar_changed()
             return f"Eingetragen (ID {e['id']}): {K.fmt(e)}"
         if act == "update":
             old = K.get(a.get("id", ""))
             if not old:
                 return "Eintrag nicht gefunden."
             merged = {**old, **{k: v for k, v in a.items() if v not in (None, "") and k != "action"}}
+            if a.get("start") and not a.get("end"):  # verschieben: die Dauer bleibt
+                merged["end"] = K._ts(a["start"]) + (old["end"] - old["start"])
             e = K.save(merged)
+            await _calendar_changed()
             return f"Geändert: {K.fmt(e)}"
         if act == "delete":
-            K.delete(a.get("id", ""))
-            return "Gelöscht."
+            old = K.get(a.get("id", ""))
+            if not old:
+                return "Eintrag nicht gefunden – mit list die ID nachsehen."
+            K.delete(old["id"])
+            await _calendar_changed()
+            return f"Gelöscht: {K.fmt(old)}"
         if act == "free":
-            free = K.free_slots(a.get("date") or _dt.now().strftime("%Y-%m-%d"))
-            return "Frei (8–20 Uhr): " + (", ".join(f"{_dt.fromtimestamp(x).strftime('%H:%M')}–{_dt.fromtimestamp(y).strftime('%H:%M')}" for x, y in free) or "nichts frei")
+            day = a.get("date") or _dt.now().strftime("%Y-%m-%d")
+            free = K.free_slots(day)
+            return f"Frei am {zeit.lang(_dt.fromtimestamp(K._ts(day)).date())} (8–20 Uhr): " + (", ".join(f"{_dt.fromtimestamp(x).strftime('%H:%M')}–{_dt.fromtimestamp(y).strftime('%H:%M')}" for x, y in free) or "nichts frei")
         # list
         import time as _t
         a0 = K._ts(a["from"]) if a.get("from") else _t.time() - 3600
-        a1 = K._ts(a["to"]) if a.get("to") else a0 + int(a.get("days") or 7) * 86400
+        a1 = K._ts(a["to"]) if a.get("to") else a0 + _int(a.get("days"), 7, 1, 3660) * 86400
+        if a.get("to") and not zeit.uhrzeit(a["to"]):
+            a1 += 86400 - 1  # „bis Freitag“ schließt den Freitag ein
         evs = K.between(a0, a1)
         jobs = K.jobs_between(a0, a1)[:20]
         out = ["Termine:"] + [f"- [{e['id']}] {K.fmt(e)}" for e in evs] if evs else ["Keine Termine in dem Zeitraum."]
         if jobs:
-            out += ["Automatik:"] + [f"- {_dt.fromtimestamp(j['start']).strftime('%a %d.%m. %H:%M')} · {j['title']}" for j in jobs]
+            out += ["Automatik:"] + [f"- {zeit.wann(j['start'])} · {j['title']}" for j in jobs]
         return "\n".join(out)
     except ValueError as e:
         return str(e)
