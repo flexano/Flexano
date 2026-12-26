@@ -169,6 +169,6 @@ async def install(slug: str, version: str = "", accept_warning: bool = False, ow
         return {**s, "installed": False, "needs_confirm": True}
     name = f"clawhub-{s['owner']}-{slug}" if s["owner"] else f"clawhub-{slug}"
     store.skill_save_raw(name, s["text"])
-    store.skill_toggle(store._slug(name), False)  # erst mal AUS – du liest und schaltest selbst ein
+    store.skill_toggle(store._slug(name) or name, False)  # erst mal AUS – du liest und schaltest selbst ein
     store.log(f"Skill aus ClawHub übernommen (aus): {s['owner']}/{slug}" + (f", ignorierte Dateien: {len(s['skipped_files'])}" if s["skipped_files"] else ""))
-    return {**s, "installed": True, "dir": store._slug(name)}
+    return {**s, "installed": True, "dir": store._slug(name) or "skill"}

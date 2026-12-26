@@ -214,7 +214,7 @@ def import_from(kind: str, items: list[str]) -> list[str]:
         for name, d in _skill_dirs(p["skills"], skip="flexano" if kind == "hermes" else "").items():
             if name in have:
                 continue
-            dest = SKILLS_DIR / f"von-{kind}" / store._slug(name)
+            dest = SKILLS_DIR / f"von-{kind}" / (store._slug(name) or "skill")
             shutil.copytree(d, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "node_modules", ".git"))
             n += 1
         log.append(_t("Skills: {n} übernommen", n=n))
@@ -272,7 +272,7 @@ def export_to(kind: str, items: list[str]) -> list[str]:
         for name, d in _flexano_skills(kind).items():
             if name in theirs:
                 continue
-            dest = p["skills_write"] / store._slug(name)
+            dest = p["skills_write"] / (store._slug(name) or "skill")
             shutil.copytree(d, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".disabled", "__pycache__"))
             n += 1
         log.append(_t("Skills: {n} übertragen", n=n))

@@ -219,7 +219,7 @@ def _clean_plan(j: dict, agents: list, tools: list, models: list) -> dict:
         if not isinstance(a, dict) or not a.get("name"):
             continue
         n = store._slug(a["name"])
-        if n in names:
+        if not n or n in names:
             continue
         names.add(n)
         action = str(a.get("action") or ("ändern" if n in have else "neu")).lower()

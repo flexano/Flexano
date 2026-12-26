@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 from .config import DATA, SKILLS_DIR, settings
-from . import providers
+from . import ablage, providers
 
 DB_FILE = DATA / "flexano.db"
 _db_lock = threading.RLock()
@@ -32,6 +32,7 @@ _db = _conn()
 with _db_lock:
     _db.executescript("""
     PRAGMA journal_mode=WAL;
+    PRAGMA synchronous=NORMAL;
     CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, title TEXT, source TEXT, created REAL, updated REAL, agent TEXT);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT, data TEXT, ts REAL);
     CREATE INDEX IF NOT EXISTS idx_msg_session ON messages(session_id);
@@ -45,9 +46,13 @@ with _db_lock:
 
 def q(sql: str, args=(), one=False):
     with _db_lock:
-        cur = _db.execute(sql, args)
-        rows = cur.fetchall()
-        _db.commit()
+        try:
+            cur = _db.execute(sql, args)
+            rows = cur.fetchall()
+            _db.commit()
+        except Exception:
+            _db.rollback()  # sonst bliebe die Datenbank für andere (Terminal-Befehl) gesperrt
+            raise
     rows = [dict(r) for r in rows]
     return (rows[0] if rows else None) if one else rows
 
@@ -263,19 +268,34 @@ def recall(query: str, exclude_sid: str = "", limit: int = 3) -> list[dict]:
 MEM_FILES = {"memory": DATA / "memory" / "MEMORY.md", "user": DATA / "memory" / "USER.md",
              "lessons": DATA / "memory" / "LESSONS.md"}
 SEP = "\n§\n"
+ARCHIVE = DATA / "memory" / "ARCHIV.md"  # was aus Platzgründen herausfällt, geht nicht verloren
+_SEP_LINE = re.compile(r"(?m)^[ \t]*§[ \t]*$")  # nur eine Zeile allein mit „§“ trennt – „§ 573c BGB“ gehört zum Text
 
 
 def mem_read(target: str) -> str:
     p = MEM_FILES[target]
-    return p.read_text("utf-8") if p.exists() else ""
+    return p.read_text("utf-8", "replace") if p.exists() else ""
 
 
 def mem_entries(target: str) -> list[str]:
-    return [e.strip() for e in mem_read(target).split("§") if e.strip()]
+    return [e.strip() for e in _SEP_LINE.split(mem_read(target)) if e.strip()]
 
 
 def mem_write(target: str, text: str):
-    MEM_FILES[target].write_text(text, "utf-8")
+    ablage.write_text(MEM_FILES[target], text)
+
+
+def _mem_clean(text: str) -> str:
+    return re.sub(r"\n{3,}", "\n\n", _SEP_LINE.sub("", str(text or ""))).strip()
+
+
+_NOT = re.compile(r"\b(nicht|kein\w*|nie|niemals|nichts|ohne|weder)\b")
+
+
+def _facts(e: str) -> tuple[frozenset, bool]:
+    """Woran zwei fast gleiche Sätze sich trotzdem unterscheiden: Zahlen („Hausnummer 12“/„14“) und Verneinung („mag Pizza“/„mag keine Pizza“)."""
+    low = e.lower()
+    return frozenset(re.findall(r"\d+(?:[.,:]\d+)*", low)), bool(_NOT.search(low))
 
 
 def mem_limit(target):
@@ -290,36 +310,67 @@ def mem_limit(target):
 
 
 def mem_add(target: str, content: str) -> str:
-    content = content.strip()
-    entries = mem_entries(target)
-    new_words = set(_tok(content))
-    for e in entries:
-        old_words = set(_tok(e))
-        # fast gleicher Inhalt (oder schon in einem Eintrag enthalten) -> nicht doppelt speichern
-        if content.lower() == e.lower() or (new_words and len(new_words & old_words) / len(new_words) >= 0.8):
-            return "Steht schon drin."
-    entries.append(content)
-    # zu groß -> älteste Einträge fallen raus
-    while len(SEP.join(entries)) > mem_limit(target) and len(entries) > 1:
-        entries.pop(0)
-    mem_write(target, SEP.join(entries))
+    content = _mem_clean(content)
+    if not content:
+        return "Nichts zum Merken angegeben."
+    with ablage.lock(MEM_FILES[target]):
+        entries = mem_entries(target)
+        new_words, close = set(_tok(content)), ""
+        for e in entries:
+            if content.lower() == e.lower():
+                return "Steht schon drin."
+            # fast gleicher Inhalt (oder schon in einem Eintrag enthalten) → nicht doppelt speichern
+            if new_words and len(new_words & set(_tok(e))) / len(new_words) >= 0.8:
+                (new_nums, new_no), (old_nums, old_no) = _facts(content), _facts(e)
+                if new_nums <= old_nums and new_no == old_no:
+                    return "Steht schon drin."
+                close = e
+        entries.append(content)
+        dropped = []
+        while len(SEP.join(entries)) > mem_limit(target) and len(entries) > 1:  # zu groß → die ältesten wandern ins Archiv
+            dropped.append(entries.pop(0))
+        if dropped:
+            _archive(target, dropped)
+        mem_write(target, SEP.join(entries))
+    if close:
+        return f"Gemerkt. Fast gleich steht schon drin: „{close[:200]}“ – ist das überholt, nimm action=replace."
     return "Gemerkt."
 
 
+def _archive(target: str, entries: list[str]):
+    try:
+        with open(ARCHIVE, "a", encoding="utf-8") as f:
+            f.write("".join(f"- {time.strftime('%d.%m.%Y')} · {target}: {' '.join(e.split())}\n" for e in entries))
+    except OSError:
+        swallowed()
+
+
 def mem_replace(target: str, old: str, new: str) -> str:
-    entries = mem_entries(target)
-    for i, e in enumerate(entries):
-        if old.strip().lower() in e.lower():
-            entries[i] = new.strip()
-            mem_write(target, SEP.join(entries))
-            return "Ersetzt."
+    old, new = str(old or "").strip().lower(), _mem_clean(new)
+    if not old:
+        return "Welchen Eintrag? old fehlt."
+    if not new:
+        return "new fehlt – zum Löschen action=remove nehmen."
+    with ablage.lock(MEM_FILES[target]):
+        entries = mem_entries(target)
+        for i, e in enumerate(entries):
+            if old in e.lower():
+                entries[i] = new
+                mem_write(target, SEP.join(entries))
+                return "Ersetzt."
     return "Eintrag nicht gefunden."
 
 
 def mem_remove(target: str, old: str) -> str:
-    entries = mem_entries(target)
-    keep = [e for e in entries if old.strip().lower() not in e.lower()]
-    mem_write(target, SEP.join(keep))
+    old = str(old or "").strip().lower()
+    if not old:  # „“ steckt in jedem Eintrag – das hätte das ganze Gedächtnis gelöscht
+        return "Welchen Eintrag? old fehlt."
+    with ablage.lock(MEM_FILES[target]):
+        entries = mem_entries(target)
+        keep = [e for e in entries if old not in e.lower()]
+        if len(keep) == len(entries):
+            return "Eintrag nicht gefunden."
+        mem_write(target, SEP.join(keep))
     return f"{len(entries) - len(keep)} Eintrag/Einträge entfernt."
 
 
@@ -336,8 +387,10 @@ def _parse_skill(path: Path) -> dict | None:
     m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", txt, re.S)
     if m:
         try:
-            meta = yaml.safe_load(m.group(1)) or {}
+            meta = yaml.safe_load(m.group(1))
         except Exception:
+            swallowed()
+        if not isinstance(meta, dict):  # ein kaputter Kopf darf nicht alle Skills lahmlegen
             meta = {}
         body = m.group(2)
     name = str(meta.get("name") or path.parent.name)
@@ -347,12 +400,22 @@ def _parse_skill(path: Path) -> dict | None:
             "created_by": ((meta.get("metadata") or {}).get("flexano") or (meta.get("metadata") or {}).get("nova") or {}).get("created_by", "") if isinstance(meta.get("metadata"), dict) else ""}
 
 
+_SKILL_CACHE: dict[str, tuple] = {}  # Pfad → (Stand der Datei, geparster Skill): wird vor jeder Antwort gebraucht
+
+
 def skills_all() -> list[dict]:
     out = []
     for p in sorted(SKILLS_DIR.rglob("SKILL.md")):
-        s = _parse_skill(p)
-        if s:
-            out.append(s)
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = _SKILL_CACHE.get(str(p))
+        if not hit or hit[0] != stamp:
+            hit = _SKILL_CACHE[str(p)] = (stamp, _parse_skill(p))
+        if hit[1]:
+            out.append({**hit[1], "enabled": not (p.parent / ".disabled").exists()})
     return out
 
 
@@ -364,13 +427,17 @@ def skill_get(name: str) -> dict | None:
 
 
 def _slug(name: str) -> str:
-    s = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-")
-    return s[:64] or "skill"
+    """Name → sicherer Datei- und Ordnername (leer, wenn nichts Brauchbares übrig bleibt)."""
+    s = str(name or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        s = s.replace(a, b)
+    s = re.sub(r"\.{2,}", ".", re.sub(r"[^a-z0-9._-]+", "-", s))  # nie „..“: das wäre der Ordner darüber
+    return s[:64].strip("-.")
 
 
 def skill_save(name: str, description: str, body: str, created_by: str = "flexano", tags: list | None = None) -> str:
     slug = _slug(name)
-    if not description.strip() or not body.strip():
+    if not slug or not description.strip() or not body.strip():
         return "Name, Beschreibung und Inhalt sind nötig."
     existing = skill_get(slug)
     d = Path(existing["path"]).parent if existing else SKILLS_DIR / slug
@@ -384,14 +451,14 @@ def skill_save(name: str, description: str, body: str, created_by: str = "flexan
         except Exception:
             swallowed()
     text = "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---\n\n" + body.strip() + "\n"
-    (d / "SKILL.md").write_text(text, "utf-8")
+    ablage.write_text(d / "SKILL.md", text)
     return ("Skill aktualisiert: " if existing else "Skill angelegt: ") + slug
 
 
 def skill_save_raw(name: str, text: str) -> str:
-    d = SKILLS_DIR / _slug(name)
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "SKILL.md").write_text(text, "utf-8")
+    s = skill_get(name)  # auch Skills in Unterordnern (z. B. importierte) an ihrer Stelle ändern statt ein Doppel anzulegen
+    d = Path(s["path"]).parent if s else SKILLS_DIR / (_slug(name) or "skill")
+    ablage.write_text(d / "SKILL.md", text)
     return "Gespeichert."
 
 
@@ -399,7 +466,11 @@ def skill_delete(name: str) -> str:
     s = skill_get(name)
     if not s:
         return "Skill nicht gefunden."
-    shutil.rmtree(Path(s["path"]).parent)
+    d = Path(s["path"]).parent
+    if d.resolve() == SKILLS_DIR.resolve() or any(p != Path(s["path"]) for p in d.rglob("SKILL.md")):
+        Path(s["path"]).unlink()  # liegt direkt im Skill-Ordner oder über anderen Skills → nur diese eine Datei
+    else:
+        shutil.rmtree(d)
     return "Skill gelöscht."
 
 
@@ -417,7 +488,7 @@ def skills_import(src: str) -> int:
     """Skills aus einem Ordner übernehmen (z. B. Hermes- oder OpenClaw-skills)."""
     n = 0
     for p in Path(src).expanduser().rglob("SKILL.md"):
-        target = SKILLS_DIR / "importiert" / _slug(p.parent.name)
+        target = SKILLS_DIR / "importiert" / (_slug(p.parent.name) or "skill")
         if target.exists():
             continue
         shutil.copytree(p.parent, target, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "node_modules"))
@@ -484,7 +555,8 @@ def agents_all(create_defaults: bool = True) -> list[dict]:
     for p in sorted(AGENTS_DIR.glob("*.json")):
         try:
             a = json.loads(p.read_text("utf-8"))
-            d = DEFAULT_AGENTS.get(a.get("name", ""), {})
+            a.setdefault("name", p.stem)
+            d = DEFAULT_AGENTS.get(a["name"], {})
             a.setdefault("parent", "")
             if not a.get("role"):
                 a["role"] = d.get("role", "")
@@ -498,9 +570,14 @@ def agents_all(create_defaults: bool = True) -> list[dict]:
 
 def agent_get(name: str) -> dict | None:
     p = AGENTS_DIR / f"{_slug(name)}.json"
-    if not p.exists():
+    if not _slug(name) or not p.exists():
         return None
-    a = json.loads(p.read_text("utf-8"))
+    try:
+        a = json.loads(p.read_text("utf-8"))
+        a.setdefault("name", p.stem)
+    except Exception:
+        swallowed()
+        return None
     d = DEFAULT_AGENTS.get(a.get("name", ""), {})  # wie in agents_all: fehlende Angaben aus den Standard-Agenten
     a.setdefault("parent", "")
     if not a.get("role"):
@@ -537,14 +614,14 @@ def agent_save(a: dict, old_name: str = "") -> str:
     out = {"name": name, "role": a.get("role", ""), "icon": a.get("icon") or "🤖", "parent": parent,
            "description": a.get("description", ""), "prompt": a.get("prompt", ""),
            "tools": a.get("tools") or [], "model": a.get("model", ""), "regler": a.get("regler")}
-    (AGENTS_DIR / f"{name}.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), "utf-8")
+    ablage.write_json(AGENTS_DIR / f"{name}.json", out, indent=2)
     old = _slug(old_name or "")
     if old and old != name:  # umbenannt: alte Datei weg, Untergebene umhängen
         (AGENTS_DIR / f"{old}.json").unlink(missing_ok=True)
         for x in agents.values():
             if x.get("parent") == old:
                 x["parent"] = name
-                (AGENTS_DIR / f"{x['name']}.json").write_text(json.dumps(x, indent=2, ensure_ascii=False), "utf-8")
+                ablage.write_json(AGENTS_DIR / f"{x['name']}.json", x, indent=2)
     return f"Agent '{name}' gespeichert."
 
 
@@ -559,7 +636,7 @@ def agent_delete(name: str):
         return
     for c in agent_children(a["name"]):
         c["parent"] = a.get("parent", "")
-        (AGENTS_DIR / f"{c['name']}.json").write_text(json.dumps(c, indent=2, ensure_ascii=False), "utf-8")
+        ablage.write_json(AGENTS_DIR / f"{c['name']}.json", c, indent=2)
     (AGENTS_DIR / f"{a['name']}.json").unlink(missing_ok=True)
 
 

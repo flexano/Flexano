@@ -295,7 +295,7 @@ async def _learn_from_day(models: list, since: float) -> tuple[list[str], list[s
             continue
         cps.append(_checkpoint_id(store.MEM_FILES[tgt], "Schlafen: vor dem Lernen"))
         for f in facts[:12]:
-            if store.mem_add(tgt, f) != "Steht schon drin.":
+            if store.mem_add(tgt, f).startswith("Gemerkt"):
                 learned.append(f"{MEM_NAMES[tgt]}: {f}")
     return learned, [c for c in cps if c]
 

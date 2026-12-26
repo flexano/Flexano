@@ -227,7 +227,7 @@ async def skills_gallery_import(body: dict):
         src = Path(src)
         if not (src / "SKILL.md").exists():
             continue
-        dest = SKILLS_DIR / "importiert" / store._slug(src.name)
+        dest = SKILLS_DIR / "importiert" / (store._slug(src.name) or "skill")
         if dest.exists():
             continue
         shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "node_modules", ".git"))

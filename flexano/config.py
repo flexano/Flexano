@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import i18n as _i18n
+from . import ablage, i18n as _i18n
 
 ROOT = Path(__file__).resolve().parent.parent  # Programm-Ordner
 PKG = Path(__file__).resolve().parent
@@ -256,7 +256,7 @@ DEFAULTS: dict = {
         "blocked": ["rm -rf /", "mkfs", ":(){", "dd if=/dev/zero of=/dev/sd", "shutdown", "reboot"],
         "workdir": str(WORKSPACE),
         "shell_timeout": 120,
-        "web_search_engine": "duckduckgo", "web_reader": "direkt",
+        "web_search_engine": "gratis", "web_reader": "direkt",
     },
     "mcp": {"servers": []},
     "telegram": {"enabled": False, "allowed_users": [], "pending": [], "notify_chat": None, "voice": True},
@@ -342,7 +342,7 @@ SCHEMA = {
     "tools.approval_timeout": ("Wartezeit auf Erlaubnis (Sek.)", "", "number", None),
     "tools.workdir": ("Arbeitsordner", "Hier arbeitet er standardmäßig.", "text", None),
     "tools.shell_timeout": ("Befehls-Zeitlimit (Sek.)", "", "number", None),
-    "tools.web_search_engine": ("Websuche", "Ohne Key: DuckDuckGo & Co. Mit Key besser: Brave, Tavily, Exa (KI-Suche), Serper (Google), Perplexity (Antwort mit Quellen), Firecrawl, SearXNG (eigener Server).", "select", ["duckduckgo", "brave", "tavily", "exa", "serper", "perplexity", "firecrawl", "searxng"]),
+    "tools.web_search_engine": ("Websuche", "gratis = ohne Konto über You.com und Exa, danach Bing & Co. Diese Dienste sehen nur den Suchbegriff. Mit eigenem Key: Brave, Tavily, Exa, Serper (Google), Perplexity (Antwort mit Quellen), Firecrawl, SearXNG (eigener Server).", "select", ["gratis", "brave", "tavily", "exa", "serper", "perplexity", "firecrawl", "searxng"]),
     "tools.web_reader": ("Webseiten lesen über", "direkt = Flexano lädt selbst · auto = erst selbst, bei schwierigen Seiten Jina · jina / firecrawl = immer über diesen Dienst (sieht dann die Adressen).", "select", ["direkt", "auto", "jina", "firecrawl"]),
     "telegram.enabled": ("Telegram an", "", "bool", None),
     "telegram.voice": ("Sprachnachrichten verstehen", "", "bool", None),
@@ -479,6 +479,14 @@ RETIRED = {
 }
 
 
+def upgrade(data: dict) -> None:
+    """Einstellungen aus älteren Fassungen auf den heutigen Stand bringen."""
+    retire_models(data)
+    tools = data.get("tools") or {}
+    if tools.get("web_search_engine") == "duckduckgo":  # heißt jetzt „gratis“: mehrere Dienste ohne Key, der beste zuerst
+        tools["web_search_engine"] = "gratis"
+
+
 def retire_models(data: dict) -> bool:
     """Abgeschaltete Modelle in allen Rollen ersetzen. True = etwas geändert."""
     models = data.get("models") or {}
@@ -527,56 +535,21 @@ def _deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
-REPAIRS: list[str] = []  # was beim Laden automatisch repariert wurde (für den Doktor)
+REPAIRS = ablage.REPAIRS  # was beim Laden automatisch repariert wurde (für den Doktor)
 
 
 def _read_json(p: Path) -> dict:
     """Liest JSON. Ist die Datei kaputt, wird sie beiseitegelegt und die letzte gute Kopie (.bak) genommen."""
-    bak = p.with_name(p.name + ".bak")
-    if not p.exists():
-        if bak.exists():  # Datei fehlt, aber Sicherung da
-            try:
-                data = json.loads(bak.read_text("utf-8"))
-                REPAIRS.append(f"{p.name} fehlte – aus der Sicherungskopie wiederhergestellt")
-                return data
-            except Exception:
-                swallowed()
-        return {}
-    try:
-        return json.loads(p.read_text("utf-8"))
-    except Exception:
-        broken = p.with_name(f"{p.name}.kaputt-{int(__import__('time').time())}")
-        try:
-            p.replace(broken)
-            os.chmod(broken, 0o600)
-        except Exception:
-            swallowed()
-        try:
-            data = json.loads(bak.read_text("utf-8"))
-            REPAIRS.append(f"{p.name} war beschädigt – letzte gute Kopie wiederhergestellt (kaputte Datei: {broken.name})")
-            return data
-        except Exception:
-            REPAIRS.append(f"{p.name} war beschädigt und es gab keine gute Kopie – Standardwerte genommen (kaputte Datei: {broken.name})")
-            return {}
+    return ablage.read_json(p, {})
 
 
-def _write_json(p: Path, data: dict, private: bool = False) -> None:
-    text = json.dumps(data, indent=2, ensure_ascii=False)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(text, "utf-8")
-    if private:
-        os.chmod(tmp, 0o600)
-    tmp.replace(p)
-    # Sicherungskopie = immer der zuletzt erfolgreich gespeicherte Stand
-    bak = p.with_name(p.name + ".bak")
-    btmp = p.with_name(p.name + ".bak.tmp")
-    btmp.write_text(text, "utf-8")
-    if private:
-        os.chmod(btmp, 0o600)
-    btmp.replace(bak)
+def _write_json(p: Path, data: dict) -> None:
+    ablage.write_json(p, data, private=True, backup=True, indent=2)  # auch die Einstellungen: darin steht das Zugangs-Passwort
 
 
 class Settings:
+    _stored = ""  # zuletzt gespeicherter Stand der Einstellungen (zum Vergleichen)
+
     def _mtimes(self):
         try:
             a = SETTINGS_FILE.stat().st_mtime_ns
@@ -596,19 +569,22 @@ class Settings:
             return
         self._chk = now
         a, b = self._mtimes()
-        old = getattr(self, "_mt", (a, b))
+        old = self._mt
         if a != old[0]:
             self.data = _deep_merge(DEFAULTS, _read_json(SETTINGS_FILE))
-            retire_models(self.data)  # z. B. eine zurückgespielte Sicherung mit alten Modellen
+            upgrade(self.data)  # z. B. eine zurückgespielte Sicherung mit alten Modellen
+            self._stored = ""  # auf der Platte steht jetzt etwas anderes als zuletzt gespeichert
         if b != old[1]:
             self.secrets = _read_json(SECRETS_FILE)
         self._mt = (a, b)
 
     def __init__(self):
-        self.data = _deep_merge(DEFAULTS, _read_json(SETTINGS_FILE))
+        self._mt = self._mtimes()  # vor dem Lesen: ändert jemand die Dateien gerade jetzt, wird gleich neu gelesen
+        stored = _read_json(SETTINGS_FILE)
+        self.data = _deep_merge(DEFAULTS, stored)
         self.secrets = _read_json(SECRETS_FILE)
         if self.secrets and any("secrets" in r for r in REPAIRS):
-            _write_json(SECRETS_FILE, self.secrets, private=True)  # reparierte Keys gleich wieder sicher speichern
+            _write_json(SECRETS_FILE, self.secrets)  # reparierte Keys gleich wieder sicher speichern
         # Neue Werkzeuge aus Updates einschalten (aber nichts, was du selbst ausgeschaltet hast)
         seen = set(self.data.get("_seen_tools") or [])
         if not seen:
@@ -620,8 +596,9 @@ class Settings:
                 enabled.append(t)
         self.data["tools"]["enabled"] = enabled
         self.data["_seen_tools"] = sorted(seen | set(DEFAULTS["tools"]["enabled"]))
-        retire_models(self.data)
-        self.save()
+        upgrade(self.data)
+        if self.data != stored:  # sonst würde jeder Terminal-Befehl die Datei neu schreiben und dabei Änderungen des Servers überholen
+            self.save()
 
     def get(self, path: str, default=None):
         self._fresh()
@@ -657,12 +634,16 @@ class Settings:
     def replace_all(self, new: dict) -> None:
         with _lock:
             self.data = _deep_merge(DEFAULTS, new)
+            upgrade(self.data)
             self.save()
 
     def save(self) -> None:
         with _lock:
+            text = json.dumps(self.data, sort_keys=True, default=str)
+            if text == self._stored and self._mtimes()[0] == self._mt[0]:
+                return  # nichts geändert und niemand sonst hat geschrieben → Platte schonen
             _write_json(SETTINGS_FILE, self.data)
-            self._mt = self._mtimes()
+            self._mt, self._stored = self._mtimes(), text
 
     # ---- Secrets -------------------------------------------------------
     def secret(self, name: str) -> str:
@@ -677,7 +658,7 @@ class Settings:
                 self.secrets[name] = value.strip()
             else:
                 self.secrets.pop(name, None)
-            _write_json(SECRETS_FILE, self.secrets, private=True)
+            _write_json(SECRETS_FILE, self.secrets)
             self._mt = self._mtimes()
 
     # ---- Mehrere Keys pro Anbieter (Key-Rotation) ----------------------
@@ -699,16 +680,21 @@ class Settings:
                 self.secrets[f"{provider}_api_key"] = key
             elif key not in self.api_keys(provider):
                 self.secrets.setdefault(f"{provider}_api_key_extra", []).append(key)
-            _write_json(SECRETS_FILE, self.secrets, private=True)
+            _write_json(SECRETS_FILE, self.secrets)
             self._mt = self._mtimes()
         return len(self.api_keys(provider))
 
     def remove_api_key(self, provider: str, index: int) -> None:
         with _lock:
             self._fresh(force=True)
-            keys = self.api_keys(provider)
-            if 0 <= index < len(keys):
-                keys.pop(index)
+            shown = self.api_keys(provider)
+            if not 0 <= index < len(shown):
+                return
+            keys = []  # nur, was in der Datei steht: Ein Key aus der Umgebung gehört nicht hinein
+            for k in [self.secrets.get(f"{provider}_api_key"), *(self.secrets.get(f"{provider}_api_key_extra") or [])]:
+                k = (k or "").strip()
+                if k and k != shown[index] and k not in keys:
+                    keys.append(k)
             if keys:
                 self.secrets[f"{provider}_api_key"] = keys[0]
             else:
@@ -718,7 +704,7 @@ class Settings:
                 self.secrets[f"{provider}_api_key_extra"] = extra
             else:
                 self.secrets.pop(f"{provider}_api_key_extra", None)
-            _write_json(SECRETS_FILE, self.secrets, private=True)
+            _write_json(SECRETS_FILE, self.secrets)
             self._mt = self._mtimes()
 
     def key_previews(self, provider: str) -> list[str]:

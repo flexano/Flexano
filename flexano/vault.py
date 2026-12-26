@@ -8,16 +8,16 @@ des Betriebssystems. Umziehen in beide Richtungen passiert von selbst und erst, 
 Jeder Eintrag kann an Webseiten gebunden werden („domains“) – dann wird er nirgendwo sonst eingesetzt.
 """
 from __future__ import annotations
+from .fehler import swallowed
 
 import json
-import os
 import re
 import time
 import uuid
 
 from cryptography.fernet import Fernet
 
-from . import schluesselbund
+from . import ablage, schluesselbund
 from .config import DATA, settings
 
 FILE = DATA / "vault.json"
@@ -29,17 +29,16 @@ KR_NAME = "tresor-schluessel"
 
 
 def _write_keyfile(key: bytes):
-    tmp = KEYFILE.with_suffix(".tmp")
-    tmp.write_bytes(key)
-    os.chmod(tmp, 0o600)
-    tmp.replace(KEYFILE)
+    ablage.write_bytes(KEYFILE, key, private=True)
 
 
 def _key() -> bytes:
     """Den Tresor-Schlüssel holen. Zieht ihn je nach Einstellung in den Schlüsselbund oder zurück in die Datei –
     die alte Stelle wird erst geleert, wenn der Schlüssel am neuen Ort nachweislich gelesen werden kann."""
-    want_kr = bool(settings.get("security.keyring")) and schluesselbund.available()
     file_key = KEYFILE.read_bytes().strip() if KEYFILE.exists() else b""
+    if file_key and not settings.get("security.keyring"):  # der Normalfall – ohne jedes Mal den Schlüsselbund zu fragen
+        return file_key
+    want_kr = bool(settings.get("security.keyring")) and schluesselbund.available()
     kr_key = (schluesselbund.get(KR_NAME) or "").encode() if schluesselbund.available() else b""
     if want_kr:
         if kr_key and (not file_key or file_key == kr_key):
@@ -79,17 +78,13 @@ def where() -> str:
 
 
 def _load() -> list:
-    try:
-        return json.loads(FILE.read_text("utf-8"))
-    except Exception:
-        return []
+    """Eine beschädigte Datei wird beiseitegelegt und die Sicherungskopie genommen – sonst würde das nächste Speichern
+    alle übrigen Geheimnisse überschreiben."""
+    return [x for x in ablage.read_json(FILE, []) if isinstance(x, dict) and x.get("name")]
 
 
 def _save(items: list):
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), "utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(FILE)
+    ablage.write_json(FILE, items, private=True, backup=True)
 
 
 def _norm(name: str) -> str:
@@ -138,27 +133,30 @@ def put(name: str, value: str, kind: str = "passwort", note: str = "", domains=N
     name = re.sub(r"[{}]", "", (name or "").strip())[:80]
     if not name or not value:
         raise ValueError("Name und Wert sind nötig.")
-    items = _load()
     enc = _fernet().encrypt(value.encode()).decode()
-    for x in items:
-        if _norm(x["name"]) == _norm(name):
-            x.update(value=enc, kind=kind or x.get("kind"), note=note or x.get("note", ""), changed=time.time())
-            if domains is not None:
-                x["domains"] = norm_domains(domains)
-            _save(items)
-            return {k: v for k, v in x.items() if k != "value"}
-    item = {"id": uuid.uuid4().hex[:8], "name": name, "kind": kind, "note": note, "created": time.time(), "changed": time.time(),
-            "used": 0, "last_used": 0, "domains": norm_domains(domains), "value": enc}
-    items.append(item)
-    _save(items)
+    with ablage.lock(FILE):
+        items = _load()
+        for x in items:
+            if _norm(x["name"]) == _norm(name):
+                x.update(value=enc, kind=kind or x.get("kind"), note=note or x.get("note", ""), changed=time.time())
+                if domains is not None:
+                    x["domains"] = norm_domains(domains)
+                _save(items)
+                return {k: v for k, v in x.items() if k != "value"}
+        item = {"id": uuid.uuid4().hex[:8], "name": name, "kind": kind, "note": note, "created": time.time(), "changed": time.time(),
+                "used": 0, "last_used": 0, "domains": norm_domains(domains), "value": enc}
+        items.append(item)
+        _save(items)
     return {k: v for k, v in item.items() if k != "value"}
 
 
 def delete(i: str) -> bool:
-    items = _load()
-    rest = [x for x in items if x["id"] != i]
-    _save(rest)
-    return len(rest) != len(items)
+    with ablage.lock(FILE):
+        items = _load()
+        rest = [x for x in items if x.get("id") != i]
+        if len(rest) != len(items):
+            _save(rest)  # die Sicherungskopie wird mit erneuert – das gelöschte Geheimnis steht nirgends mehr
+        return len(rest) != len(items)
 
 
 def _value(name: str) -> str | None:
@@ -171,12 +169,13 @@ def _value(name: str) -> str | None:
 def _touch(used: set):
     if not used:
         return
-    items = _load()
-    for x in items:
-        if _norm(x["name"]) in used:
-            x["used"] = x.get("used", 0) + 1
-            x["last_used"] = time.time()
-    _save(items)
+    with ablage.lock(FILE):
+        items = _load()
+        for x in items:
+            if _norm(x["name"]) in used:
+                x["used"] = x.get("used", 0) + 1
+                x["last_used"] = time.time()
+        _save(items)
 
 
 def find_placeholders(obj) -> set[str]:
@@ -213,15 +212,28 @@ def scrub(text: str, used: set[str] | None = None) -> str:
     """Filtert echte Werte aus Texten wieder heraus (Werkzeug-Ergebnisse, Protokoll)."""
     if not isinstance(text, str) or not text:
         return text
-    for x in _load():
-        if used is not None and _norm(x["name"]) not in used:
-            continue
+    items = [x for x in _load() if used is None or _norm(x["name"]) in used]
+    if not items:
+        return text
+    try:
+        f = _fernet()  # einmal holen, nicht für jeden Eintrag neu
+    except Exception:
+        swallowed()
+        return text
+    found = []
+    for x in items:
         try:
-            v = _fernet().decrypt(x["value"].encode()).decode()
+            v = f.decrypt(x["value"].encode()).decode()
         except Exception:
             continue
-        if len(v) >= 4 and v in text:
-            text = text.replace(v, "{{tresor:" + x["name"] + "}}")
+        if len(v) >= 4:
+            found.append((v, x["name"]))
+    for v, name in sorted(found, key=lambda t: -len(t[0])):  # Längstes zuerst: steckt ein Geheimnis in einem anderen, bliebe sonst ein Rest stehen
+        if v in text:
+            text = text.replace(v, "{{tresor:" + name + "}}")
+        shown = json.dumps(v, ensure_ascii=False)[1:-1]  # in JSON-Antworten steht es mit Schrägstrichen (z. B. bei Anführungszeichen)
+        if shown != v and shown in text:
+            text = text.replace(shown, "{{tresor:" + name + "}}")
     return text
 
 

@@ -1320,7 +1320,7 @@ class Agent:
                 for tgt in [t for t, k in (("user", "remember_user"), ("memory", "remember_env")) if L.get(k, True)]:
                     for fact in (j.get(tgt) or [])[:MEMORY[mem]["facts"]]:
                         if isinstance(fact, str) and 5 < len(fact) < 300:
-                            if store.mem_add(tgt, fact) != "Steht schon drin.":  # nur wirklich Neues melden
+                            if store.mem_add(tgt, fact).startswith("Gemerkt"):  # nur wirklich Neues melden
                                 await self.emit({"type": "learned", "what": tgt, "text": fact})
             failed = [s for s in trace["steps"] if not s["ok"] or s["tries"] > 1]
             if L.get("learn_from_mistakes", True) and (failed or ctx.stats["errors"]):
@@ -1329,7 +1329,7 @@ class Agent:
                                    f"Aufgabe: {task[:1500]}\nProbleme: {json.dumps(failed, ensure_ascii=False)[:2000]}\nWerkzeug-Fehler: {ctx.stats['errors']}",
                                    quiet, "lektion", {"lesson": ""})
                 if j.get("lesson"):
-                    if store.mem_add("lessons", str(j["lesson"])[:300]) != "Steht schon drin.":
+                    if store.mem_add("lessons", str(j["lesson"])[:300]).startswith("Gemerkt"):
                         await self.emit({"type": "learned", "what": "lesson", "text": j["lesson"]})
             if L.get("auto_skills", True) and ctx.stats["tool_calls"] >= L.get("skill_min_tool_calls", 3):
                 existing = "\n".join(f"- {s['name']}: {s['description']}" for s in store.skills_all())[:3000]
