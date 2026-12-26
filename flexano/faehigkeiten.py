@@ -126,10 +126,9 @@ def check() -> list[dict]:
             "" if real else f"Echte KI-{what} mit einem Pollinations-Key (enter.pollinations.ai)" + (" – oder Abrechnung bei Google einschalten." if gem else "."),
             None if real else {"action": "page:gallery", "label": "Key eintragen"})
 
-    eng = settings.get("tools.web_search_engine") or "duckduckgo"
-    good = (eng == "brave" and settings.secret("brave_api_key")) or (eng == "tavily" and settings.secret("tavily_api_key"))
-    add("suche", "Im Internet suchen", "ok" if good else "optional", "Brave/Tavily" if good else "DuckDuckGo & Co. (geht, manchmal ungenau)",
-        "" if good else "Bessere Treffer mit einem Brave- oder Tavily-Key.")
+    eng = settings.get("tools.web_search_engine") or "gratis"
+    own = eng != "gratis" and settings.secret("searxng_url" if eng == "searxng" else f"{eng}_api_key")
+    add("suche", "Im Internet suchen", "ok", eng.capitalize() if own else "You.com, Exa, Bing (gratis, ohne Konto)")
 
     add("premium", "Premium-KI (für sehr schwere Aufgaben)", "ok" if prem else "optional", prem[0] if prem else "keine",
         "" if prem else "Optional: Claude oder ChatGPT für Regler 1–3.", None, () if prem else ("anthropic", "openai"))

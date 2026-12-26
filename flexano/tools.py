@@ -1,27 +1,26 @@
 """Werkzeuge, die der Agent benutzen kann."""
 from __future__ import annotations
-from .fehler import swallowed
 
-import ast
 import asyncio
-import html
 import json
-import operator
 import os
 import re
 import shlex
 import shutil
 import sys
+import tempfile
+import threading
 import time
-import urllib.parse
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
+from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import osapi
+from . import dateien, osapi, prozesse, rechner, zeit
 from .config import settings
-from . import providers, schutz, store
+from . import schutz, store
+from .suche import UA  # noqa: F401 – wird auch von anderen Modulen benutzt
+from .webtext import html_to_text  # noqa: F401
 
 
 @dataclass
@@ -81,6 +80,17 @@ def _inside_workdir(p: Path) -> bool:
     return p == base or base in p.parents
 
 
+def _int(v, default: int, lo: int = 1, hi: int = 10**9) -> int:
+    """Zahl aus den Angaben eines Modells – auch „50“, „50.0“ oder „50 Zeilen“. Alles andere: die Vorgabe."""
+    m = None if isinstance(v, bool) else re.match(r"\s*([+-]?\d+)", str(v))
+    return max(lo, min(hi, int(m.group(1)))) if m else default
+
+
+def _yes(v) -> bool:
+    """Ja/Nein-Angabe eines Modells (true, "true", "ja", 1 …)."""
+    return str(v).strip().lower() in ("true", "1", "ja", "yes", "wahr", "an", "on")
+
+
 def _cut(s: str, n: int | None = None) -> str:
     n = n or settings.get("boost.tool_result_chars", 6000)
     s = s or ""
@@ -91,34 +101,51 @@ def _cut(s: str, n: int | None = None) -> str:
 
 
 # ------------------------------------------------------------------ Shell
+# Programme sollen nie auf eine Eingabe warten oder seitenweise blättern
+_QUIET = {"PAGER": "cat", "GIT_PAGER": "cat", "SYSTEMD_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "DEBIAN_FRONTEND": "noninteractive", "TERM": "dumb", "NO_COLOR": "1"}
+
+
 def _shell_approval(a: dict) -> str | None:
-    cmd = a.get("command", "")
+    cmd = str(a.get("command", ""))
     return None if schutz.auto_ok(cmd, settings.get("tools.auto_allow", [])) else f"Befehl ausführen: {cmd}"
 
 
-@tool("shell", "shell", "Führt einen Shell-Befehl aus (Linux/macOS: sh · Windows: PowerShell) und gibt die Ausgabe zurück. Für Programme, Dateien, Systeminfos, Git, Installationen usw.",
+def _forbidden(cmd: str) -> str:
+    """In den Einstellungen verbotene Befehle – gilt immer, auch mit Erlaubnis."""
+    b = next((b for b in settings.get("tools.blocked", []) if b and b in cmd), "")
+    return f"Blockiert: '{b}' ist in den Einstellungen verboten." if b else ""
+
+
+def _report(r: prozesse.Result, timeout: int, tip: str = "") -> str:
+    """Ergebnis eines Programms für die KI."""
+    text = prozesse.sauber(r.out).strip()
+    if r.timed_out:
+        return _cut(f"Zeitlimit ({timeout} s) überschritten – das Programm und alles, was es gestartet hat, wurde beendet.{tip}"
+                    + (f"\nBis dahin kam:\n{text}" if text else ""))
+    return _cut(f"[Exit-Code {r.code}]" + (f"\n{text}" if text else " (keine Ausgabe)")) + ("\n(Im Hintergrund läuft noch etwas davon weiter.)" if r.background else "")
+
+
+@tool("shell", "shell", "Führt einen Shell-Befehl aus (Linux/macOS: sh · Windows: PowerShell) und gibt die Ausgabe zurück. Für Programme, Systeminfos, Git, "
+      "Installationen usw. Jeder Aufruf beginnt neu im Arbeitsordner (sonst cwd angeben). Eingaben sind nicht möglich – Rückfragen mit Optionen wie -y vermeiden. "
+      "Programme, die dauerhaft laufen sollen, mit & am Ende starten.",
       {"command": S("Der Befehl"), "cwd": S("Ordner (optional)"), "timeout": S("Sekunden (optional)", "integer")}, ["command"], _shell_approval)
 async def t_shell(a, ctx):
-    cmd = a["command"]
-    for b in settings.get("tools.blocked", []):
-        if b and b in cmd:
-            return f"Blockiert: '{b}' ist in den Einstellungen verboten."
+    cmd = str(a["command"]).strip()
+    if not cmd:
+        return "Der Befehl ist leer."
+    if msg := _forbidden(cmd):
+        return msg
     cwd = _path(a.get("cwd") or ".")
-    timeout = int(a.get("timeout") or settings.get("tools.shell_timeout", 120))
+    if not cwd.is_dir():
+        return dateien.fehlt(cwd) if not cwd.exists() else f"{cwd} ist kein Ordner."
+    timeout = _int(a.get("timeout"), settings.get("tools.shell_timeout", 120), 1, 3600)
     if re.search(r"(^|[;&|]\s*)sudo\s", cmd) and not osapi.IS_WIN:  # Admin-Rechte: Passwort kommt unsichtbar aus dem Tresor
         from . import pc
         if pc.admin_password() is None:
             return await pc.admin(cmd)
         return _cut(await pc.admin(f"cd {shlex.quote(str(cwd))} && " + re.sub(r"(^|[;&|]\s*)sudo\s+", r"\1", cmd), timeout=max(timeout, 600)))
-    proc = await asyncio.create_subprocess_exec(*osapi.shell_cmd(cmd), cwd=str(cwd), stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL, **osapi.hidden())
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        return f"Zeitlimit ({timeout}s) überschritten – Befehl abgebrochen."
-    text = out.decode("utf-8", "replace")
-    return _cut(f"[Exit-Code {proc.returncode}]\n{text}".strip())
+    r = await prozesse.run(osapi.shell_cmd(cmd), cwd=cwd, timeout=timeout, env={**os.environ, **_QUIET})
+    return _report(r, timeout, " Für Dauerläufer: & ans Ende setzen, für langsame Befehle timeout erhöhen.")
 
 
 # ------------------------------------------------------------------ Dateien
@@ -127,339 +154,208 @@ def _write_approval(a):
     return None if _inside_workdir(p) else f"Datei außerhalb des Arbeitsordners ändern: {p}"
 
 
-@tool("read_file", "read_file", "Liest eine Textdatei. Relativ = im Arbeitsordner.",
-      {"path": S("Pfad"), "start_line": S("ab Zeile (optional)", "integer"), "max_lines": S("max. Zeilen (optional)", "integer")}, ["path"])
+def _limit() -> int:
+    return _int(settings.get("boost.tool_result_chars"), 6000, 1000)
+
+
+async def _files(fn, *args) -> str:
+    """Dateiarbeit abseits des Haupt-Taktes; verständliche Meldungen statt Fehler."""
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except dateien.GehtNicht as e:
+        return str(e)
+    except PermissionError as e:
+        return f"Keine Berechtigung: {e.filename or args[0]}"
+    except IsADirectoryError as e:
+        return f"{e.filename or args[0]} ist ein Ordner."
+    except OSError as e:
+        return f"Ging nicht: {e.strerror or e} ({e.filename or args[0]})"
+
+
+@tool("read_file", "read_file", "Liest eine Datei: Text, aber auch PDF, Word, Excel, PowerPoint, OpenDocument, E-Book und E-Mail. Relativ = im Arbeitsordner. "
+      "Lange Dateien kommen in Teilen – die Antwort sagt, mit welchem start_line es weitergeht.",
+      {"path": S("Pfad"), "start_line": S("ab Zeile (optional; negativ = vom Ende, z. B. -50 für die letzten 50)", "integer"),
+       "max_lines": S("max. Zeilen (optional)", "integer")}, ["path"])
 async def t_read(a, ctx):
-    p = _path(a["path"])
-    if not p.exists():
-        return f"Datei gibt es nicht: {p}"
-    if p.is_dir():
-        return f"{p} ist ein Ordner – nimm list_dir."
-    lines = p.read_text("utf-8", errors="replace").splitlines()
-    s = max(int(a.get("start_line") or 1), 1)
-    n = int(a.get("max_lines") or 400)
-    chunk = lines[s - 1:s - 1 + n]
-    head = f"{p} (Zeilen {s}-{s + len(chunk) - 1} von {len(lines)})\n"
-    return _cut(head + "\n".join(f"{i + s:5}| {l}" for i, l in enumerate(chunk)))
+    return await _files(dateien.lesen, _path(a["path"]), _int(a.get("start_line"), 1, -10**9), _int(a.get("max_lines"), 0, 0), _limit())
 
 
-@tool("write_file", "write_file", "Schreibt eine Datei komplett neu (legt Ordner an).",
+@tool("write_file", "write_file", "Schreibt eine Datei komplett neu (legt Ordner an). Zum Ändern einzelner Stellen besser edit_file.",
       {"path": S("Pfad"), "content": S("Inhalt")}, ["path", "content"], _write_approval)
 async def t_write(a, ctx):
-    p = _path(a["path"])
-    p.parent.mkdir(parents=True, exist_ok=True)
     from . import features
-    features.checkpoint(p, "write_file")
-    p.write_text(a.get("content", ""), "utf-8")
-    return f"Gespeichert: {p} ({len(a.get('content', ''))} Zeichen)"
+    p, content = _path(a["path"]), a.get("content")
+    if isinstance(content, (dict, list)):  # manche Modelle schicken bei JSON-Dateien gleich die Daten
+        content = json.dumps(content, ensure_ascii=False, indent=2)
+    content = "" if content is None else str(content)
+
+    def work():
+        if p.is_dir():
+            raise dateien.GehtNicht(f"{p} ist ein Ordner – gib einen Dateinamen an.")
+        new = not p.exists()
+        features.checkpoint(p, "write_file")
+        dateien.sichern(p, content)
+        n = content.count("\n") + bool(content and not content.endswith("\n"))
+        return f"{'Angelegt' if new else 'Gespeichert'}: {p} ({n} Zeilen, {len(content)} Zeichen)" + dateien.pruefen(p, content)
+    return await _files(work)
 
 
-@tool("edit_file", "edit_file", "Ersetzt in einer Datei einen Textabschnitt durch einen neuen. old muss genau einmal vorkommen.",
-      {"path": S("Pfad"), "old": S("alter Text, exakt"), "new": S("neuer Text")}, ["path", "old", "new"], _write_approval)
+@tool("edit_file", "edit_file", "Ersetzt in einer Datei einen Textabschnitt durch einen neuen. old muss die Stelle eindeutig treffen (genug Text davor und danach mitnehmen).",
+      {"path": S("Pfad"), "old": S("alter Text, so wie er in der Datei steht"), "new": S("neuer Text (leer = löschen)"),
+       "all": S("true = alle Vorkommen ersetzen (optional)", "boolean")}, ["path", "old", "new"], _write_approval)
 async def t_edit(a, ctx):
-    p = _path(a["path"])
-    if not p.exists():
-        return f"Datei gibt es nicht: {p}"
-    txt = p.read_text("utf-8")
-    n = txt.count(a["old"])
-    if n != 1:
-        return f"Der alte Text kommt {n}-mal vor (muss genau 1-mal sein). Lies die Datei und nimm mehr Kontext."
     from . import features
-    features.checkpoint(p, "edit_file")
-    p.write_text(txt.replace(a["old"], a["new"]), "utf-8")
-    return f"Geändert: {p}"
+    p = _path(a["path"])
+
+    def work():
+        if not p.is_file():
+            raise dateien.GehtNicht(f"{p} ist ein Ordner." if p.is_dir() else dateien.fehlt(p))
+        if dateien.dokumente.kann(p):
+            raise dateien.GehtNicht(f"{p.name} ist ein {dateien.dokumente.KINDS[p.suffix.lower()]}-Dokument – das geht nur mit einem passenden Programm oder Python-Paket.")
+        text, enc = dateien.laden(p)
+        new, lines, note = dateien.ersetzen(text, str(a["old"]), str(a["new"]), _yes(a.get("all")))
+        features.checkpoint(p, "edit_file")
+        note += dateien.sichern(p, new, enc)
+        where = f"Zeile {lines[0]}" if len(lines) == 1 else f"{len(lines)} Stellen, Zeilen {', '.join(map(str, lines[:10]))}{' …' if len(lines) > 10 else ''}"
+        return f"Geändert: {p} ({where}).{note}" + dateien.pruefen(p, new)
+    return await _files(work)
 
 
-@tool("list_dir", "list_dir", "Zeigt den Inhalt eines Ordners.", {"path": S("Pfad (optional)")})
+@tool("list_dir", "list_dir", "Zeigt den Inhalt eines Ordners.", {"path": S("Pfad (optional, Standard: Arbeitsordner)")})
 async def t_ls(a, ctx):
-    p = _path(a.get("path") or ".")
-    if not p.is_dir():
-        return f"Kein Ordner: {p}"
-    items = []
-    for c in sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))[:300]:
-        items.append(("📁 " if c.is_dir() else "📄 ") + c.name + ("" if c.is_dir() else f"  ({c.stat().st_size} B)"))
-    return f"{p}\n" + "\n".join(items) if items else f"{p} ist leer."
+    return await _files(dateien.ordner, _path(a.get("path") or "."))
+
+
+@tool("search_files", "list_dir", "Findet Dateien nach Name und/oder Inhalt, auch in PDF-, Word- und Excel-Dokumenten. Viel schneller und bequemer als find oder grep. "
+      "Beispiele: name='rechnung 2026' · name='*.pdf' · query='Kündigungsfrist', path='~/Dokumente'.",
+      {"name": S("Teil des Dateinamens oder Muster wie *.pdf (optional)"), "query": S("Text, der in der Datei steht (optional)"),
+       "path": S("Ordner, in dem gesucht wird, mit allen Unterordnern ('~' = alles vom Nutzer; Standard: Arbeitsordner)"),
+       "regex": S("true = query ist ein regulärer Ausdruck (optional)", "boolean")})
+async def t_find(a, ctx):
+    name, query, base = str(a.get("name") or "").strip(), str(a.get("query") or "").strip(), _path(a.get("path") or ".")
+    if not name and not query:
+        return "Gib name (Dateiname) oder query (Text in der Datei) an."
+    stop = threading.Event()
+
+    def work():
+        hits, loose, why = dateien.suchen(base, name, query, _yes(a.get("regex")), stop=stop)
+        return dateien.funde_text(base, hits, loose, why, bool(query), chars=_limit())
+    try:
+        return await _files(work)
+    finally:
+        stop.set()  # „Stopp“: auch die Suche im Hintergrund beenden
 
 
 # ------------------------------------------------------------------ Python
-@tool("python", "python", "Führt Python-Code aus (eigener Prozess, im Arbeitsordner). Ergebnisse mit print() ausgeben.",
-      {"code": S("Python-Code")}, ["code"], lambda a: "Python-Code ausführen:\n" + a.get("code", "")[:1500])
+# Läuft im eigenen Prozess vor dem Code der KI: hängt den Arbeitsordner hinten an die Suchpfade (dort liegende Dateien können
+# also keine echten Module verdrängen) und zeigt wie in einem Notizbuch den Wert der letzten Zeile, auch ohne print().
+_RUNNER = """
+def _start():
+    import ast, sys
+    path, work = sys.argv[1:3]
+    sys.argv[:] = [path]
+    sys.path.append(work)
+    space = sys.modules["__main__"].__dict__
+    space.pop("_start", None)
+    space["__file__"] = path
+    tree = ast.parse(open(path, encoding="utf-8").read(), path)
+    last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+    exec(compile(tree, path, "exec"), space)
+    if last is not None:
+        value = eval(compile(ast.Expression(last.value), path, "eval"), space)
+        if value is not None:
+            print(repr(value))
+_start()
+"""
+
+
+def _code_reason(a: dict) -> str:
+    code = str(a.get("code", ""))  # Wer etwas erlaubt, muss sehen, dass noch mehr kommt
+    return "Python-Code ausführen:\n" + (code if len(code) <= 6000 else code[:6000] + f"\n… und noch {len(code) - 6000} Zeichen, die hier nicht zu sehen sind")
+
+
+@tool("python", "python", "Führt Python-Code aus (eigener Prozess, im Arbeitsordner). Ergebnisse mit print() ausgeben; der Wert der letzten Zeile wird auch so gezeigt. "
+      "Jeder Aufruf beginnt neu – Variablen bleiben nicht erhalten.",
+      {"code": S("Python-Code"), "timeout": S("Sekunden (optional)", "integer")}, ["code"], _code_reason)
 async def t_python(a, ctx):
-    wd = _path(".")
-    f = wd / f".flexano_run_{int(time.time() * 1000)}.py"
-    f.write_text(a["code"], "utf-8")
-    try:
-        proc = await asyncio.create_subprocess_exec(sys.executable, "-I", str(f), cwd=str(wd), stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.STDOUT)
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), settings.get("tools.shell_timeout", 120))
-        except asyncio.TimeoutError:
-            proc.kill()
-            return "Zeitlimit überschritten."
-        return _cut(f"[Exit-Code {proc.returncode}]\n" + out.decode("utf-8", "replace"))
-    finally:
-        f.unlink(missing_ok=True)
+    code = str(a["code"])
+    if m := re.fullmatch(r"\s*```(?:python|py)?[ \t]*\n(.*?)\n?```\s*", code, re.S):  # Modelle packen Code gern in einen Markdown-Block
+        code = m.group(1)
+    timeout = _int(a.get("timeout"), settings.get("tools.shell_timeout", 120), 1, 3600)
+    with tempfile.TemporaryDirectory(prefix="flexano-python-", ignore_cleanup_errors=True) as d:
+        f = Path(d) / "code.py"
+        f.write_text(code, "utf-8")
+        r = await prozesse.run([sys.executable, "-I", "-X", "utf8", "-c", _RUNNER, str(f), str(_path("."))], cwd=_path("."), timeout=timeout,
+                               env={**os.environ, **_QUIET, "MPLBACKEND": "Agg"})
+    r.data = re.sub(rb'  File "<string>", line \d+, in (?:<module>|_start)\n(?:    .*\n)*', b"", r.data)  # der Starter gehört nicht in die Fehlermeldung
+    return _report(r, timeout)
 
 
 # ------------------------------------------------------------------ Rechner / Zeit
-_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
-        ast.Pow: operator.pow, ast.Mod: operator.mod, ast.FloorDiv: operator.floordiv, ast.USub: operator.neg, ast.UAdd: operator.pos}
-
-
-def _calc(node):
-    import math
-    if isinstance(node, ast.Expression):
-        return _calc(node.body)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-        return node.value
-    if isinstance(node, ast.BinOp):
-        return _OPS[type(node.op)](_calc(node.left), _calc(node.right))
-    if isinstance(node, ast.UnaryOp):
-        return _OPS[type(node.op)](_calc(node.operand))
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and hasattr(math, node.func.id):
-        return getattr(math, node.func.id)(*[_calc(x) for x in node.args])
-    if isinstance(node, ast.Name) and node.id in ("pi", "e"):
-        return getattr(math, node.id)
-    raise ValueError("nicht erlaubt")
-
-
-@tool("calculator", "calculator", "Rechnet exakt. Schwache Modelle verrechnen sich – nimm IMMER das hier für Zahlen. z. B. '17*23+sqrt(2)'.",
-      {"expression": S("Rechnung")}, ["expression"])
+@tool("calculator", "calculator", "Rechnet exakt. Schwache Modelle verrechnen sich – nimm IMMER das hier für Zahlen. Versteht 17*23+sqrt(2), 1.234,56 + 19 %, 20 % von 80, "
+      "log(8;2), sin(30°), ggT(12;18), Klammern und mehrere Zeilen mit Namen (netto = 80 / brutto = netto + 19 %).",
+      {"expression": S("Rechnung, auch mehrere Zeilen")}, ["expression"])
 async def t_calc(a, ctx):
-    lines = [l.split("#")[0].strip() for l in str(a["expression"]).splitlines()]
-    lines = [l for l in lines if l]
-    out = []
-    for line in lines[:30]:
-        label, _, expr = line.rpartition("=") if re.match(r"^[A-Za-zÄÖÜäöüß_ ]+=", line) else ("", "", line)
-        try:
-            val = _calc(ast.parse(expr.replace("^", "**").replace(",", ".").strip(), mode="eval"))
-            val = round(val, 10) if isinstance(val, float) else val
-            out.append(f"{label.strip()} = {val}" if label else f"{expr.strip()} = {val}" if len(lines) > 1 else str(val))
-        except Exception as e:
-            out.append(f"{line}: konnte nicht rechnen ({e})")
-    return "\n".join(out) or "Keine Rechnung erkannt."
+    return await asyncio.to_thread(rechner.mehrzeilig, str(a["expression"])) or "Keine Rechnung erkannt."
 
 
-@tool("now", "now", "Gibt aktuelles Datum und Uhrzeit zurück.", {})
+@tool("now", "now", "Gibt Datum, Uhrzeit, Wochentag und Kalenderwoche zurück. Mit date: Wochentag eines anderen Tages und wie viele Tage es bis dahin sind (nie selbst ausrechnen).",
+      {"date": S("anderer Tag (optional), z. B. '24.12.2026', 'nächster Montag', 'in 3 Wochen'")})
 async def t_now(a, ctx):
-    return time.strftime("%A, %d.%m.%Y %H:%M:%S %Z")
+    now = datetime.now()
+    out = f"Jetzt: {zeit.lang(now.date())}, {now:%H:%M:%S} Uhr {time.strftime('%Z')} (KW {now.isocalendar()[1]}, {now:%Y-%m-%d})"
+    if str(a.get("date") or "").strip():
+        d = zeit.tag(a["date"], now.date())
+        out += (f"\n{a['date']} → {zeit.lang(d)} (KW {d.isocalendar()[1]}, {d:%Y-%m-%d}), {zeit.abstand(d, now.date())}" if d else
+                f"\nDas Datum „{a['date']}“ verstehe ich nicht. Beispiele: 24.12.2026, nächster Montag, in 3 Wochen.")
+    return out
 
 
 # ------------------------------------------------------------------ Web
-class _Text(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.out, self.skip, self.title = [], 0, ""
-        self._in_title = False
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "noscript", "svg", "nav", "footer", "header"):
-            self.skip += 1
-        if tag == "title":
-            self._in_title = True
-        if tag in ("p", "br", "div", "li", "h1", "h2", "h3", "h4", "tr", "section", "article"):
-            self.out.append("\n")
-        if tag == "a":
-            href = dict(attrs).get("href", "")
-            if href.startswith("http"):
-                self._href = href
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style", "noscript", "svg", "nav", "footer", "header") and self.skip:
-            self.skip -= 1
-        if tag == "title":
-            self._in_title = False
-
-    def handle_data(self, d):
-        if self._in_title:
-            self.title += d
-        if not self.skip:
-            self.out.append(d)
-
-
-def html_to_text(h: str) -> tuple[str, str]:
-    p = _Text()
-    try:
-        p.feed(h)
-    except Exception:
-        swallowed()
-    txt = re.sub(r"[ \t]+", " ", "".join(p.out))
-    txt = re.sub(r"\n\s*\n+", "\n\n", txt).strip()
-    return p.title.strip(), txt
-
-
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"}
-
-
-_strip = lambda x: html.unescape(re.sub(r"<.*?>", "", x or "")).strip()
-
-
-async def _s_bing(c, qy):
-    r = await c.get("https://www.bing.com/search", params={"q": qy}, headers={**UA, "Accept": "*/*"}, timeout=10)
-    out = []
-    for block in r.text.split('<li class="b_algo"')[1:]:
-        m = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
-        if m and m.group(1).startswith("http"):
-            href = html.unescape(m.group(1))
-            u = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("u", [""])[0]
-            if u.startswith("a1"):  # Bing-Umleitung entschlüsseln
-                try:
-                    import base64
-                    href = base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode()
-                except Exception:
-                    swallowed()
-            sn = re.search(r"<p[^>]*>(.*?)</p>", block, re.S)
-            out.append((_strip(m.group(2)), href, _strip(sn.group(1) if sn else "")))
-    return out
-
-
-async def _s_ddg(c, qy):
-    r = await c.post("https://html.duckduckgo.com/html/", data={"q": qy}, headers=UA, timeout=8)
-    out = []
-    for block in r.text.split('class="result__body')[1:]:
-        m = re.search(r'class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
-        if not m:
-            continue
-        href = html.unescape(m.group(1))
-        if "uddg=" in href:
-            href = urllib.parse.unquote(href.split("uddg=")[1].split("&")[0])
-        if "duckduckgo.com/y.js" in href:
-            continue
-        sn = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div)>', block, re.S)
-        out.append((_strip(m.group(2)), href, _strip(sn.group(1) if sn else "")))
-    return out
-
-
-async def _s_mojeek(c, qy):
-    r = await c.get("https://www.mojeek.com/search", params={"q": qy}, headers=UA, timeout=8)
-    return [(_strip(m.group(2)), html.unescape(m.group(1)), _strip(m.group(3)))
-            for m in re.finditer(r'<a class="ob" href="([^"]+)"[^>]*>.*?</a>.*?<h2><a[^>]*>(.*?)</a></h2>.*?<p class="s">(.*?)</p>', r.text, re.S)]
-
-
-async def _s_wikipedia(c, qy):
-    r = await c.get("https://de.wikipedia.org/w/api.php", params={"action": "query", "list": "search", "srsearch": qy, "format": "json", "srlimit": 5},
-                    headers={"User-Agent": "Flexano/1.0"}, timeout=8)
-    return [(x["title"] + " – Wikipedia", "https://de.wikipedia.org/wiki/" + urllib.parse.quote(x["title"].replace(" ", "_")), _strip(x.get("snippet", "")))
-            for x in r.json().get("query", {}).get("search", [])]
-
-
-@tool("web_search", "web_search", "Sucht im Internet. Gibt Titel, Link und Kurztext zurück. Danach mit web_fetch Seiten lesen.",
-      {"query": S("Suchbegriff"), "max_results": S("Anzahl (Standard 6)", "integer")}, ["query"])
+@tool("web_search", "web_search", "Sucht im Internet. Gibt Titel, Adresse und einen Auszug zurück. Steht die Antwort nicht schon im Auszug, danach mit web_fetch die beste Seite lesen.",
+      {"query": S("Suchbegriff oder kurze Frage"), "max_results": S("Anzahl (Standard 6)", "integer"),
+       "time": S("nur Neues aus diesem Zeitraum, für Aktuelles und Nachrichten (optional)", enum=["day", "week", "month", "year"])}, ["query"])
 async def t_search(a, ctx):
-    qy, n = a["query"], int(a.get("max_results") or 6)
-    eng = settings.get("tools.web_search_engine", "duckduckgo")
-    c = providers.http()
-    res, errors = [], []
-    try:
-        if eng == "brave" and settings.secret("brave_api_key"):
-            r = await c.get("https://api.search.brave.com/res/v1/web/search", params={"q": qy, "count": n}, timeout=15,
-                            headers={"X-Subscription-Token": settings.secret("brave_api_key"), "Accept": "application/json"})
-            res = [(x["title"], x["url"], x.get("description", "")) for x in r.json().get("web", {}).get("results", [])]
-        elif eng == "tavily" and settings.secret("tavily_api_key"):
-            r = await c.post("https://api.tavily.com/search", json={"api_key": settings.secret("tavily_api_key"), "query": qy, "max_results": n}, timeout=20)
-            res = [(x["title"], x["url"], x.get("content", "")) for x in r.json().get("results", [])]
-        elif eng == "searxng" and settings.secret("searxng_url"):
-            r = await c.get(settings.secret("searxng_url").rstrip("/") + "/search", params={"q": qy, "format": "json"}, timeout=15)
-            res = [(x["title"], x["url"], x.get("content", "")) for x in r.json().get("results", [])]
-        elif eng == "exa" and settings.secret("exa_api_key"):  # KI-Suche, liefert gleich Textauszüge mit
-            r = await c.post("https://api.exa.ai/search", timeout=20, headers={"x-api-key": settings.secret("exa_api_key")},
-                             json={"query": qy, "numResults": n, "type": "auto", "contents": {"highlights": True}})
-            res = [(x.get("title") or x["url"], x["url"], " … ".join(x.get("highlights") or []) or (x.get("text") or "")[:300])
-                   for x in r.json().get("results", [])]
-        elif eng == "serper" and settings.secret("serper_api_key"):  # Google-Ergebnisse
-            r = await c.post("https://google.serper.dev/search", timeout=15, headers={"X-API-KEY": settings.secret("serper_api_key")},
-                             json={"q": qy, "num": n, "hl": (settings.get("voice.language") or "de")[:2]})
-            res = [(x.get("title", ""), x["link"], x.get("snippet", "")) for x in r.json().get("organic", [])]
-        elif eng == "firecrawl" and settings.secret("firecrawl_api_key"):
-            r = await c.post("https://api.firecrawl.dev/v2/search", timeout=30, headers={"Authorization": "Bearer " + settings.secret("firecrawl_api_key")},
-                             json={"query": qy, "limit": n})
-            d = r.json().get("data") or {}
-            web = d.get("web") if isinstance(d, dict) else d
-            res = [(x.get("title", ""), x["url"], x.get("description", "")) for x in (web or []) if x.get("url")]
-        elif eng == "perplexity" and settings.secret("perplexity_api_key"):  # Antwort mit Quellen
-            r = await c.post("https://api.perplexity.ai/chat/completions", timeout=60, headers={"Authorization": "Bearer " + settings.secret("perplexity_api_key")},
-                             json={"model": "sonar", "messages": [{"role": "user", "content": qy}]})
-            j = r.json()
-            answer = ((j.get("choices") or [{}])[0].get("message") or {}).get("content", "")
-            res = [(x.get("title") or x.get("url", ""), x["url"], x.get("snippet", "")) for x in (j.get("search_results") or []) if x.get("url")]
-            if not res:
-                res = [(u, u, "") for u in (j.get("citations") or [])]
-            if answer and res:
-                res.insert(0, ("Perplexity-Antwort", res[0][1], answer[:1200]))
-    except Exception as e:
-        errors.append(f"{eng}: {e}")
-    # Kostenlose Suchen ohne Key, mit kurzer Wartezeit – klemmt eine, kommt sofort die nächste
-    for name, fn in (("Bing", _s_bing), ("DuckDuckGo", _s_ddg), ("Mojeek", _s_mojeek), ("Wikipedia", _s_wikipedia)):
-        if res:
-            break
-        try:
-            res = await fn(c, qy)
-        except Exception as e:
-            errors.append(f"{name}: {type(e).__name__}")
-    if not res:
-        return "Keine Ergebnisse." + (f" (Suchdienste gestört: {', '.join(errors)} – im Dashboard einen Brave- oder Tavily-Key eintragen hilft)" if errors else "")
-    from . import features
-    return features.untrusted("\n\n".join(f"{i + 1}. {t}\n   {u}\n   {s[:300]}" for i, (t, u, s) in enumerate(res[:n])), "der Websuche")
+    from . import features, suche
+    hits, name, errors = await suche.search(a["query"], _int(a.get("max_results"), 6, 1, 20), str(a.get("time") or ""))
+    if not hits:
+        return "Keine Ergebnisse." + (f" ({' · '.join(errors)})" if errors else "") + " Versuch es mit anderen oder weniger Wörtern."
+    return features.untrusted(suche.as_text(hits, _limit()), f"der Websuche über {name}")
 
 
-async def _read_service(mode: str, url: str) -> str:
-    """Webseite über einen Lese-Dienst holen: Jina Reader (geht auch ohne Key) oder Firecrawl (Key nötig). '' = ging nicht."""
-    c = providers.http()
-    try:
-        if mode == "firecrawl" and settings.secret("firecrawl_api_key"):
-            r = await c.post("https://api.firecrawl.dev/v2/scrape", timeout=60, json={"url": url, "formats": ["markdown"]},
-                             headers={"Authorization": "Bearer " + settings.secret("firecrawl_api_key")})
-            d = r.json().get("data") or {}
-            md = d.get("markdown") or ""
-            return f"# {(d.get('metadata') or {}).get('title', '')}\n{url}\n\n{md}" if md else ""
-        if mode in ("jina", "firecrawl", "auto"):
-            h = {"Accept": "text/plain", "X-Return-Format": "markdown"}
-            if settings.secret("jina_api_key"):
-                h["Authorization"] = "Bearer " + settings.secret("jina_api_key")
-            r = await c.get("https://r.jina.ai/" + url, headers=h, timeout=45)
-            return r.text if r.status_code == 200 and len(r.text.strip()) > 50 else ""
-    except Exception:
-        return ""
-    return ""
-
-
-@tool("web_fetch", "web_fetch", "Lädt eine Webseite und gibt den lesbaren Text zurück.",
-      {"url": S("Adresse"), "max_chars": S("max. Zeichen (optional)", "integer")}, ["url"])
+@tool("web_fetch", "web_fetch", "Liest eine Webseite oder ein Dokument aus dem Internet (HTML, PDF, Word …) und gibt den Text zurück. "
+      "Lange Seiten: mit find nur die Stellen zu einem Stichwort holen oder mit page weiterblättern.",
+      {"url": S("Adresse"), "find": S("Stichwort: nur Stellen dazu (optional)"), "page": S("Teil einer langen Seite: 1, 2, 3 … (optional)", "integer"),
+       "links": S("true = auch die Links der Seite auflisten (optional)", "boolean"), "max_chars": S("max. Zeichen (optional)", "integer")}, ["url"])
 async def t_fetch(a, ctx):
-    url = a["url"]
-    if not url.startswith("http"):
+    from . import features, suche
+    url = str(a["url"]).strip().strip("<>\"'")
+    if not re.match(r"[a-z][a-z0-9+.-]*:", url, re.I) or re.match(r"[\w.-]+:\d", url):
         url = "https://" + url
-    limit = int(a.get("max_chars") or settings.get("boost.tool_result_chars", 6000) * 2)
-    mode = settings.get("tools.web_reader") or "direkt"
-    from . import features
-    if mode in ("jina", "firecrawl"):  # immer über einen Lese-Dienst (z. B. für Seiten mit viel JavaScript)
-        txt = await _read_service(mode, url)
-        if txt:
-            return features.untrusted(_cut(txt, limit), url)
+    if not url.lower().startswith(("http://", "https://")):
+        return f"Konnte Seite nicht laden: „{url[:80]}“ ist keine Webadresse. Dateien liest read_file."
     try:
-        r = await providers.http().get(url, headers=UA, timeout=20)
+        p = await suche.lies(url)
+    except suche.Gesperrt as e:
+        return f"Blockiert: {e}"
     except Exception as e:
-        if mode == "auto":
-            txt = await _read_service("jina", url)
-            if txt:
-                return features.untrusted(_cut(txt, limit), url)
-        return f"Konnte Seite nicht laden: {e}"
-    if mode == "auto" and "html" in r.headers.get("content-type", ""):
-        title, body = html_to_text(r.text)
-        if len(body.strip()) < 400:  # kaum Text → Seite baut sich per JavaScript auf → Lese-Dienst fragen
-            txt = await _read_service("jina", url)
-            if txt:
-                return features.untrusted(_cut(txt, limit), url)
-    ct = r.headers.get("content-type", "")
-    if "html" in ct:
-        title, txt = html_to_text(r.text)
-        txt = f"# {title}\n{url}\n\n{txt}"
-    elif "json" in ct or "text" in ct:
-        txt = r.text
-    else:
-        return f"Datei vom Typ {ct} ({len(r.content)} Bytes) – kein Text."
-    from . import features
-    return features.untrusted(_cut(txt, int(a.get("max_chars") or settings.get("boost.tool_result_chars", 6000) * 2)), url)
+        return f"Konnte Seite nicht laden: {str(e) or type(e).__name__}"
+    limit = _int(a.get("max_chars"), _limit() * 2, 500, 200_000)
+    head = "\n".join(x for x in (f"# {p.title}" if p.title else "", p.url) if x)
+    text, foot = p.text.strip(), ""
+    if not text:
+        return f"Konnte Seite nicht laden: {p.note or 'kein Text gefunden'} ({p.url})"
+    if str(a.get("find") or "").strip():
+        found = suche.stellen(text, str(a["find"]), limit)
+        text = found or f"„{a['find']}“ kommt auf der Seite nicht vor. So beginnt sie:\n\n{text[:1500]}"
+    elif len(text) > limit:
+        parts = suche.teile(text, limit)
+        n = min(_int(a.get("page"), 1), len(parts))
+        text = parts[n - 1]
+        foot = f"\n\n(Teil {n} von {len(parts)}" + (f" – weiter mit page={n + 1}, oder gezielt mit find" if n < len(parts) else "") + ")"
+    if _yes(a.get("links")) and p.links:
+        foot += "\n\nLinks auf der Seite:\n" + "\n".join(f"- {t[:90]}: {u}" for t, u in p.links[:80]) + (f"\n… und {len(p.links) - 80} weitere" if len(p.links) > 80 else "")
+    return features.untrusted("\n\n".join(x for x in (head, f"({p.note})" if p.note else "", text) if x) + foot, p.url)
 
 
 # ------------------------------------------------------------------ Gedächtnis
@@ -472,14 +368,14 @@ async def t_memory(a, ctx):
     tgt = a.get("target", "memory")
     if tgt not in ("memory", "user"):
         tgt = "memory"
-    act = a.get("action")
+    act, content, old = a.get("action"), str(a.get("content") or ""), str(a.get("old") or "")
     if act == "add":
-        return store.mem_add(tgt, a.get("content", ""))
+        return store.mem_add(tgt, content)
     if act == "replace":
-        return store.mem_replace(tgt, a.get("old", ""), a.get("content", ""))
+        return store.mem_replace(tgt, old, content)
     if act == "remove":
-        return store.mem_remove(tgt, a.get("old", ""))
-    return "Unbekannte Aktion."
+        return store.mem_remove(tgt, old or content)
+    return "Unbekannte Aktion. Möglich: add, replace, remove."
 
 
 @tool("session_search", "session_search", "Durchsucht frühere Gespräche nach Stichworten.", {"query": S("Stichworte")}, ["query"])
@@ -498,7 +394,12 @@ async def t_skill_list(a, ctx):
 @tool("skill_view", "skills", "Zeigt eine Skill-Anleitung komplett an.", {"name": S("Name")}, ["name"])
 async def t_skill_view(a, ctx):
     s = store.skill_get(a["name"])
-    return s["text"] if s else "Skill nicht gefunden."
+    if s:
+        return s["text"]
+    import difflib
+    names = [x["name"] for x in store.skills_all() if x["enabled"]]
+    close = difflib.get_close_matches(str(a["name"]).lower(), names, 3, 0.4)
+    return "Skill nicht gefunden." + (f" Meintest du: {', '.join(close)}?" if close else "")
 
 
 @tool("skill_save", "skills",
@@ -530,30 +431,35 @@ async def t_delegate(a, ctx):
     if ctx.depth >= settings.get("agents.max_depth", 2):
         return "Maximale Sub-Agenten-Tiefe erreicht – erledige es selbst."
     tasks = a.get("tasks") or []
-    if isinstance(tasks, str):
-        tasks = [{"task": tasks}]
-    tasks = [t if isinstance(t, dict) else {"task": str(t)} for t in tasks][:8]
+    if isinstance(tasks, (str, dict)):
+        tasks = [tasks]
+    tasks = [{"task": str(t.get("task") or t.get("prompt") or "").strip(), "agent": str(t.get("agent") or "")} if isinstance(t, dict) else
+             {"task": str(t).strip(), "agent": ""} for t in tasks]
+    tasks = [t for t in tasks if t["task"]]
+    if not tasks:
+        return "Es fehlt die Aufgabe: tasks=[{\"task\": \"vollständige Aufgabe\"}]"
+    left, tasks = len(tasks) - 8, tasks[:8]
     # Stammbaum: ein Agent mit eigenem Team gibt nur an sein Team ab
     team = [c["name"] for c in store.agent_children(ctx.agent)] if ctx.agent else []
     if team:
         for t in tasks:
-            if t.get("agent") and t["agent"] not in team:
+            if t["agent"] and t["agent"] not in team:
                 return (f"„{t['agent']}“ gehört nicht zu deinem Team. Dein Team: {', '.join(team)}. "
                         "Gib die Aufgabe einem davon oder erledige sie selbst.")
     sem = asyncio.Semaphore(max(1, settings.get("agents.max_parallel", 3)))
 
     async def one(i, t):
         async with sem:
-            await ctx.emit({"type": "subagent", "index": i, "agent": t.get("agent", ""), "task": t["task"][:300], "state": "start"})
+            await ctx.emit({"type": "subagent", "index": i, "agent": t["agent"], "task": t["task"][:300], "state": "start"})
             try:
-                res = await ctx.spawn(t["task"], t.get("agent") or "", ctx)
+                res = str(await ctx.spawn(t["task"], t["agent"], ctx))
             except Exception as e:
-                res = f"Fehler: {e}"
-            await ctx.emit({"type": "subagent", "index": i, "agent": t.get("agent", ""), "state": "done", "result": res[:500]})
-            return f"### Ergebnis {i + 1} ({t.get('agent') or 'allgemein'})\n{res}"
+                res = f"Fehler: {str(e) or type(e).__name__}"
+            await ctx.emit({"type": "subagent", "index": i, "agent": t["agent"], "state": "done", "result": res[:500]})
+            return f"### Ergebnis {i + 1} ({t['agent'] or 'allgemein'})\n" + _cut(res, max(3000, 20000 // len(tasks)))
 
     results = await asyncio.gather(*(one(i, t) for i, t in enumerate(tasks)))
-    return _cut("\n\n".join(results), 20000)
+    return "\n\n".join(results) + (f"\n\n({left} weitere Aufgaben nicht gestartet – höchstens 8 auf einmal. Gib sie in einem neuen Aufruf ab.)" if left > 0 else "")
 
 
 @tool("agent_list", "agents", "Zeigt das Team (Stammbaum der Agenten) mit Rollen. Wer ein eigenes Team hat, gibt Aufgaben an seine Untergebenen.", {})
@@ -578,40 +484,58 @@ async def t_agent_list(a, ctx):
       {"name": S("kurzer-name"), "description": S("wofür"), "prompt": S("Anweisung/Rolle des Agenten"),
        "role": S("Rolle in 1–3 Wörtern, z. B. 'Recherche' oder 'Teamleitung'"), "icon": S("ein Emoji"),
        "parent": S("Vorgesetzter (Name eines Agenten; leer = direkt unter Flexano)"),
-       "tools": {"type": "array", "items": {"type": "string"}, "description": "erlaubte Werkzeuge (leer = alle)"}},
+       "tools": {"type": "array", "items": {"type": "string"}, "description": "erlaubte Werkzeuge (leer = alle)"},
+       "replace": S("true = vorhandenen Agenten mit diesem Namen ändern (optional)", "boolean")},
       ["name", "description", "prompt"])
 async def t_agent_create(a, ctx):
     if not settings.get("agents.allow_create", True):
         return "Neue Agenten anlegen ist in den Einstellungen ausgeschaltet."
-    r = store.agent_save(a)
+    old = store.agent_get(a["name"])
+    if old and not _yes(a.get("replace")):
+        return (f"Einen Agenten „{old['name']}“ gibt es schon ({old.get('description', '')}). Nimm ihn mit delegate, wähle einen anderen Namen, "
+                "oder setze replace=true, wenn der Nutzer ihn ändern will.")
+    r = store.agent_save({**(old or {}), **{k: v for k, v in a.items() if k != "replace"}})
     await ctx.emit({"type": "learned", "what": "agent", "text": r})
     return r
 
 
 # ------------------------------------------------------------------ Zeitplan
 @tool("schedule_create", "schedule",
-      "Plant eine wiederkehrende oder spätere Aufgabe. schedule: Cron ('0 8 * * *' = täglich 8 Uhr), 'every 30m', 'every 2h', "
-      "oder einmalig 'at 2026-11-04 09:00'. deliver: telegram oder dashboard.",
+      "Plant eine wiederkehrende oder spätere Aufgabe (auch Erinnerungen). schedule in Worten oder als Cron: 'täglich um 8', 'jeden Montag 18:30', 'werktags 7 Uhr', "
+      "'alle 30 Minuten', '0 8 * * *' – oder einmalig: 'morgen um 9', 'in 20 Minuten', '24.12.2026 09:00'. deliver: wohin das Ergebnis geht.",
       {"name": S("Name"), "schedule": S("Zeitplan"), "prompt": S("Was soll dann gemacht werden"), "deliver": S("dashboard, telegram, ntfy, discord, slack, matrix, email, signal oder alle")},
       ["name", "schedule", "prompt"])
 async def t_sched_create(a, ctx):
-    from .scheduler import next_run
-    nr = next_run(a["schedule"], time.time())
+    from . import scheduler
+    sched, nr = scheduler.verstehen(a["schedule"])
+    if not sched:
+        return "Zeitplan nicht verstanden. Beispiele: 'täglich um 8', 'jeden Montag 18:30', 'alle 30 Minuten', 'morgen um 9', '0 8 * * *'."
     if nr is None:
-        return "Zeitplan nicht verstanden. Beispiele: '0 8 * * *', 'every 30m', 'at 2026-11-04 09:00'."
-    jid = store.job_save({**a, "next_run": nr, "deliver": a.get("deliver") or ("telegram" if ctx.source == "telegram" else "dashboard")})
-    return f"Geplant (ID {jid}), nächster Lauf: {time.strftime('%d.%m.%Y %H:%M', time.localtime(nr))}"
+        return f"Dieser Zeitpunkt ist schon vorbei ({zeit.plan_text(sched)}). Es ist jetzt {time.strftime('%d.%m.%Y %H:%M')}."
+    same = next((j for j in store.jobs_all() if j["name"].strip().lower() == str(a["name"]).strip().lower() and j["schedule"] == sched and j["enabled"]), None)
+    if same:
+        return f"Das ist schon geplant (ID {same['id']}, {zeit.plan_text(sched)}) – nicht noch einmal angelegt."
+    jid = store.job_save({"name": str(a["name"])[:120], "schedule": sched, "prompt": str(a["prompt"]), "next_run": nr,
+                          "deliver": a.get("deliver") or ("telegram" if ctx.source == "telegram" else "dashboard")})
+    return f"Geplant (ID {jid}): {zeit.plan_text(sched)}. Nächster Lauf: {zeit.wann(nr)}"
 
 
 @tool("schedule_list", "schedule", "Zeigt geplante Aufgaben.", {})
 async def t_sched_list(a, ctx):
-    return "\n".join(f"- {j['id']}: {j['name']} [{j['schedule']}] {'an' if j['enabled'] else 'aus'}" for j in store.jobs_all()) or "Keine."
+    return "\n".join(f"- {j['id']}: {j['name']} – {zeit.plan_text(j['schedule'])}" + (f", nächster Lauf {zeit.wann(j['next_run'])}" if j["enabled"] and j["next_run"] else "")
+                     + ("" if j["enabled"] else " (aus)") for j in store.jobs_all()) or "Nichts geplant."
 
 
-@tool("schedule_delete", "schedule", "Löscht eine geplante Aufgabe.", {"id": S("ID")}, ["id"])
+@tool("schedule_delete", "schedule", "Löscht eine geplante Aufgabe.", {"id": S("ID oder Name")}, ["id"])
 async def t_sched_del(a, ctx):
-    store.job_delete(a["id"])
-    return "Gelöscht."
+    want = str(a["id"]).strip()
+    jobs = store.jobs_all()
+    hit = [j for j in jobs if j["id"] == want] or [j for j in jobs if j["name"].strip().lower() == want.lower()]
+    if len(hit) != 1:
+        return ("Mehrere Aufgaben heißen so – nimm die ID:\n" if hit else "Diese Aufgabe gibt es nicht. Vorhanden:\n") + \
+            ("\n".join(f"- {j['id']}: {j['name']}" for j in (hit or jobs)) or "keine")
+    store.job_delete(hit[0]["id"])
+    return f"Gelöscht: {hit[0]['name']}"
 
 
 # ------------------------------------------------------------------ Telegram
@@ -633,22 +557,32 @@ def _desk_approval(a):
       {"action": S("Aktion", enum=["open_url", "open", "notify", "screenshot", "clipboard_get", "clipboard_set", "type_text", "key", "info", "volume"]),
        "value": S("Wert (URL, Pfad, Text …)")}, ["action"], _desk_approval)
 async def t_desktop(a, ctx):
-    act, val = a.get("action"), a.get("value", "")
-    env = {**os.environ}
-
-    async def run(*args, inp: bytes | None = None):
-        p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.PIPE if inp else None,
-                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
-        out, _ = await asyncio.wait_for(p.communicate(inp), 30)
-        return out.decode("utf-8", "replace").strip()
-
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    act, val = str(a.get("action") or ""), str(a.get("value") if a.get("value") is not None else "")
+    if act == "open_url":
+        val = val.strip()
+        if re.match(r"[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)", val):  # „heise.de“ ohne https://
+            val = "https://" + val
+        if not re.match(r"(?:https?://|mailto:|tel:)\S", val, re.I):
+            return f"„{val[:80]}“ ist keine Webadresse. Dateien und Programme öffnet die Aktion open."
+    if act in ("open_url", "open"):
+        if act == "open" and not re.match(r"[a-z][a-z0-9+.-]+:", val, re.I):
+            p = _path(val)
+            if not p.exists():
+                return dateien.fehlt(p) + "\nProgramme startet das Werkzeug open_with."
+            val = str(p)
+        await asyncio.to_thread(osapi.open_path, val)
+        return f"Geöffnet: {val}"
     if not osapi.IS_LINUX:
         return await _desktop_other(act, val)
+
+    async def run(*args, inp: bytes | None = None):
+        r = await prozesse.run(list(args), timeout=30, stdin=inp)
+        if r.timed_out:
+            raise RuntimeError(f"{args[0]} antwortet nicht")
+        return prozesse.sauber(r.out).strip()
+
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
     try:
-        if act in ("open_url", "open"):
-            await run("xdg-open", val)
-            return f"Geöffnet: {val}"
         if act == "notify":
             await run("notify-send", settings.get("general.name", "Flexano"), val)
             return "Benachrichtigung gezeigt."
@@ -663,7 +597,7 @@ async def t_desktop(a, ctx):
                         return f"Screenshot gespeichert: {f}"
             return "Kein Screenshot-Programm gefunden (gnome-screenshot, grim oder scrot installieren)."
         if act == "clipboard_get":
-            return await run(*(["wl-paste"] if wayland and shutil.which("wl-paste") else ["xclip", "-o", "-selection", "clipboard"]))
+            return await run(*(["wl-paste"] if wayland and shutil.which("wl-paste") else ["xclip", "-o", "-selection", "clipboard"])) or "Die Zwischenablage ist leer."
         if act == "clipboard_set":
             await run(*(["wl-copy"] if wayland and shutil.which("wl-copy") else ["xclip", "-selection", "clipboard"]), inp=val.encode())
             return "In Zwischenablage kopiert."
@@ -674,36 +608,12 @@ async def t_desktop(a, ctx):
         if act == "key":
             if wayland and shutil.which("wtype"):
                 return "Unter Wayland bitte ydotool/wtype manuell nutzen."
-            await run("xdotool", "key", val)
+            await run("xdotool", "key", "--", val)
             return f"Taste gedrückt: {val}"
         if act == "info":
             return await run("sh", "-c", "uname -a; echo; free -h; echo; df -h / | tail -1; echo; uptime")
         if act == "volume":
-            v = str(val or "").strip().lower().replace("%", "").replace(" ", "")
-            if shutil.which("pactl"):
-                sink = "@DEFAULT_SINK@"
-                if v in ("mute", "stumm", "aus"):
-                    await run("pactl", "set-sink-mute", sink, "1")
-                elif v in ("unmute", "an", "ton"):
-                    await run("pactl", "set-sink-mute", sink, "0")
-                elif v:
-                    if v.lstrip("+-").isdigit():
-                        if v[0] in "+-":
-                            await run("pactl", "set-sink-mute", sink, "0")
-                            await run("pactl", "set-sink-volume", sink, f"{v}%")
-                        else:
-                            await run("pactl", "set-sink-mute", sink, "0")
-                            await run("pactl", "set-sink-volume", sink, f"{max(0, min(150, int(v)))}%")
-                    else:
-                        return "Wert verstehe ich nicht. Beispiele: +10, -10, 50, mute, unmute."
-                out = await run("pactl", "get-sink-volume", sink)
-                mute = await run("pactl", "get-sink-mute", sink)
-                m = re.search(r"(\d+)%", out)
-                return f"Lautstärke jetzt: {m.group(1) if m else '?'} %" + (" (stumm)" if ("yes" in mute or "ja" in mute) else "")
-            if shutil.which("amixer"):
-                arg = {"mute": "mute", "unmute": "unmute"}.get(v) or (f"{v.lstrip('+-')}%{v[0]}" if v[:1] in "+-" else f"{v}%") if v else ""
-                return await run("amixer", "-q", "set", "Master", arg) if arg else await run("amixer", "get", "Master")
-            return "Kein Lautstärke-Programm gefunden (pactl oder amixer)."
+            return await _volume(val, run)
     except FileNotFoundError as e:
         return f"Programm fehlt: {e.filename}. Installieren mit: sudo apt install {e.filename}"
     except Exception as e:
@@ -711,13 +621,39 @@ async def t_desktop(a, ctx):
     return "Unbekannte Aktion."
 
 
+async def _volume(val: str, run) -> str:
+    """Lautstärke unter Linux: +10, -10, 50, mute, unmute; leer = nur ansehen."""
+    v = val.strip().lower().replace("%", "").replace(" ", "")
+    if not v or v in ("mute", "stumm", "aus", "unmute", "an", "ton"):
+        pass
+    elif not re.fullmatch(r"[+-]?\d{1,3}", v):
+        return "Wert verstehe ich nicht. Beispiele: +10, -10, 50, mute, unmute."
+    if shutil.which("pactl"):
+        sink = "@DEFAULT_SINK@"
+
+        async def level() -> tuple[int | None, bool]:
+            m = re.search(r"(\d+)%", await run("pactl", "get-sink-volume", sink))
+            return int(m.group(1)) if m else None, bool(re.search(r"\b(?:yes|ja)\b", await run("pactl", "get-sink-mute", sink)))
+        if v in ("mute", "stumm", "aus"):
+            await run("pactl", "set-sink-mute", sink, "1")
+        elif v:
+            await run("pactl", "set-sink-mute", sink, "0")
+            if v[-1].isdigit():
+                now = (await level())[0] or 0
+                await run("pactl", "set-sink-volume", sink, f"{max(0, min(150, now + int(v) if v[0] in '+-' else int(v)))}%")
+        pct, mute = await level()
+        return f"Lautstärke jetzt: {'?' if pct is None else pct} %" + (" (stumm)" if mute else "")
+    if shutil.which("amixer"):
+        arg = {"mute": "mute", "stumm": "mute", "aus": "mute", "unmute": "unmute", "an": "unmute", "ton": "unmute"}.get(v) or \
+            (f"{v.lstrip('+-')}%{v[0]}" if v[:1] in "+-" else f"{v}%") if v else ""
+        return await run("amixer", "-q", "set", "Master", arg) or "Lautstärke geändert." if arg else await run("amixer", "get", "Master")
+    return "Kein Lautstärke-Programm gefunden (pactl oder amixer)."
+
+
 async def _desktop_other(act: str, val: str) -> str:
     """desktop-Werkzeug unter Windows und macOS."""
     T = asyncio.to_thread
     try:
-        if act in ("open_url", "open"):
-            await T(osapi.open_path, val)
-            return f"Geöffnet: {val}"
         if act == "notify":
             await T(osapi.notify, settings.get("general.name", "Flexano"), val)
             return "Benachrichtigung gezeigt."
@@ -739,8 +675,7 @@ async def _desktop_other(act: str, val: str) -> str:
             await T(osapi.key_combo, val)
             return f"Taste gedrückt: {val}"
         if act == "info":
-            import json as _j
-            return _j.dumps(await T(osapi.system_info), ensure_ascii=False, indent=1)
+            return json.dumps(await T(osapi.system_info), ensure_ascii=False, indent=1)
         if act == "volume":
             from .pc_other import act_other
             return await act_other({"action": "volume", "value": str(val or "").strip().lower().replace("%", "").replace(" ", "")})
@@ -787,13 +722,13 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         return f"Werkzeug '{name}' gibt es nicht. Verfügbar: {names}", True
     if extras.tool_off(name):
         return extras.off_message(name), True
-    if name not in {x.name for x in active_tools(ctx.allowed)} and not name.startswith("mcp__"):
+    if name not in {x.name for x in active_tools(ctx.allowed)}:
         return f"Werkzeug '{name}' ist ausgeschaltet.", True
     if not isinstance(args, dict):
         return "Argumente müssen ein JSON-Objekt sein.", True
-    missing = [r for r in t.parameters.get("required", []) if r not in args]
+    missing = [r for r in t.parameters.get("required") or [] if args.get(r) is None]
     if missing:
-        return f"Fehlende Argumente: {', '.join(missing)}. Erwartet: {json.dumps(t.parameters['properties'], ensure_ascii=False)}", True
+        return f"Fehlende Argumente: {', '.join(missing)}. Erwartet: {json.dumps(t.parameters.get('properties') or {}, ensure_ascii=False)}", True
     from . import extensions
     args, denied = await extensions.hook_tool(name, args, {"source": ctx.source, "session": ctx.session_id})
     if denied:
@@ -906,9 +841,11 @@ def _target_host(name: str, args: dict) -> str:
 
 
 # ------------------------------------------------------------------ Zugriff & Rechte
-PC_TOOLS ={"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "tool_create", "extension_create", "live_control"}
+PC_TOOLS = {"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "search_files", "tool_create",
+            "extension_create", "live_control"}
 WRITE_TOOLS = {"shell", "python", "write_file", "edit_file", "undo", "tool_create", "extension_create", "open_with"}
-PATH_TOOLS = {"read_file", "write_file", "edit_file", "list_dir", "show", "open_with"}
+READ_TOOLS = {"read_file", "list_dir", "search_files", "show"}  # sehen nur nach
+PATH_TOOLS = READ_TOOLS | {"write_file", "edit_file", "open_with"}
 # Werkzeuge, die fremden Text ins Gespräch holen – und die, nach denen dann immer gefragt wird
 UNTRUSTED_TOOLS = {"web_fetch", "web_search", "browser", "wikipedia", "deep_research", "http_request", "github", "assistant"}
 GITHUB_WRITE = {"issue_create", "comment", "close", "reopen", "label", "review", "merge", "change", "rerun", "release_create", "create_repo"}
@@ -947,12 +884,23 @@ def _in_roots(p: Path) -> bool:
     return any(r == p or r in p.parents for r in allowed_roots())
 
 
-_DEL_SH = re.compile(r"(?:^|[\s;&|(`])(?:rm|rmdir|rd|del|erase|unlink|shred|rimraf|Remove-Item|ri|Clear-RecycleBin|Clear-Content|"
-                     r"mkfs(?:\.\w+)?|diskpart|wipefs)(?=$|[\s;&|)])|(?:^|[\s;&|])format(?:\.com)?\s+[a-z]:|git\s+(?:clean|reset\s+--hard|push\s+.*--force)|"
-                     r"\b(?:DROP\s+(?:TABLE|DATABASE)|DELETE\s+FROM|TRUNCATE\s+TABLE)\b", re.I)
-_DEL_PY = re.compile(r"(?:\bos\.(?:remove|unlink|rmdir|removedirs)|\bshutil\.rmtree|\bsend2trash|\.unlink\s*\(|\.rmdir\s*\(|"
+_ARGS = r"(?:\S+\s+)*?"  # beliebig viele andere Angaben dazwischen
+_DEL_SH = re.compile(
+    r"(?:^|[\s;&|(`'\"])(?:rm|rmdir|rd|del|erase|unlink|shred|srm|wipe|rimraf|truncate|trash(?:-put|-empty|-rm)?|Remove-Item|ri|Clear-RecycleBin|"
+    r"Clear-Content|mkfs(?:\.\w+)?|diskpart|wipefs|blkdiscard)(?=$|[\s;&|)'\"])"
+    r"|(?:^|[\s;&|])format(?:\.com)?\s+[a-z]:"
+    r"|\bgio\s+(?:trash|remove)\b|\s-delete\b|\brsync\s[^;|&]*--(?:delete|remove-source)|\bcrontab\s+-r\b|\bdd\s[^;|&]*\bof="
+    rf"|\bgit\s+{_ARGS}(?:clean\b|rm\b|restore\b|reset\s+{_ARGS}--hard|push\s+{_ARGS}(?:--force\S*|-[a-z]*f[a-z]*(?=\s|$)|--delete|--mirror|-d\s|[:+][\w/])|"
+    rf"branch\s+{_ARGS}(?:-d\b|--delete)|tag\s+{_ARGS}(?:-d\b|--delete)|stash\s+(?:drop|clear)|checkout\s+{_ARGS}(?:--|\.)(?=\s|$)|worktree\s+remove|"
+    r"remote\s+(?:remove|rm)\b|filter-branch|update-ref\s+-d)"
+    rf"|\b(?:docker|podman)\s+{_ARGS}(?:rm|rmi|prune|remove)\b|\bcompose\s+down\s[^;|&]*(?:-v|--volumes)\b"
+    rf"|\b(?:apt|apt-get|aptitude|dnf|yum|zypper|snap|flatpak|pip3?|pipx|npm|pnpm|yarn|brew|winget|choco|cargo|gem|uv)\s+{_ARGS}(?:remove|purge|autoremove|uninstall|erase)\b"
+    r"|\bpacman\s+-R|\bfs\.(?:unlink|rm|rmdir)|"
+    r"\b(?:DROP\s+(?:TABLE|DATABASE)|DELETE\s+FROM|TRUNCATE\s+TABLE)\b", re.I)
+_DEL_PY = re.compile(r"(?:\bos\.(?:remove|unlink|rmdir|removedirs)|\brmtree\b|\bsend2trash|\.unlink\s*\(|\.rmdir\s*\(|\.truncate\s*\(|"
+                     r"[\"'](?:rm|rmdir|rd|del|unlink|shred|truncate)[\"'\s]|"
                      r"(?:DROP\s+(?:TABLE|DATABASE)|DELETE\s+FROM|TRUNCATE\s+TABLE))", re.I)
-_DEL_WORDS = re.compile(r"(?:^|[_\-.])(delete|remove|trash|destroy|erase|purge|drop|wipe|uninstall|unlink)", re.I)
+_DEL_WORDS = re.compile(r"(?:^|[_\-.])(delete|remove|trash|destroy|erase|purge|drop|wipe|uninstall|unlink|empty)", re.I)
 
 
 def deletes(name: str, args: dict) -> str:
@@ -1044,32 +992,42 @@ def access_check(name: str, args: dict) -> tuple[str, str]:
         p = _path(args["path"])
         if schutz.private_path(p):
             return "Diese Datei ist geschützt (Schlüssel/Tresor).", ""
-        if not _in_roots(p) and not (name in ("read_file", "list_dir", "show") and settings.get("access.scope", "lesen_ueberall") == "lesen_ueberall"):
+        if not _in_roots(p) and not (name in READ_TOOLS and settings.get("access.scope", "lesen_ueberall") == "lesen_ueberall"):
             roots = ", ".join(str(r) for r in allowed_roots())
-            if name in ("read_file", "list_dir", "show") and (settings.get("access.scope") == "ordner"):
+            if name in READ_TOOLS and (settings.get("access.scope") == "ordner"):
                 return f"„{p}“ liegt außerhalb der freigegebenen Ordner ({roots}). Frag den Nutzer, ob er den Ordner unter „Zugriff“ freigibt.", ""
             return "", f"Zugriff außerhalb der freigegebenen Ordner: {p}"
     if name in ("shell", "python"):  # gilt in jeder Stufe und für jeden Ordner-Bereich
         code = str(args.get("command") or args.get("code") or "")
+        if name == "shell" and (msg := _forbidden(code)):
+            return msg, ""  # gar nicht erst fragen
         if schutz.names_protected(code):
             return "Zugriff auf geschützte Dateien (Schlüssel/Tresor) ist nicht erlaubt.", ""
-        if name == "shell" and schutz.touches_private(code, _path(args.get("cwd") or ".")):
-            return "", f"Der Befehl kommt an Flexanos private Daten oder gespeicherte Zugangsdaten: {code}"
-    if name in ("shell", "python") and (settings.get("access.scope") or "lesen_ueberall") in ("arbeitsordner", "ordner"):
-        code = str(args.get("command") or args.get("code") or "")
-        outside = []
-        found = re.findall(r"(?<![\w.:/])(~?/[\w.\-/]+)", code)
-        if osapi.IS_WIN:  # C:\… und %USERPROFILE%\… erkennen
-            found += [os.path.expandvars(m) for m in re.findall(r"((?:[A-Za-z]:|%\w+%|~)[\\/][^\s\"'|;&<>]+)", code)]
-        for m in found:
-            p = Path(os.path.expanduser(m)).resolve()
-            if str(p).startswith(("/usr/", "/bin/", "/dev/", "/proc/", "/tmp", "/etc/os-release", "/sys/")) or str(p) in ("/", "/usr", "/bin"):
-                continue
-            if not _in_roots(p):
-                outside.append(str(p))
-        if outside:
-            return "", "Befehl greift außerhalb der freigegebenen Ordner zu: " + ", ".join(sorted(set(outside))[:5])
+        why = []
+        if schutz.calls_own_api(code):
+            why.append("Das spricht Flexanos eigene Schnittstelle an – darüber ließen sich Einstellungen und Rechte ändern.")
+        if schutz.touches_private(code, _path(args.get("cwd") or ".")) if name == "shell" else schutz.names_private(code):
+            why.append(f"Der {'Befehl' if name == 'shell' else 'Code'} kommt an Flexanos private Daten oder gespeicherte Zugangsdaten"
+                       + (f": {code}" if name == "shell" else "."))
+        if (settings.get("access.scope") or "lesen_ueberall") in ("arbeitsordner", "ordner") and (outside := _outside(code)):
+            why.append("Befehl greift außerhalb der freigegebenen Ordner zu: " + ", ".join(outside[:5]))
+        return "", "\n".join(why)
     return "", ""
+
+
+def _outside(code: str) -> list[str]:
+    """Pfade in einem Befehl oder Code, die nicht in den freigegebenen Ordnern liegen."""
+    found = re.findall(r"(?<![\w.:/])(~?/[\w.\-/]+)", code)
+    if osapi.IS_WIN:  # C:\… und %USERPROFILE%\… erkennen
+        found += [os.path.expandvars(m) for m in re.findall(r"((?:[A-Za-z]:|%\w+%|~)[\\/][^\s\"'|;&<>]+)", code)]
+    out = set()
+    for m in found:
+        p = Path(os.path.expanduser(m)).resolve()
+        if str(p).startswith(("/usr/", "/bin/", "/dev/", "/proc/", "/tmp", "/etc/os-release", "/sys/")) or str(p) in ("/", "/usr", "/bin"):
+            continue
+        if not _in_roots(p):
+            out.add(str(p))
+    return sorted(out)
 
 
 async def smart_check(name: str, reason: str, args: dict) -> str:

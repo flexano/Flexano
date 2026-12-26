@@ -8,9 +8,11 @@ Dazu kommt scrub(): Bekannte Schlüssel werden aus Werkzeug-Ergebnissen entfernt
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import shlex
+import socket
 from pathlib import Path
 
 from . import osapi
@@ -102,6 +104,15 @@ def names_protected(text: str) -> bool:
     return any(x in low for x in PROTECTED)
 
 
+def names_private(text: str) -> bool:
+    """Nennt Programmcode Flexanos Datenordner (außer dem Arbeitsordner darin) oder fremde Zugangsdaten?"""
+    t = (text or "").replace("\\\\", "/").replace("\\", "/")
+    data = str(DATA).replace("\\", "/")
+    home = re.escape(data) if data.rsplit("/", 1)[-1] != ".flexano" else rf"(?:{re.escape(data)}|\.flexano)"
+    return bool(re.search(rf"{home}(?![\w-])(?!/+workspace\b)", t) or
+                re.search(r"\.ssh/(?!config\b|known_hosts|[\w.-]*\.pub\b)[\w.-]+|\.gnupg\b|\.aws/credentials|\.git-credentials|\.netrc", t, re.I))
+
+
 def _expand(w: str) -> str:
     return os.path.expandvars(os.path.expanduser(w))
 
@@ -150,6 +161,48 @@ def _resolve(base: Path, x: str) -> Path:
         return (p if p.is_absolute() else base / p).resolve()
     except (OSError, ValueError, RuntimeError):
         return base
+
+
+# ------------------------------------------------------------------ Flexanos eigene Schnittstelle
+def own_address(url: str) -> bool:
+    """Zeigt diese Adresse auf Flexano selbst? Die KI darf sich darüber nicht selbst Rechte geben oder Rückfragen beantworten."""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(url if "://" in url else "http://" + url)
+        port = u.port or (443 if u.scheme in ("https", "wss") else 80)
+        host = (u.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if port not in own_ports() or not host:
+        return False
+    if host in ("localhost", socket.gethostname().lower(), socket.gethostname().lower() + ".local") or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # auch Schreibweisen wie „127.1“ oder „2130706433“ und Namen, die auf diesen PC zeigen
+            ip = ipaddress.ip_address(socket.gethostbyname(host))
+        except (OSError, UnicodeError):
+            return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.is_loopback or ip.is_unspecified:
+        return True
+    try:
+        import psutil
+        return any(x.address.split("%")[0] == str(ip) for xs in psutil.net_if_addrs().values() for x in xs)
+    except Exception:
+        return False
+
+
+def own_ports() -> set[int]:
+    port = int(settings.get("server.port") or 8765)
+    return {port, int(settings.get("remote.https_port") or port + 1)}
+
+
+def calls_own_api(text: str) -> bool:
+    """Spricht ein Befehl oder Code Flexanos eigene Schnittstelle an (curl localhost:8765 …)? Dann immer nachfragen."""
+    ports = "|".join(str(p) for p in own_ports())
+    return bool(re.search(rf"(?:localhost|127\.\d+(?:\.\d+){{0,2}}|0\.0\.0\.0|\[::1?\]|::1)[\"',:\s)]{{1,4}}(?:port\s*=\s*)?(?:{ports})\b", text or "", re.I))
 
 
 # ------------------------------------------------------------------ Schlüssel aus Ergebnissen entfernen

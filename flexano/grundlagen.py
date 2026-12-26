@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import osapi, store
+from . import osapi, schutz, store
 from .config import DATA, settings
 from .tools import S, tool
 
@@ -329,32 +329,6 @@ def _http_approval(a):
     return f"Web-Anfrage {m} an {a.get('url')}\n(kann dort etwas verändern, z. B. Daten senden oder ein Gerät schalten)"
 
 
-def _is_flexano(url: str) -> bool:
-    """Eigene Flexano-Schnittstelle? (Die KI darf sich nicht selbst Rechte geben.)"""
-    from urllib.parse import urlparse
-    u = urlparse(url)
-    port = u.port or (443 if u.scheme == "https" else 80)
-    if port != int(settings.get("server.port") or 8765):
-        return False
-    h = (u.hostname or "").lower()
-    if h in ("localhost", "0.0.0.0", socket.gethostname().lower()) or h.endswith(".localhost"):
-        return True
-    try:
-        ip = ipaddress.ip_address(h)
-    except ValueError:
-        try:
-            ip = ipaddress.ip_address(socket.gethostbyname(h))
-        except OSError:
-            return False
-    if ip.is_loopback or ip.is_unspecified or str(ip) == own_ip():
-        return True
-    try:
-        import psutil
-        return any(x.address == str(ip) for xs in psutil.net_if_addrs().values() for x in xs)
-    except Exception:
-        return False
-
-
 @tool("http_request", "system",
       "Ruft JEDE Web-Schnittstelle auf (REST/JSON-APIs, Smart-Home-Geräte im Heimnetz wie Shelly/Tasmota/Hue/WLED, Webhooks, "
       "eigene Server) – mit beliebiger Methode, Kopfzeilen und Inhalt. Schlüssel nie direkt hineinschreiben, sondern "
@@ -369,8 +343,8 @@ async def t_http_request(a, ctx):
         url = "http://" + url
     if not url.lower().startswith(("http://", "https://")):
         return "Nur http:// und https:// sind möglich."
-    if _is_flexano(url):
-        return "Blockiert: Das ist Flexano' eigene Schnittstelle – darüber darf sich die KI keine Rechte geben."
+    if schutz.own_address(url):
+        return "Blockiert: Das ist Flexanos eigene Schnittstelle – darüber darf sich die KI keine Rechte geben."
     m = str(a.get("method") or "GET").upper()
     if not re.fullmatch(r"[A-Z]{3,10}", m):
         return "Ungültige Methode."

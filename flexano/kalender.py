@@ -4,13 +4,12 @@ Flexano kennt die nächsten Termine (stehen in seiner Anweisung), erinnert recht
 und geplante Automatik-Aufgaben pausieren während Einträgen mit „Automatik pausieren“ (z. B. Urlaub).
 """
 from __future__ import annotations
-from .fehler import swallowed
 
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from . import store
+from . import store, zeit
 from .config import settings
 
 store.q("""CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, title TEXT, start REAL, end REAL, all_day INTEGER, notes TEXT,
@@ -22,13 +21,11 @@ KINDS = {"termin": "Termin", "erinnerung": "Erinnerung", "urlaub": "Urlaub / fre
 def _ts(v) -> float:
     if isinstance(v, (int, float)):
         return float(v)
-    v = str(v).strip().replace("T", " ")
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(v[:19] if "%S" in fmt else v[:16] if "%M" in fmt else v[:10], fmt).timestamp()
-        except Exception:
-            swallowed()
-    raise ValueError(f"Datum nicht verstanden: {v} (Format: 2026-11-05 14:30)")
+    v = str(v or "").strip()
+    d = zeit.zeitpunkt(v, stunde=0)  # versteht auch „morgen 14 Uhr“, „24.12.“, „nächsten Montag“
+    if d is None:
+        raise ValueError(f"Datum nicht verstanden: {v} (Format: 2026-11-05 14:30)")
+    return d.timestamp()
 
 
 def save(ev: dict) -> dict:
@@ -43,8 +40,10 @@ def save(ev: dict) -> dict:
             ev["title"] = old.get("title") or ev.get("title")
     all_day = 1 if ev.get("all_day") else 0
     end = _ts(ev["end"]) if ev.get("end") else (start + 86400 - 1 if all_day else start + 3600)
-    if end < start:
-        end = start + 3600
+    if end < start:  # nur eine Uhrzeit als Ende („bis 16:00“) meint den Tag des Beginns
+        e, d0 = datetime.fromtimestamp(end), datetime.fromtimestamp(start)
+        end = e.replace(year=d0.year, month=d0.month, day=d0.day).timestamp()
+        end = end if end > start else start + 3600
     row = (str(ev.get("title") or "Termin")[:200], start, end, all_day, str(ev.get("notes") or "")[:4000], ev.get("kind") or "termin",
            int(ev.get("remind_min") if ev.get("remind_min") not in (None, "") else (15 if not all_day else 0)),
            ev.get("repeat") or "", 1 if ev.get("pause_auto") else 0, ev.get("source") or "user")
@@ -64,25 +63,7 @@ def delete(eid: str):
     store.q("DELETE FROM events WHERE id=?", (eid,))
 
 
-def _shift(ts: float, rep: str, n: int) -> float:
-    d = datetime.fromtimestamp(ts)
-    if rep == "daily":
-        d += timedelta(days=n)
-    elif rep == "weekly":
-        d += timedelta(weeks=n)
-    elif rep == "monthly":
-        m = d.month - 1 + n
-        y, m = d.year + m // 12, m % 12 + 1
-        try:
-            d = d.replace(year=y, month=m)
-        except ValueError:
-            return 0
-    elif rep == "yearly":
-        try:
-            d = d.replace(year=d.year + n)
-        except ValueError:
-            return 0
-    return d.timestamp()
+PERIOD = {"daily": 1, "weekly": 7, "monthly": 28, "yearly": 365}  # kürzester Abstand in Tagen
 
 
 def between(a: float, b: float) -> list[dict]:
@@ -90,12 +71,14 @@ def between(a: float, b: float) -> list[dict]:
     out = []
     for e in store.q("SELECT * FROM events WHERE start <= ? AND (repeat != '' OR end >= ?)", (b, a)):
         dur = e["end"] - e["start"]
-        if not e["repeat"]:
-            out.append({**e, "occ": e["start"]})
+        if e["repeat"] not in PERIOD:
+            if e["end"] >= a:
+                out.append({**e, "occ": e["start"]})
             continue
-        for n in range(0, 800):
-            s = _shift(e["start"], e["repeat"], n)
-            if not s or s > b:
+        n = max(0, int((a - dur - e["start"]) / 86400 / {"monthly": 31, "yearly": 366}.get(e["repeat"], PERIOD[e["repeat"]])) - 1)  # gleich in die Nähe springen
+        for i in range(n, n + 6000):
+            s = zeit.plus(e["start"], e["repeat"], i)
+            if s > b:
                 break
             if s + dur >= a:
                 out.append({**e, "start": s, "end": s + dur, "occ": s})
@@ -126,12 +109,12 @@ def free_slots(date: str, h0: int = 8, h1: int = 20, min_minutes: int = 30) -> l
     day0 = d.replace(hour=h0, minute=0, second=0).timestamp()
     day1 = d.replace(hour=h1, minute=0, second=0).timestamp()
     busy = sorted((e["start"], e["end"]) for e in between(day0, day1) if not e["all_day"])
-    free, t = [], day0
+    free, t = [], max(day0, -(-time.time() // 900) * 900) if d.date() == datetime.now().date() else day0  # heute: erst ab jetzt
     for s_, e_ in busy:
-        if s_ > t + min_minutes * 60:
+        if s_ >= t + min_minutes * 60:
             free.append((t, min(s_, day1)))
         t = max(t, e_)
-    if day1 > t + min_minutes * 60:
+    if day1 >= t + min_minutes * 60:
         free.append((t, day1))
     return free
 
@@ -167,7 +150,8 @@ def upcoming_text(days: int = 3) -> str:
 async def remind_loop_tick(broadcast):
     """Erinnerungen verschicken (wird vom Automatik-Takt aufgerufen)."""
     now = time.time()
-    for e in between(now - 3600, now + 86400):
+    far = store.q("SELECT max(remind_min) AS m FROM events", one=True)
+    for e in between(now - 3600, now + 86400 + 60 * min(int((far or {}).get("m") or 0), 60 * 24 * 60)):  # auch „eine Woche vorher“
         if not e["remind_min"]:
             continue
         due = e["start"] - e["remind_min"] * 60
@@ -177,5 +161,6 @@ async def remind_loop_tick(broadcast):
             settings.set("_cal_reminded", done)
             from . import channels
             mins = max(0, int((e["start"] - now) / 60))
-            text = f"📅 {e['title']} – " + ("jetzt" if mins < 1 else f"in {mins} Minuten") + (f"\n{e['notes'][:300]}" if e.get("notes") else "")
+            when = "jetzt" if mins < 1 else f"in {mins} Minuten" if mins < 120 else zeit.wann(e["start"], now)
+            text = f"📅 {e['title']} – {when}" + (f"\n{e['notes'][:300]}" if e.get("notes") else "")
             await channels.deliver("📅 Erinnerung", text, settings.get("calendar.remind_target") or "dashboard", "", broadcast)

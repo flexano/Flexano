@@ -266,7 +266,7 @@ async function renderTools() {
   const SEARCH_LINKS = { brave_api_key: "https://brave.com/search/api/", tavily_api_key: "https://app.tavily.com", exa_api_key: "https://dashboard.exa.ai/api-keys",
     serper_api_key: "https://serper.dev/api-keys", firecrawl_api_key: "https://www.firecrawl.dev/app/api-keys", jina_api_key: "https://jina.ai/api-dashboard/",
     perplexity_api_key: "https://www.perplexity.ai/settings/api", searxng_url: "https://docs.searxng.org" };
-  $("searchCard").innerHTML = `<p class="muted small" style="margin-top:0">${t("Ohne Key: DuckDuckGo, Bing, Mojeek (automatisch). Mit Key oft besser – trag einen ein und wähl den Dienst oben aus. Webseiten mit viel JavaScript liest Flexano auf Wunsch über Jina oder Firecrawl.")}</p>
+  $("searchCard").innerHTML = `<p class="muted small" style="margin-top:0">${t("Die Suche geht ohne Key. Hast du einen eigenen, trag ihn ein und wähl den Dienst aus. Webseiten mit viel JavaScript liest Flexano auf Wunsch über Jina oder Firecrawl.")}</p>
     <div class="grid">${field("tools.web_search_engine")}${field("tools.web_reader")}</div>
     ${Object.keys(SEARCH_LINKS).filter((k) => ss[k]).map((k) => `<div class="row" style="margin-bottom:8px"><span style="width:250px">${esc(ss[k].label)} <a class="small" href="${SEARCH_LINKS[k]}" target="_blank" rel="noopener">${t("Key holen")}</a></span><input type="password" id="s_${k}" placeholder="${ss[k].set ? t("gespeichert") : ""}" style="flex:1"><button class="btn sm" onclick="setSecret('${k}',$('s_${k}').value).then(renderTools)">${t("Speichern")}</button></div>`).join("")}`;
   $("mcpJson").value = JSON.stringify(get("mcp.servers"), null, 2);

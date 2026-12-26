@@ -111,7 +111,7 @@ def netz(monkeypatch):
     yield seen
     for k in ("exa_api_key", "serper_api_key", "firecrawl_api_key", "perplexity_api_key"):
         settings.set_secret(k, "")
-    settings.set("tools.web_search_engine", "duckduckgo")
+    settings.set("tools.web_search_engine", "gratis")
     settings.set("tools.web_reader", "direkt")
 
 

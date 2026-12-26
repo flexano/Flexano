@@ -46,9 +46,9 @@ Richter vereint das Beste), **Modell je Aufgabe** (eigenes Modell fürs Programm
 
 ## Was Flexano kann
 
-- **PC**: Befehle, Dateien, Python, Programme/Webseiten öffnen, Screenshots, Zwischenablage, Tippen
-- **Internet**: Suche (ohne Key über Bing/DuckDuckGo/Mojeek/Wikipedia; besser mit Brave/Tavily), Webseiten lesen,
-  echtes **Wetter**, **Wikipedia**
+- **PC**: Befehle, Dateien finden und lesen (auch PDF, Word, Excel …), Python, Programme/Webseiten öffnen, Screenshots, Zwischenablage, Tippen
+- **Internet**: Suche (ohne Key und Konto über You.com und Exa, danach Bing/DuckDuckGo/Wikipedia; auf Wunsch mit eigenem
+  Key bei Brave, Tavily …), Webseiten und PDFs aus dem Netz lesen, echtes **Wetter**, **Wikipedia**
 - **Bilder**: Bilder/Screenshots verstehen (auch per Telegram/Discord), **Bilder malen**
 - **Sprache**: Mikrofon im Dashboard, Vorlesen, Telegram-Sprachnachrichten
 - **Wissensbasis**: PDFs, Word, Texte hochladen – Flexano durchsucht sie bei Fragen

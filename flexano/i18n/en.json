@@ -3489,5 +3489,7 @@
  "Tut mir leid. Was soll ich stattdessen tun?": "Sorry. What should I do instead?",
  "Dort steht etwas anderes als das, was ich zuletzt getippt habe. Markier bitte, was weg soll.": "There is something other than what I last typed. Please select what should go.",
  "Das zuletzt Getippte in „{name}“ löschen": "Delete what was last typed in “{name}”",
- "Es hat sich ein anderes Fenster davorgeschoben, deshalb habe ich aufgehört.": "Another window came to the front, so I stopped."
+ "Es hat sich ein anderes Fenster davorgeschoben, deshalb habe ich aufgehört.": "Another window came to the front, so I stopped.",
+ "gratis = ohne Konto über You.com und Exa, danach Bing & Co. Diese Dienste sehen nur den Suchbegriff. Mit eigenem Key: Brave, Tavily, Exa, Serper (Google), Perplexity (Antwort mit Quellen), Firecrawl, SearXNG (eigener Server).": "gratis = no account needed, via You.com and Exa, then Bing & co. These services only see the search term. With your own key: Brave, Tavily, Exa, Serper (Google), Perplexity (answer with sources), Firecrawl, SearXNG (your own server).",
+ "Die Suche geht ohne Key. Hast du einen eigenen, trag ihn ein und wähl den Dienst aus. Webseiten mit viel JavaScript liest Flexano auf Wunsch über Jina oder Firecrawl.": "Search works without a key. If you have your own, enter it and pick the service. Flexano can read JavaScript-heavy pages via Jina or Firecrawl if you like."
 }
