@@ -92,10 +92,11 @@ class XSign:
 class WinSign:  # UNGETESTET auf echtem Windows
     def __init__(self, text: str):
         from .live_desk import Desk, Overlay
-        left, top, w, h = Desk().area
+        Desk()  # stellt auf echte Bildpunkte um, sonst säße das Schild bei 125 % Skalierung daneben
+        w, h = osapi.screen_size()
         im = picture(text, max(1.0, h / 1080)).convert("RGBA")
         self.o = Overlay()
-        self.o.put((left + (w - im.width) // 2, top, im.width, im.height), im, [])
+        self.o.put(((w - im.width) // 2, 0, im.width, im.height), im, [])
 
     def close(self):
         self.o.close()

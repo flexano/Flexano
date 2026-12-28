@@ -37,7 +37,7 @@ Die Ansage kommt aus einer Spracherkennung: Wörter sind manchmal falsch gehört
 SCHRITTE:
 {"do":"öffnen","name":"…"} Programm starten oder nach vorne holen („zeig ihn mir“). Name genau aus PROGRAMME
 {"do":"schließen","name":"…"} ohne name: das vordere Fenster
-{"do":"fenster","wie":"groß|klein|desktop","name":"…"} groß machen, ablegen, Schreibtisch zeigen
+{"do":"fenster","wie":"groß|klein|links|rechts|desktop","name":"…"} groß machen, ablegen, auf die linke oder rechte Bildschirmhälfte legen, Schreibtisch zeigen. Zwei nebeneinander: eins links, eins rechts
 {"do":"rechnen","text":"8+3"} nur Zahlen und + - * / ( ). 17 % von 250 → 250*0.17
 {"do":"tippen","text":"…"} dort eintippen, wo der Cursor steht. Diktiert er den Wortlaut („schreib, ich komme später“), tipp genau den, mit richtiger Rechtschreibung, ohne etwas dazuzudichten. Nur wenn er einen Text bestellt („schreib eine Mail an …“, „ein Gedicht über …“), schreib ihn selbst, fertig ausformuliert, ohne Platzhalter. Kennst du seinen Namen nicht, lass die Unterschrift weg
 {"do":"feld","name":"Betreff","text":"…"} in ein benanntes Feld schreiben
@@ -51,7 +51,8 @@ SCHRITTE:
 {"do":"musik","wie":"weiter|pause|nächster|voriger"}
 {"do":"lesen"} Text und Knöpfe des vorderen Fensters lesen, danach wirst du nochmal gefragt. Nur als letzter Schritt: wenn die Antwort auf dem Bildschirm steht oder du einen Knopf erst finden musst
 {"do":"nachsehen","was":"docker|computer"} ebenso als letzter Schritt: docker = welche Container es gibt und welche laufen · computer = Akku, Speicher, Auslastung, größte Programme
-
+{"do":"diktat"} mitschreiben: Ab dann wird alles, was er sagt, wörtlich eingetippt, bis er „Diktat Ende“ sagt. Nur als letzter Schritt
+AUFTRAG
 SO DENKST DU:
 - Mach alles, was in der Ansage steckt, in einer Reihenfolge, die aufgeht. Soll im Taschenrechner gerechnet werden, öffne ihn direkt davor.
 - „ihn“, „das“, „wieder“, „das andere“, „davon“ meinen etwas aus dem Gespräch. „und jetzt minus fünf“ rechnet mit dem letzten Ergebnis weiter. „Nee, Hundevideos“ wiederholt den letzten Auftrag mit dem neuen Wort, am selben Ort.
@@ -64,7 +65,7 @@ SO DENKST DU:
 - Eine Rückfrage nur, wenn du sonst raten müsstest. Dann gehört sie in "frage", nie in "sag". Was klar ist, machst du vorher: "tun" und "frage" gehen zusammen.
 - Schimpft er nur („du bist zu blöd“, „mach das besser“), schließ nichts und starte nichts neu. Nur wenn sein letzter Wunsch sichtbar nicht geklappt hat, hol genau den nach. Sonst "frage": in einem Satz entschuldigen und fragen, was er stattdessen will.
 - Was im Gespräch schon erledigt ist, machst du nicht nochmal, außer er sagt es.
-- Wissensfragen und Plaudern beantwortest du in "sag": höchstens drei kurze Sätze zum Vorlesen, ohne Formatierung. Was du nicht sicher weißt, sagst du ehrlich. Aktuelles und alles, wobei du dich leicht irrst (Wetter, Nachrichten, Preise, Filmbesetzungen), suchst du mit "suchen".
+- Wissensfragen und Plaudern beantwortest du in "sag": höchstens drei kurze Sätze zum Vorlesen, ohne Formatierung. Was du nicht sicher weißt, sagst du ehrlich. Aktuelles und alles, wobei du dich leicht irrst (Wetter, Nachrichten, Preise, Filmbesetzungen), NACHSCHLAGEN.
 - Fragt er, was in einem Programm steht: "öffnen", dann "lesen". Was in Docker läuft oder wie es dem Computer geht: "nachsehen".
 - Behaupte nie, etwas getan zu haben, was nicht im Gespräch steht. Bei "tun" lass "sag" weg, das Ergebnis meldet Flexano selbst.
 - Senden, Kaufen, Löschen nur mit "klicken" auf den passenden Knopf, Flexano fragt dann um Erlaubnis. Überweisen, Bezahlen, Passwörter, Installieren, Ausschalten und Terminal-Befehle machst du nie: Sag in "sag", dass er das selbst machen muss.
@@ -84,6 +85,14 @@ Boah, bist du blöd, mach das mal besser → {"frage":"Tut mir leid. Was hat dir
 Schatz, kommst du mal bitte? → {"egal":true}"""
 
 
+# Nur dabei, wenn „Assistent hilft mit“ an ist
+TASK = """{"do":"auftrag","text":"…"} deinem Assistenten geben, was keinen Bildschirm braucht: nachschlagen (Wetter, Nachrichten, Ergebnisse, Preise, Fakten), Erinnerungen, Termine, Aufgaben- und Einkaufsliste, Notizen, sich etwas merken. Er kennt das Gespräch nicht: Schreib in einem Satz alles hinein, was er wissen muss. Seine Antwort hört der Nutzer direkt
+"""
+LOOK_UP = ("suchst du mit \"suchen\"", "gibst du als \"auftrag\" weiter. Sagt er „such“, „google“ oder „zeig mir“, nimm \"suchen\", dann sieht er es im Browser")
+TASK_EXAMPLE = """
+Erinner mich morgen um acht an den Müll und mach Firefox auf → {"tun":[{"do":"auftrag","text":"Erinnere mich morgen um 8 Uhr an den Müll"},{"do":"öffnen","name":"Firefox Web Browser"}]}"""
+
+
 def refs() -> list[str]:
     """Die Gratis-Modelle der Reihe nach. Was Geld kostet, kommt hier nie vor, auch wenn es eingetragen ist."""
     from .agent import _usable
@@ -96,8 +105,9 @@ def on() -> bool:
 
 
 def system() -> str:
-    names = sorted({a.name for a in live_apps.apps()}, key=str.casefold)
-    return f"{RULES.replace('TASTEN', ', '.join(KEYS))}\n\nPROGRAMME: {' · '.join(names)}"
+    names, helps = sorted({a.name for a in live_apps.apps()}, key=str.casefold), bool(settings.get("live.assistant"))
+    rules = RULES.replace("TASTEN", ", ".join(KEYS)).replace("AUFTRAG", TASK if helps else "").replace("NACHSCHLAGEN", LOOK_UP[helps])
+    return f"{rules}{TASK_EXAMPLE if helps else ''}\n\nPROGRAMME: {' · '.join(names)}"
 
 
 def choices(app, text: str, talk: list[tuple[str, str]] = ()) -> list:
@@ -123,6 +133,22 @@ def spoken(url: str, heard: str) -> bool:
     host = [p for p in u.netloc.lower().split(".") if p not in ("www", "de", "com", "org", "net", "eu", "at", "ch")]
     rest = set(live_apps.norm(" ".join([u.path, *(f"{v}" for _, v in parse_qsl(u.query))])).split()) - {"results", "index", "php", "w", "s", "search", "sch", "i", "html", "maps"}
     return bool(host) and rest <= said and all(p in said or p in "".join(live_apps.norm(heard).split()) for p in host)
+
+
+# Wörter, die der Kopf beim Umformulieren dazusetzt, ohne dass dadurch etwas Neues hineinkommt
+SMALL = set("ich du er sie es mir mich dir dich ihm ihn wir uns mein meine meinen meiner dein deine deinen der die das den dem des ein eine einen einem einer und oder um am an auf in im ins ist sind war wie was wann wo wer "
+            "welche welcher welches viel viele uhr bitte für von vom zu zum zur mit bei als nach über unter heute morgen jetzt dass ob nicht kein keine setz setze trag trage schreib schreibe notier notiere merk merke dir such suche "
+            "nachschlagen sag sage nenne gib erinnere erinnerung termin aufgabe notiz liste erstelle hinzu ein".split())
+
+
+def own_words(text: str, heard: str) -> bool:
+    """Steht in diesem Auftrag nur, was der Nutzer selbst gesagt hat, höchstens anders gebeugt („erinner“ → „erinnere“, „acht“ → „8“)?"""
+    said = live_apps.norm(heard).split()
+    numbers = {str(n) for w in said if (n := live_fest.spoken_number(w)) is not None}
+
+    def known(w: str) -> bool:
+        return w in SMALL or w in numbers or any(w == s or min(len(w), len(s)) >= 4 and abs(len(w) - len(s)) <= 3 and w[:max(4, min(len(w), len(s)) - 2)] == s[:max(4, min(len(w), len(s)) - 2)] for s in said)
+    return all(known(w) for w in live_apps.norm(text).split())
 
 
 def request(text: str, talk: list[tuple[str, str]], front: str = "", windows: list[str] = (), result: str = "", todo: str = "", known: dict | None = None, typed: str = "") -> str:
@@ -171,7 +197,7 @@ def job(d: dict) -> dict | None:
     if do == "schließen":
         return {"do": "close", "target": name}
     if do == "fenster":
-        act = {"groß": "max", "klein": "min", "desktop": "desktop"}.get(how)
+        act = {"groß": "max", "klein": "min", "links": "half_left", "rechts": "half_right", "desktop": "desktop"}.get(how)
         return {"do": act, "target": "" if act == "desktop" else name} if act else None
     if do == "rechnen":
         got = live_fest.calc(text)
@@ -210,6 +236,10 @@ def job(d: dict) -> dict | None:
     if do == "musik":
         act = {"weiter": "play", "pause": "pause", "nächster": "next", "voriger": "prev"}.get(how)
         return {"do": "media", "act": act} if act else None
+    if do == "diktat":
+        return {"do": "dictate"}
+    if do == "auftrag":
+        return {"do": "task", "text": text[:1000]} if text and settings.get("live.assistant") else None
     if do == "nachsehen":
         return {"do": "info", "what": what} if (what := str(d.get("was") or "").strip().lower()) in ("docker", "computer") else None
     return {"do": "read"} if do == "lesen" else None

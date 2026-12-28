@@ -405,9 +405,9 @@ def _ssh_approval(a):
     if act == "run":
         return _t("Befehl per SSH auf {wo} ausführen:", wo=who) + "\n" + schutz.sichtbar(a.get("command"), 6000)
     if act == "upload":
-        return f"Datei per SSH hochladen: {a.get('local')} → {who}:{a.get('remote')}"
+        return _t("Datei per SSH hochladen: {was}", was=f"{a.get('local')} → {who}:{a.get('remote')}")
     if act == "download":
-        return f"Datei per SSH herunterladen: {who}:{a.get('remote')} → {a.get('local') or 'Arbeitsordner'}"
+        return _t("Datei per SSH herunterladen: {was}", was=f"{who}:{a.get('remote')} → {a.get('local') or _t('Arbeitsordner')}")
     return None
 
 
@@ -416,8 +416,8 @@ async def _need_package(ctx, pkg: str, why: str) -> str:
     from importlib import util
     if util.find_spec(pkg):
         return ""
-    if not await _ask(ctx, "pakete", f"{why} braucht das Python-Paket „{pkg}“ (klein, aus dem offiziellen PyPI).\n"
-                                    "Darf Flexano es in seine eigene Umgebung installieren? (Dein Windows bleibt unberührt.)",
+    if not await _ask(ctx, "pakete", _t("{was} braucht das Python-Paket „{paket}“ (klein, aus dem offiziellen PyPI).\n"
+                                       "Darf Flexano es in seine eigene Umgebung installieren? An deinem System ändert das nichts.", was=why, paket=pkg),
                       {"packages": [pkg]}):
         return f"Ohne das Paket „{pkg}“ geht {why} nicht – der Nutzer hat es nicht erlaubt."
     from . import featurebau

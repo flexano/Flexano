@@ -463,7 +463,7 @@ def test_sub_agent_aendert_nichts_am_auftraggeber(modell):
 def test_sprechen_schweres_laeuft_im_hintergrund(modell, monkeypatch):
     los = []
 
-    async def bg(task, history, sid):
+    async def bg(task, history, sid, *_):
         los.append(task)
     monkeypatch.setattr(agent, "background_task", bg)
     ans, _, _ = frag("Recherchiere mir bitte die besten Kopfhörer", voice=True)
@@ -473,7 +473,7 @@ def test_sprechen_schweres_laeuft_im_hintergrund(modell, monkeypatch):
 def test_sprechen_modell_gibt_selbst_ab(modell, monkeypatch):
     los = []
 
-    async def bg(task, history, sid):
+    async def bg(task, history, sid, *_):
         los.append(task)
     monkeypatch.setattr(hintergrund, "background_task", bg)
     modell.antworten = [("im_hintergrund", {"task": "Steuererklärung vorbereiten"})]

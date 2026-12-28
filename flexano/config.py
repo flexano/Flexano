@@ -292,7 +292,7 @@ DEFAULTS: dict = {
     # Extra-Funktionen (extras.py): null = noch nicht entschieden → an, wenn sie schon benutzt wird, sonst aus
     "extras": {"projekte": None, "gallery": None, "werkstatt3d": None, "tv": None, "github": None, "agents": None, "live": None, "plan": None,
                "browser": None, "show": None},
-    "live": {"brain": "lokal", "mouse": True, "mic_after": "an", "voice_wait": 1, "models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": [],
+    "live": {"brain": "lokal", "mouse": True, "mic_after": "an", "voice_wait": 1, "models": [], "confirm": "wichtig", "max_minutes": 10, "max_steps": 80, "width": 1280, "refine": "auto", "precise": [], "blocked": [], "assistant": True,
              "text_models": ["groq:openai/gpt-oss-120b", "groq:openai/gpt-oss-20b"],
              "head_models": ["groq:openai/gpt-oss-120b", "groq:qwen/qwen3.8-27b", "groq:openai/gpt-oss-20b", "nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b"], "names": {}},
     "browser": {"path": "", "visible": False, "idle_minutes": 20, "confirm_words": True, "cookies_ablehnen": True},
@@ -412,6 +412,7 @@ SCHEMA.update({
     "chat.show_model": ("Modell bei jeder Antwort zeigen", "Klein unter jeder Antwort steht, welches KI-Modell geantwortet hat (und wie viele Helfer beim Planen und Prüfen mitgemacht haben). Während der Arbeit siehst du, mit welchem Modell Flexano gerade denkt.", "bool", None),
     "chat.show_details": ("Arbeitsschritte ausgeklappt zeigen", "Die technischen Details (Werkzeuge, Prüfer) gleich offen anzeigen.", "bool", None),
     "live.confirm": ("Live-Steuerung: Wann fragen?", "wichtig = vor Senden, Kaufen, Löschen, Installieren, Zustimmen … · jeder = vor jedem Klick und jedem Tippen.", "select", ["wichtig", "jeder"]),
+    "live.assistant": ("Live-Steuerung: Assistent hilft mit", "Wetter, Erinnerungen, Termine, Notizen und Nachschlagen erledigt Flexanos Assistent wie im Chat, mit den Modellen und dem Gedächtnis von dort. Maus und Tastatur bekommt er dabei nicht.", "bool", None),
     "live.text_models": ("Live-Steuerung: Textmodelle", "Sie bekommen die Namen sichtbarer Knöpfe und Felder statt eines Bildes (Anbieter:Modell, mit Komma). Leer = immer das Bild-Modell.", "list", None),
     "live.blocked": ("Live-Steuerung: gesperrte Programme", "Aus diesen Programmen geht weder Bild noch Knopfliste an einen KI-Anbieter (Namen mit Komma). Passwort-Manager sind immer gesperrt.", "list", None),
     "live.max_minutes": ("Live-Steuerung: höchstens (Minuten)", "Danach hört Flexano von selbst auf. Auch Pausen zählen mit.", "number", None),

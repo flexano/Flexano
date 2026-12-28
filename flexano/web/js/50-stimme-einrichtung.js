@@ -570,6 +570,7 @@ function callModeHtml() {
 }
 async function setCallMode(k) { await voiceSet("call_model", k); document.querySelectorAll(".callmode").forEach((x) => (x.innerHTML = callModeHtml())); toast(k === "schnell" ? "⚡ " + t("Schnell: Schweres läuft im Hintergrund") : "🧠 " + t("Gründlich: großes Modell antwortet direkt")); }
 async function bgDone(ev) {
+  if (ev.live && $("p-live").classList.contains("on")) return;  // dort steht und spricht es schon
   const inVoice = CALLMODE || $("p-voice")?.classList.contains("on");
   if (!inVoice || !VSID || ev.voice_session !== VSID) { toast("✅ " + t("Im Hintergrund fertig: {text}", { text: ev.text.slice(0, 160) }), 10000); return; }
   for (let i = 0; i < 200 && (VSPEAKING || RUN_ACTIVE || VBUSY || VREC); i++) await new Promise((r) => setTimeout(r, 300));  // nicht ins Wort fallen

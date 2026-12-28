@@ -6,7 +6,7 @@ let LVHEAD = [];  // Gratis-Modelle, die mitdenken (live_kopf.py) – leer, wenn
 let LVTEXT = [];  // Textmodelle für die Knopfliste (Stufe 2)
 let LVBLOCKED = [];  // selbst gesperrte Programme (live_privat.py)
 let LVPEND = null;  // Gesprochenes, bevor es losgeht: { text, timer } – kurz sichtbar, damit man abbrechen kann
-let LVOPTS = { brain: "lokal", mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true, LVBRAIN = false, LVVOICE = false;
+let LVOPTS = { brain: "lokal", assistant: true, mouse: true, mic_after: "an", voice_wait: 1, mic_off_minutes: 10 }, LVLOCAL = true, LVEAR = true, LVBRAIN = false, LVVOICE = false;
 let LVWAIT = 1000;  // so lange steht Gesprochenes da, bevor es losgeht
 try { LVMODE = localStorage.getItem("flexano-live-mode") === "zeigen" ? "zeigen" : "machen"; } catch (e) {}
 const LVSTATE = { laeuft: t("Flexano arbeitet …"), pause: t("Pause"), frage: t("Flexano wartet auf dich") };
@@ -14,23 +14,31 @@ function lvSpeakOn() { try { return localStorage.getItem("flexano-live-speak") =
 function lvSpeakSet(on) { try { localStorage.setItem("flexano-live-speak", on ? "1" : "0"); } catch (e) {} }
 async function loadLive() {
   $("lvSpeak").checked = lvSpeakOn(); lvDraw();
-  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = Date.now() / 1000; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvOptsTake(r); lvEvent(r);
+  const r = await api("GET", "/api/live"); LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVSPOKEN = r.log?.at(-1)?.ts || 0; LVBLOCKED = r.blocked || []; lvBlockDraw(); lvOptsTake(r); lvEvent(r);
 }
 function lvOptsTake(r) { LVOPTS = r.opts || LVOPTS; LVHEAD = r.head || []; LVLOCAL = !!r.local; LVEAR = !!r.ear; LVBRAIN = !!r.brain; LVVOICE = !!r.voice; LVMODELS = r.models || []; LVTEXT = r.text_models || []; LVPROBLEM = r.problem || ""; LVWAIT = (LVOPTS.voice_wait ?? 1) * 1000; lvOptsDraw(); }
 function lvOptsDraw() {
   const rows = [
     ["brain", t("Wer denkt mit?"), LVOPTS.brain === "gratis" ? (LVHEAD.length ? t("Ein großes Gratis-Modell versteht dich viel besser. Ton und Bilder bleiben hier. Am Tageslimit übernimmt dieser PC.") : t("Dafür fehlt ein Key von Groq oder NVIDIA (Einstellungen → Modelle & API-Keys). Solange denkt nur dieser PC."))
       : LVLOCAL ? t("Alles bleibt auf diesem PC: Sprache, Knopfnamen, Bilder. Kein Limit.") : t("Was Flexano selbst nicht versteht, geht an deine KI-Anbieter. Das kann am Limit hängen."), [["lokal", t("Nur dieser PC")], ["gratis", t("Gratis-KI, nur Text")], ["cloud", t("KI im Internet, auch Bilder")]]],
+    ...(LVHEAD.length ? [["assistant", t("Assistent hilft mit"), LVOPTS.assistant ? t("Wetter, Erinnerungen, Listen, Notizen und Nachschlagen erledigt er wie im Chat, mit den Modellen und dem Gedächtnis von dort.") : t("Flexano bedient nur den Bildschirm und sucht im Browser."), [[true, t("An")], [false, t("Aus")]]]] : []),
     ["mouse", t("Maus benutzen"), LVOPTS.mouse ? t("Du siehst, wie der Zeiger hinfährt und klickt.") : t("Der Zeiger bleibt stehen, Knöpfe werden direkt ausgelöst. Manche Programme können das nicht."), [[true, t("An")], [false, t("Aus")]]],
     ["mic_after", t("Mikrofon nach einem Auftrag"), "", [["an", t("Bleibt an")], ["aus", t("Geht aus")]]],
     ["mic_off_minutes", t("Mikrofon aus, wenn niemand spricht"), "", [[10, t("Nach 10 Min.")], [60, t("Nach 1 Stunde")], [0, t("Nie")]]],
     ["voice_wait", t("Zeit zum Abbrechen nach dem Sprechen"), "", [[0, t("Keine")], [1, t("1 Sekunde")], [3, t("3 Sekunden")]]]];
   $("lvOpts").innerHTML = rows.map(([k, name, help, vals]) => `<div class="lvopt"><div><span>${name}</span>${help ? `<small class="muted">${help}</small>` : ""}</div><div class="seg" role="group" aria-label="${esc(name)}">${vals.map(([v, l]) => `<button class="${LVOPTS[k] === v ? "on" : ""}" aria-pressed="${LVOPTS[k] === v}" onclick='lvOpt("${k}", ${JSON.stringify(v)})'>${l}</button>`).join("")}</div></div>`).join("");
+  const ideen = [[t("Programme und Fenster"), [t("Öffne den Taschenrechner"), t("Leg Firefox nach links"), t("Zeig den Schreibtisch"), t("Schließ das Fenster")]],
+    [t("Im Fenster"), [t("Klick auf Speichern"), t("Zeig Nummern"), t("Scroll nach unten"), t("Such nach Rezepten")]],
+    [t("Schreiben"), [t("Schreib mit"), t("Schreib: Ich komme später"), t("Mach das rückgängig")]],
+    [t("Ton und Licht"), [t("Lautstärke auf 40 Prozent"), t("Mach den Bildschirm heller"), t("Nächstes Lied")]],
+    ...(LVHEAD.length && LVOPTS.assistant ? [[t("Ohne Bildschirm"), [t("Wie wird morgen das Wetter?"), t("Erinner mich morgen um acht an den Müll"), t("Setz Milch auf die Einkaufsliste")]]] : [])];
+  lvSetz("lvIdeas", ideen.map(([name, saetze]) => `<div class="lvidea"><span class="muted">${name}</span>${saetze.map((s) => `<button class="lvchip" onclick="lvIdea(${js(s)})">${esc(s)}</button>`).join("")}</div>`).join(""));
   $("lvOptMsg").textContent = LVLOCAL && !LVEAR ? t("Für Sprache ohne Internet fehlt faster-whisper mit einem Modell auf diesem PC. Schreiben geht trotzdem.") : "";
 }
+function lvIdea(s) { const i = $("lvInput"); i.value = s; i.focus(); }
 async function lvOpt(k, v) {
   if (k === "brain" && v === "cloud" && !await fxConfirm(t("Dann dürfen Aufnahmen vom Mikrofon, Knopfnamen und Bilder vom Bildschirm an deine KI-Anbieter gehen."), { ok: t("Erlauben") })) return;
-  if (k === "brain" && v === "gratis" && LVOPTS.brain !== "gratis" && !await fxConfirm(t("Dann gehen an ein Gratis-Modell im Internet: was du sagst, das Gespräch und die Namen deiner Programme. Muss Flexano für deinen Auftrag nachsehen, auch der Text des vorderen Fensters oder was auf dem PC läuft (Docker, Akku, Speicher). Ton, Bilder, Passwörter und gesperrte Programme bleiben hier."), { ok: t("Erlauben") })) return;
+  if (k === "brain" && v === "gratis" && LVOPTS.brain !== "gratis" && !await fxConfirm(t("Dann gehen an ein Gratis-Modell im Internet: was du sagst, das Gespräch und die Namen deiner Programme. Muss Flexano für deinen Auftrag nachsehen, auch der Text des vorderen Fensters oder was auf dem PC läuft (Docker, Akku, Speicher). Ton, Bilder, Passwörter und gesperrte Programme bleiben hier.") + "\n\n" + t("Wetter, Erinnerungen, Listen, Notizen und Nachschlagen erledigt der Assistent wie im Chat. Das lässt sich danach ausschalten."), { ok: t("Erlauben") })) return;
   const r = await api("POST", "/api/live/opts", { [k]: v }); if (k === "mic_off_minutes" && S.settings?.voice) S.settings.voice.mic_off_minutes = v; lvOptsTake(r); lvDraw(); micUi();
 }
 function lvBlockDraw() {
@@ -51,34 +59,54 @@ function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
   lvBadge();
-  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text, { here: LVVOICE }); }
+  const da = $("p-live").classList.contains("on"), neu = LV.log.filter((m) => (m.who === "flexano" || m.who === "frage") && !m.small && m.ts > LVSPOKEN);
+  if (neu.length) { LVSPOKEN = neu.at(-1).ts; if (lvSpeakOn() && da) lvReden(neu.map((m) => m.text).join("\n")); }
+  const q = LV.question?.kind === "diktat" ? "" : LV.question?.text || "";
+  if (q && !da && q !== LVGERUFEN) toast(t("Die Live-Steuerung fragt:") + " " + q, 12000, () => show("live"), t("Ansehen"));
+  LVGERUFEN = q;
   lvDraw();
 }
+let LVREDE = null, LVGERUFEN = "";
+/** Meldungen nacheinander vorlesen: Kommt eine dazu, während die davor noch läuft, wird sie angehängt statt dazwischenzufunken. */
+async function lvReden(text) {
+  if (!VOPT) VOPT = await api("GET", "/api/voice/options");
+  const v = LVREDE;
+  if (v && v === VORLESER && !v.aus) {
+    if (v.text.length - v.pos > 300) v.text = v.text.slice(0, v.pos);  // sonst hinkt die Stimme immer weiter hinterher
+    v.text += "\n" + text; return v.wach();
+  }
+  say(text, { here: LVVOICE }); LVREDE = VORLESER;
+}
+/** Nur ersetzen, was sich geändert hat: Sonst geht ein Klick verloren, wenn genau dabei neu gezeichnet wird, und Animationen fangen von vorn an. */
+function lvSetz(id, html) { const el = $(id); if (el.lvHtml === html) return false; el.lvHtml = html; el.innerHTML = html; return true; }
 function lvDraw() {
   if (!$("p-live").classList.contains("on")) return;
   const on = LV.state !== "aus", mode = on ? LV.mode : LVMODE;
   $("lvMode").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.v === mode); b.disabled = on; });
-  $("lvScreen").classList.toggle("on", LV.state === "laeuft"); $("lvState").textContent = LVSTATE[LV.state] || "";
+  const diktat = LV.question?.kind === "diktat";
+  $("lvScreen").classList.toggle("on", LV.state === "laeuft"); $("lvState").textContent = diktat ? t("Flexano schreibt mit") : LVSTATE[LV.state] || "";
   $("lvStage").textContent = on ? LV.stage_name || "" : ""; $("lvStage").className = "lvstage s" + (on && LV.stage_name ? LV.stage : 0);
   $("lvStop").classList.toggle("hide", !on); $("lvPause").classList.toggle("hide", !on || LV.state === "frage");
-  $("lvPause").innerHTML = LV.state === "pause" ? ic("play", "ic sm") + " " + t("Weiter") : ic("pause", "ic sm") + " " + t("Pause");
+  lvSetz("lvPause", LV.state === "pause" ? ic("play", "ic sm") + " " + t("Weiter") : ic("pause", "ic sm") + " " + t("Pause"));
   $("lvGo").textContent = on ? t("Sagen") : t("Los");
-  $("lvInput").placeholder = on ? t("Dazwischenreden: „Nein, das andere“ …") : mode === "zeigen" ? t("Zum Beispiel: Wo stelle ich die Schriftgröße um?") : t("Zum Beispiel: Mach den Dunkelmodus an");
+  $("lvInput").placeholder = diktat ? t("Was hier steht, wird auch eingetippt …") : on ? t("Dazwischenreden: „Nein, das andere“ …") : mode === "zeigen" ? t("Zum Beispiel: Wo stelle ich die Schriftgröße um?") : t("Zum Beispiel: Mach den Dunkelmodus an");
   $("lvEmpty").classList.toggle("hide", !$("lvImg").classList.contains("hide"));
-  $("lvEmpty").innerHTML = LVPROBLEM && !on ? `<b>${t("Noch nicht bereit")}</b>${esc(LVPROBLEM)}<div class="row"><button class="btn pri" onclick="show('${LVMODELS.length ? "access" : "models"}')">${t("Dorthin")}</button></div>`
-    : `<b>${mode === "zeigen" ? t("Flexano zeigt dir den Weg") : t("Flexano übernimmt Maus und Tastatur")}</b>${mode === "zeigen" ? t("Es markiert auf dem Bildschirm, wo du klicken musst, und wartet auf dich.") : t("Du siehst hier live, was passiert. Mit Esc stoppst du sofort. Bewegst du die Maus, macht Flexano Pause.")}`;
-  $("lvLog").innerHTML = LV.log.map((m) => m.who === "verbrauch" ? lvUsed(m) : `<div class="${m.who === "du" ? "du" : m.who === "frage" ? "frage" : ""}">${esc(m.text)}</div>`).join("") || `<p>${t("Hier steht gleich, was Flexano macht.")}</p>`;
-  $("lvLog").scrollTop = 1e9;
+  lvSetz("lvEmpty", LVPROBLEM && !on ? `<b>${t("Noch nicht bereit")}</b>${esc(LVPROBLEM)}<div class="row"><button class="btn pri" onclick="show('${LVMODELS.length ? "access" : "models"}')">${t("Dorthin")}</button></div>`
+    : `<b>${mode === "zeigen" ? t("Flexano zeigt dir den Weg") : t("Flexano übernimmt Maus und Tastatur")}</b>${mode === "zeigen" ? t("Es markiert auf dem Bildschirm, wo du klicken musst, und wartet auf dich.") : t("Du siehst hier live, was passiert. Mit Esc stoppst du sofort. Bewegst du die Maus, macht Flexano Pause.")}`);
+  const log = $("lvLog"), unten = log.scrollHeight - log.scrollTop - log.clientHeight < 60;  // wer nach oben geblättert hat, liest gerade
+  if (lvSetz("lvLog", LV.log.map((m) => m.who === "verbrauch" ? lvUsed(m) : `<div class="${m.who === "du" ? "du" : m.who === "frage" ? "frage" : ""}">${esc(m.text)}</div>`).join("") || `<p>${t("Hier steht gleich, was Flexano macht.")}</p>`) && unten) log.scrollTop = 1e9;
   const q = LV.question;
-  $("lvAsk").innerHTML = LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
+  lvSetz("lvAsk", LVPEND && !on ? `<div class="lvask lvpend"><b>${t("Gehört:")}</b> „${esc(LVPEND.text)}“<div class="lvcount" style="animation-duration:${LVWAIT}ms"></div>`
     + `<div class="row"><button class="btn pri sm" onclick="lvPendGo()">${t("Jetzt starten")}</button><button class="btn sm" onclick="lvPendCancel()">${t("Abbrechen")}</button></div></div>`
     : !q ? "" : q.kind === "erlauben" ? `<div class="lvask"><b>${t("Darf ich das?")}</b><br>${esc(q.text)}${q.img ? `<img class="lvspot" src="data:image/jpeg;base64,${q.img}" alt="${esc(t("Ausschnitt vom Bildschirm, die Stelle ist rot eingekreist"))}">` : ""}<div class="row"><button class="btn pri sm" onclick="lvAnswer(true)">${t("Erlauben")}</button><button class="btn sm" onclick="lvAnswer(false)">${t("Nein")}</button></div>${q.voice ? `<p class="small muted" style="margin:8px 0 0">${t("Oder sag einfach „Ja“ oder „Nein“.")}</p>` : LVMICS ? `<p class="small muted" style="margin:8px 0 0">${t("Hier zählt nur der Knopf. „Nein“ geht auch gesprochen.")}</p>` : ""}</div>`
-    : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`;
+    : diktat ? `<div class="lvask lvpend"><b>${ic("pencil", "ic sm")} ${esc(q.text)}</b><br><span class="muted">${t("Zwischendurch geht: „Neue Zeile“, „Neuer Absatz“, „Streich das“ und „Pause“.")}</span><div class="row"><button class="btn sm" onclick="lvTell(${js("Diktat Ende")})">${t("Diktat beenden")}</button></div></div>`
+    : `<div class="lvask"><b>${t("Flexano fragt:")}</b><br>${esc(q.text)}<br><span class="muted">${t("Antworte unten oder sprich einfach.")}</span></div>`);
   if (q && q.text !== LVASKED) setTimeout(() => $("lvAsk").scrollIntoView({ block: "center", behavior: "smooth" }), 80);  // auf dem Handy liegt die Frage sonst außerhalb
   LVASKED = q ? q.text : "";
   const u = LV.used || {}, sum = (u.in || 0) + (u.out || 0);
   $("lvInfo").textContent = [u.calls ? t("Dieser Auftrag: {a} Anfragen, {n} Tokens.", { a: u.calls, n: sum.toLocaleString(LOC) }) : "",
     LVHEAD.length ? t("Mitdenken tut: {modell}. Dorthin geht nur Text.", { modell: prettyModel(LVHEAD[0]) }) : LVLOCAL ? t("Nichts davon verlässt diesen PC.") : "",
+    LVHEAD.length && LVOPTS.assistant ? t("Was keinen Bildschirm braucht, erledigt der Assistent wie im Chat.") : "",
     LVBRAIN && !LVHEAD.length ? t("Fragen beantwortet ein kleines Sprachmodell auf diesem PC. Bei Fakten irrt es sich öfter.") : "",
     LVTEXT.length ? t("Namen sichtbarer Knöpfe gehen an: {modell}.", { modell: prettyModel(LVTEXT[0]) }) : "",
     LVMODELS.length ? t("Nur wenn das nicht reicht, geht ein Bild an: {modell}. Flexano speichert es nicht.", { modell: prettyModel(LVMODELS[0]) }) : "",
@@ -127,7 +155,6 @@ async function lvPendGo() { const p = LVPEND; if (!p) return; clearTimeout(p.tim
 async function lvBegin(text) {
   if (!LVLOCAL && !LVMODELS.length && LVMODE === "zeigen") return lvDraw();  // feste Befehle gehen auch ohne Modell, den Rest lehnt der Server mit Grund ab
   if (!await lvConsent()) return;
-  LVSPOKEN = Date.now() / 1000;
   await api("POST", "/api/live/start", { text, mode: LVMODE });
 }
 async function lvSend() { const i = $("lvInput"), v = i.value; if (!v.trim()) return i.focus(); i.value = ""; try { await lvTell(v); } catch (e) { if (!i.value) i.value = v; } }

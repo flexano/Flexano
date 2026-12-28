@@ -76,6 +76,11 @@ RULES: list[tuple[list[str], str, dict]] = [
     ([r"programm|app|anwendung|sache|ding", r"zu|zumachen|schließ\w*|weg|beende\w*"], "brauch\\w*|nicht|mehr", {"do": "close", "target": ""}),
     ([r"fenster", r"groß|größer|vergrößer\w*|maximier\w*|maximal|vollbild"], "zieh\\w*|wie|geht|möglich", {"do": "max"}),
     ([r"fenster", r"klein|kleiner|minimier\w*|unten|runter|ablegen|verkleiner\w*"], "pack\\w*|leg\\w*|weg|nach|ab", {"do": "min"}),
+    ([r"fenster", r"links?|linke"], "leg\\w*|schieb\\w*|pack\\w*|tu\\w*|mach\\w*|stell\\w*|setz\\w*|nach|auf|zur|seite|hälfte|hin|bildschirmhälfte", {"do": "half_left"}),
+    ([r"fenster", r"rechts|rechte"], "leg\\w*|schieb\\w*|pack\\w*|tu\\w*|mach\\w*|stell\\w*|setz\\w*|nach|auf|zur|seite|hälfte|hin|bildschirmhälfte", {"do": "half_right"}),
+    # Diktat
+    ([r"diktat|diktier\w*|diktiermodus|mitschreiben"], "an\\w*|start\\w*|beginn\\w*|los|modus|ein\\w*|mach\\w*|nimm|auf\\w*|jetzt|ich|möchte|will|was", {"do": "dictate"}),
+    ([r"schreib\w*", r"mit"], "alles|was|ich|jetzt|sage?|jedes|wort", {"do": "dictate"}),
     # Seite
     ([r"seite|webseite|das", r"neu|aktualisier\w*", r"laden|lade?|aktualisier\w*"], "nochmal", _KEY["neu laden"]),
     ([r"aktualisier\w*|refresh|reload"], "seite|webseite", _KEY["neu laden"]),
@@ -127,6 +132,8 @@ def quick(t: str) -> dict | None:
                 break
             used.add(i)
         else:
+            if wish["do"] in ("half_left", "half_right") and "zu" in ws:
+                continue  # „Mach das Fenster links zu“ will es schließen
             if all(i in used or w in GLUE or any(x.match(w) for x in trig) or (extra and extra.match(w)) for i, w in enumerate(ws)):
                 return dict(wish)
     return None
@@ -223,6 +230,8 @@ def refer(part: str, app: str) -> dict | None:
         return {"do": "min", "target": app}
     if it and only(r"groß|größer|maximier\w*|vergrößer\w*|vollbild", "ziehen?"):
         return {"do": "max", "target": app}
+    if it and (side := {"links", "rechts"} & has) and len(side) == 1 and only(r"links|rechts", "leg\\w*|schieb\\w*|pack\\w*|tu\\w*|nach|auf|seite|hälfte|hin"):
+        return {"do": "half_left" if "links" in side else "half_right", "target": app}
     if it and only(r"klein|kleiner|minimier\w*|unten|runter|ablegen|leiste", "leg\\w*|nach|weg|pack\\w*"):
         return {"do": "min", "target": app}
     if (it or bare) and (only(r"zeig\w*|hol\w*|bring\w*|sehen", "vorne|her|nach|rein|vor|zurück") or only(r"öffne\w*|start\w*|aufmachen") or ("auf" in has and only(r"mach\w*"))):
@@ -330,6 +339,19 @@ def program(name: str) -> dict | None:
         return None
     a = alike(name)
     return {"target": a, "meant": True, "heard": name} if a else None
+
+
+_PLACE = re.compile(r"(?:(?:leg|schieb|pack|stell|setz|tu|mach|zieh|minimier|maximier|vergrößer|verkleiner)\w* )?(?:mal |bitte |mir )*(?:den |das |die )?(?P<n>\w[\w .-]*?)(?:fenster)?(?: (?:mal|bitte|doch|jetzt))*"
+                    r"(?: (?:nach|auf die|an die|in die|zur|auf der) )?\s*(?P<w>links|rechts|linken? seite|rechten? seite|linken? hälfte|rechten? hälfte|ganz groß|groß|größer|klein|kleiner)(?: hin)?", re.I)
+
+
+def place(part: str) -> dict | None:
+    """„Leg Firefox nach links“, „Mach den Editor groß“ → Fenster eines Programms, das es wirklich gibt"""
+    m = _PLACE.fullmatch(live_lokal.tidy(part))
+    if not m or not (got := program(m["n"])):
+        return None
+    how = m["w"].lower()
+    return {"do": "half_left" if how.startswith("link") else "half_right" if how.startswith("recht") else "min" if how.startswith("klein") else "max", **got}
 
 
 def start_or_close(part: str) -> dict | None:
@@ -704,24 +726,32 @@ def joined(jobs: list) -> list:
     return out
 
 
-def tell(jobs: list) -> str:
-    """Kurz in Worten, was gleich passiert"""
+def tell(jobs: list, _t=lambda s, **k: s.format(**k)) -> str:
+    """Kurz in Worten, was gleich passiert. _t: Übersetzer für den Nutzer; der Kopf bekommt es auf Deutsch."""
     named = {v["keys"]: k for k, v in _KEY.items()}
     out = []
     for j in jobs:
         if isinstance(j, str):
             out.append(j)
             continue
-        do, what = j["do"], str(j.get("target") or j.get("text") or "")
+        do, what, up = j["do"], str(j.get("target") or j.get("text") or ""), j.get("step", 0) > 0
         if do == "offen":
             continue
-        out.append({"open": f"{what} öffnen", "close": f"{what or 'Fenster'} schließen", "max": "Fenster groß machen", "min": "Fenster ablegen", "desktop": "Schreibtisch zeigen", "web": f"im Internet: {what}",
-                    "search": f"suchen: {what}", "input": f"eintippen: {what}", "field": f"eintippen: {j.get('text')}", "click": f"auf „{what}“ klicken", "show": f"„{what}“ zeigen",
-                    "toggle": f"„{what}“ {'an' if j.get('on') else 'aus'}schalten", "key": named.get(j.get("keys"), "").replace("tab ", "Tab "), "calc": f"rechnen: {what}",
-                    "scroll": "runter" if j.get("amount", 0) > 0 else "hoch", "media": {"play": "abspielen", "pause": "anhalten", "next": "nächster Titel", "prev": "voriger Titel"}.get(j.get("act"), ""),
-                    "light": f"Helligkeit {j['set']} %" if "set" in j else "heller" if j.get("step", 0) > 0 else "dunkler",
-                    "volume": f"Lautstärke {j['set']} %" if "set" in j else "Ton aus" if j.get("mute") else "Ton an" if "mute" in j else "lauter" if j.get("step", 0) > 0 else "leiser"}.get(do, what))
-    return ", dann ".join(x for x in out if x)
+        out.append({
+            "open": lambda: _t("{was} öffnen", was=what), "close": lambda: _t("{was} schließen", was=what or _t("Fenster")),
+            "dictate": lambda: _t("mitschreiben"), "max": lambda: _t("Fenster groß machen"), "min": lambda: _t("Fenster ablegen"), "desktop": lambda: _t("Schreibtisch zeigen"),
+            "half_left": lambda: _t("{was} nach links legen", was=what or _t("Fenster")), "half_right": lambda: _t("{was} nach rechts legen", was=what or _t("Fenster")),
+            "web": lambda: _t("im Internet: {was}", was=what), "search": lambda: _t("suchen: {was}", was=what),
+            "task": lambda: what, "input": lambda: _t("eintippen: {was}", was=what), "field": lambda: _t("eintippen: {was}", was=str(j.get("text"))),
+            "click": lambda: _t("auf „{was}“ klicken", was=what), "show": lambda: _t("„{was}“ zeigen", was=what),
+            "toggle": lambda: _t("„{was}“ anschalten", was=what) if j.get("on") else _t("„{was}“ ausschalten", was=what),
+            "key": lambda: named.get(j.get("keys"), "").replace("tab ", "Tab "), "calc": lambda: _t("rechnen: {was}", was=what),
+            "scroll": lambda: _t("runter") if j.get("amount", 0) > 0 else _t("hoch"),
+            "media": lambda: {"play": _t("abspielen"), "pause": _t("anhalten"), "next": _t("nächster Titel"), "prev": _t("voriger Titel")}.get(j.get("act"), ""),
+            "light": lambda: _t("Helligkeit {n} %", n=j["set"]) if "set" in j else _t("heller") if up else _t("dunkler"),
+            "volume": lambda: (_t("Lautstärke {n} %", n=j["set"]) if "set" in j else (_t("Ton aus") if j["mute"] else _t("Ton an")) if "mute" in j else _t("lauter") if up else _t("leiser")),
+        }.get(do, lambda: what)())
+    return _t(", dann ").join(x for x in out if x)
 
 
 async def think(text: str) -> tuple[str, list[dict]]:
@@ -778,7 +808,7 @@ def sure(part: str) -> dict | None:
         return w if not (site(str(w["target"])) or re.search(r"\bwieder\b|musik|video", str(w["target"]), re.I) or (live_apps.supported() and live_apps.find(str(w["target"]), strict=True))) else None
     if w["do"] == "show":
         return None  # „Wo ist Speichern?“ meint einen Knopf, „Wo ist der nächste Bäcker?“ nicht: Das unterscheidet das Sprachmodell
-    if not _VERB.match(first.strip(",.")) or re.match(r"\w+t$", first.strip(",.")):  # „Mein Bruder schreibt morgen …“ ist kein Diktat
+    if w["do"] not in ("right", "double") and (not _VERB.match(first.strip(",.")) or re.match(r"\w+t$", first.strip(",."))):  # „Mein Bruder schreibt morgen …“ ist kein Diktat
         return None
     if re.search(r"^schreibe? \w+ dass\b|^(schick|send)\w* .*\ban \w+", t, re.I):  # eine Nachricht an jemanden, kein Diktat
         return None
@@ -818,7 +848,7 @@ def piece(part: str, fixed, odd: bool = False, app: str = "") -> dict | str | No
         return got
     if not HANDSOFF.search(part) and (steps := fixed(part)):
         return part if not odd or steps[0]["a"] == "open" else None
-    return None if odd else sure(part) or start_or_close(part)
+    return None if odd else sure(part) or start_or_close(part) or place(part)
 
 
 def patterns(text: str, fixed, app: str = "", result: str = "", last: list | None = None) -> list | None:
@@ -842,7 +872,7 @@ def patterns(text: str, fixed, app: str = "", result: str = "", last: list | Non
     return joined(jobs) or None
 
 
-HARMLESS = {"open", "close", "volume", "light", "media", "scroll", "max", "min", "desktop", "calc", "search", "web"}
+HARMLESS = {"open", "close", "volume", "light", "media", "scroll", "max", "min", "half_left", "half_right", "dictate", "desktop", "calc", "search", "web"}
 
 
 async def mixed(text: str, fixed, app: str = "") -> tuple[str, list] | None:

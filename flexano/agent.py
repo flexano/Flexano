@@ -132,6 +132,8 @@ class Agent:
         self.eltern = eltern          # der Agent, der diesen hier beauftragt hat
         self.extra_context = ""       # „Situation“: was der Nutzer gerade vor sich hat
         self.fremd = ""               # steht im Auftrag selbst schon fremder Text (z. B. von einer Webseite)? Dann von wo
+        self.ohne: frozenset = frozenset()  # Werkzeuge, die bei diesem Auftrag nicht dabei sind
+        self.sparsam = False          # Modelle, die heute schon halb verbraucht sind, erst zum Schluss nehmen
         self.fehler: Exception | None = None  # warum es keine richtige Antwort gab
         self.run_id = uuid.uuid4().hex[:10]
         self.session_id = ""
@@ -252,7 +254,7 @@ class Agent:
             R["worker"] = sorted(R["worker"], key=lambda ref: providers.knapp(ref, .5))  # was heute schon halb verbraucht ist, gehört dem Nutzer
         weak = level < 3 and settings.get("boost.enabled", True)
         allowed = (self.profile or {}).get("tools") or None
-        tools = active_tools(allowed)
+        tools = [t for t in active_tools(allowed) if t.name not in self.ohne]
         if self.depth >= settings.get("agents.max_depth", 2):
             tools = [t for t in tools if t.name != "delegate"]
         if self.incognito:  # nichts merken, nichts lernen
@@ -490,18 +492,20 @@ class Agent:
     async def _gespraech(self, R, user_text, verlauf, benutzt, tools, ctx) -> str:
         """Sprechen/Anruf „Schnell“: Ein schnelles Modell antwortet sofort, Schweres läuft im Hintergrund mit dem großen."""
         if dauert_laenger(user_text):
-            nebenbei(background_task(user_text, verlauf, self.session_id))
+            nebenbei(background_task(user_text, verlauf, self.session_id, self.ohne, self.fremd))
             await self.emit({"type": "status", "text": _t("Größere Aufgabe – läuft im Hintergrund mit dem großen Modell")})
             return zusage()
         FAST_FAIL.set(True)
         EFFORT.set("low")
         schnell = _usable(settings.get("voice.fast_models") or VOICE_FAST)  # große Modelle auf sehr schneller Hardware zuerst
         models = list(dict.fromkeys(schnell + (R.get("fast") or []) + (R.get("worker") or [])))
+        if self.sparsam:
+            models.sort(key=lambda ref: providers.knapp(ref, .5))
         self._bau["zusatz"].append((0, "Du führst gerade ein lockeres Gespräch: plaudere, erzähle Witze, beantworte Fragen, gib Tipps – du bist nicht nur zum "
                                        "Ausführen von Befehlen da. Antworte freundlich und natürlich in 1–3 Sätzen."))
         da = [t for t in tools if t.name in VOICE_TOOLS]
         wahl = self._auswahl(user_text, da, verlauf, benutzt, False).dabei if len(da) > werkzeugwahl.IMMER_ALLE else da
-        s = Schleife(models, [self._kopf(wahl), *verlauf[-20:], self._frage(user_text)], [*wahl, _im_hintergrund(verlauf, self.session_id)], ctx,
+        s = Schleife(models, [self._kopf(wahl), *verlauf[-20:], self._frage(user_text)], [*wahl, _im_hintergrund(verlauf, self.session_id, self.ohne)], ctx,
                      boost_for("schnell").get("max_tool_rounds", 8))
         return await self._nachtraege(s, (await s.lauf())[0])
 

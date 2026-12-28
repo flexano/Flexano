@@ -7,6 +7,7 @@ Unter Wayland liefert X11 nichts Verlässliches; dann bleibt alles leer und live
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,8 +40,52 @@ def _display():
     return display.Display()
 
 
+_FREI: list = []            # offene Verbindungen, die gerade niemand benutzt
+_FREI_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def verbunden():
+    """Eine Verbindung zum X-Server, die danach für die nächste Frage bereitliegt. Sie jedes Mal neu aufzubauen dauert zehnmal
+    so lange wie die Frage selbst, und der Wächter der Live-Steuerung fragt 25-mal pro Sekunde nach Maus und Esc."""
+    with _FREI_LOCK:
+        d = _FREI.pop() if _FREI else None
+    d, gut = d or _display(), False
+    try:
+        yield d
+        while d.pending_events():  # Meldungen, die niemand bestellt hat (neue Tastenbelegung), nicht ansammeln
+            d.next_event()
+        gut = True
+    finally:
+        with _FREI_LOCK:
+            behalten = gut and not d.display.socket_error and len(_FREI) < 3
+            if behalten:
+                _FREI.append(d)
+        if not behalten:
+            with contextlib.suppress(Exception):  # schon abgerissen
+                d.close()
+
+
+def _wayland() -> bool:
+    return bool(os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("DISPLAY")
+
+
+def maus() -> tuple[int, int]:
+    with verbunden() as d:
+        p = d.screen().root.query_pointer()
+        return p.root_x, p.root_y
+
+
+def gedrueckt(taste: str) -> bool:
+    """Ist diese Taste gerade unten? Eine einzelne Abfrage, mitgelesen wird nichts."""
+    from Xlib import XK
+    with verbunden() as d:
+        code = d.keysym_to_keycode(XK.string_to_keysym(taste))
+        return bool(code) and bool(d.query_keymap()[code // 8] & (1 << (code % 8)))
+
+
 def _atom(d, name: str):
-    return d.intern_atom(name)
+    return d.get_atom(name)  # merkt sich die Nummer, solange die Verbindung besteht
 
 
 def _prop(d, win, name: str, kind=None):
@@ -69,33 +115,43 @@ def _program(pid: int) -> str:
         return ""
 
 
+def _pid(d, win) -> int:
+    """Zu welchem Programm gehört das Fenster? Der X-Server weiß es sicher. Was ein Fenster selbst angibt, stimmt bei Flatpak-Programmen nicht."""
+    from Xlib.ext import res
+    try:
+        got = d.res_query_client_ids([{"client": win.id, "mask": res.LocalClientPIDMask}])
+        if pid := next((int(i.value[0]) for i in got.ids if i.value), 0):
+            return pid
+    except Exception:
+        pass  # diese Auskunft gibt es hier nicht
+    v = _prop(d, win, "_NET_WM_PID")
+    return int(v[0]) if v is not None and len(v) else 0
+
+
 def _describe(d, wid: int) -> Win:
     if not wid:
         return Win()
     win = d.create_resource_object("window", wid)
     title = _text(_prop(d, win, "_NET_WM_NAME", _atom(d, "UTF8_STRING"))) or _text(_prop(d, win, "WM_NAME"))
-    pid = _prop(d, win, "_NET_WM_PID")
     try:
         cls = win.get_wm_class() or ()
     except Exception:
         cls = ()
-    pid = int(pid[0]) if pid is not None and len(pid) else 0
+    pid = _pid(d, win)
     return Win(wid, title, _program(pid), " ".join(c for c in cls if c).lower(), pid)
 
 
 def active() -> Win:
     """Das Fenster, in das gerade getippt würde."""
-    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+    if _wayland():
         return Win()
-    d = _display()
     try:
-        v = _prop(d, d.screen().root, "_NET_ACTIVE_WINDOW")
-        return _describe(d, int(v[0]) if v is not None and len(v) else 0)
+        with verbunden() as d:
+            v = _prop(d, d.screen().root, "_NET_ACTIVE_WINDOW")
+            return _describe(d, int(v[0]) if v is not None and len(v) else 0)
     except Exception:
         swallowed()
         return Win()
-    finally:
-        d.close()
 
 
 def _hidden(d, win) -> bool:
@@ -115,36 +171,39 @@ def _frame_rect(d, win, root):
     return x, y, g.width, g.height
 
 
+def _sichtbar(d):
+    """Alle Fenster, die auf dieser Arbeitsfläche zu sehen sind, das oberste zuerst: (Nummer, Fenster, Fläche mit Rahmen). Fehler, wenn die Fensterverwaltung nichts meldet."""
+    root = d.screen().root
+    stack = _prop(d, root, "_NET_CLIENT_LIST_STACKING")
+    if stack is None:
+        raise OSError("Fensterverwaltung meldet keine Fenster")
+    current = _prop(d, root, "_NET_CURRENT_DESKTOP")
+    for wid in reversed(list(stack)):
+        win = d.create_resource_object("window", int(wid))
+        try:
+            if win.get_attributes().map_state != 2 or _hidden(d, win):  # 2 = IsViewable
+                continue
+            desk = _prop(d, win, "_NET_WM_DESKTOP")
+            if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
+                continue
+            rect = _frame_rect(d, win, root)
+        except Exception:
+            continue  # gerade geschlossen
+        yield int(wid), win, rect
+
+
 def at(x: int, y: int) -> Win:
     """Das oberste sichtbare Programmfenster an dieser Stelle."""
-    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+    if _wayland():
         return Win()
-    d = _display()
     try:
-        root = d.screen().root
-        stack = _prop(d, root, "_NET_CLIENT_LIST_STACKING")
-        if stack is None:
-            return Win()
-        current = _prop(d, root, "_NET_CURRENT_DESKTOP")
-        for wid in reversed(list(stack)):  # oben zuerst
-            win = d.create_resource_object("window", int(wid))
-            try:
-                if win.get_attributes().map_state != 2 or _hidden(d, win):  # 2 = IsViewable
-                    continue
-                desk = _prop(d, win, "_NET_WM_DESKTOP")
-                if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
-                    continue
-                wx, wy, ww, wh = _frame_rect(d, win, root)
-            except Exception:
-                continue
-            if wx <= x < wx + ww and wy <= y < wy + wh:
-                return _describe(d, int(wid))
-        return Win()
+        with verbunden() as d:
+            for wid, _, (wx, wy, ww, wh) in _sichtbar(d):
+                if wx <= x < wx + ww and wy <= y < wy + wh:
+                    return _describe(d, wid)
     except Exception:
         swallowed()
-        return Win()
-    finally:
-        d.close()
+    return Win()
 
 
 def _no_shadow(d, win, rect):
@@ -158,10 +217,9 @@ def _no_shadow(d, win, rect):
 
 def popups() -> list[tuple[Win, tuple[int, int, int, int]]]:
     """Menüs, Aufklapplisten und Hinweise: Sie liegen über allem und stehen nicht in der Fensterliste."""
-    d = _display()
-    try:
-        root, out = d.screen().root, []
-        for win in root.query_tree().children:
+    out = []
+    with verbunden() as d:
+        for win in d.screen().root.query_tree().children:
             try:
                 a = win.get_attributes()
                 if a.map_state != 2 or not a.override_redirect:
@@ -172,63 +230,46 @@ def popups() -> list[tuple[Win, tuple[int, int, int, int]]]:
                     out.append((w, (g.x, g.y, g.width, g.height)))
             except Exception:
                 continue
-        return out
-    finally:
-        d.close()
+    return out
 
 
 def bars() -> list[tuple[int, int, int, int]]:
     """Leisten am Bildschirmrand: alles, was nicht zur Arbeitsfläche gehört."""
-    d = _display()
-    try:
+    with verbunden() as d:
         s = d.screen()
         area = _prop(d, s.root, "_NET_WORKAREA")
-        if area is None or len(area) < 4:
-            return []
-        x, y, w, h = (int(v) for v in list(area)[:4])
         big_w, big_h = s.width_in_pixels, s.height_in_pixels
-        rects = [(0, 0, big_w, y), (0, y + h, big_w, big_h - y - h), (0, 0, x, big_h), (x + w, 0, big_w - x - w, big_h)]
-        return [r for r in rects if r[2] > 0 and r[3] > 0]
-    finally:
-        d.close()
+    if area is None or len(area) < 4:
+        return []
+    x, y, w, h = (int(v) for v in list(area)[:4])
+    rects = [(0, 0, big_w, y), (0, y + h, big_w, big_h - y - h), (0, 0, x, big_h), (x + w, 0, big_w - x - w, big_h)]
+    return [r for r in rects if r[2] > 0 and r[3] > 0]
 
 
 def windows() -> list[tuple[Win, tuple[int, int, int, int]]]:
     """Alle nicht minimierten Fenster dieser Arbeitsfläche mit ihrer Fläche (x, y, Breite, Höhe), das oberste zuerst.
     Wirft einen Fehler, wenn das nicht geht (Wayland): Wer hier fragt, will es sicher wissen."""
-    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+    if _wayland():
         raise OSError("unter Wayland nicht möglich")
-    d = _display()
-    try:
-        root = d.screen().root
-        stack = _prop(d, root, "_NET_CLIENT_LIST_STACKING")
-        if stack is None:
-            raise OSError("Fensterverwaltung meldet keine Fenster")
-        current, out = _prop(d, root, "_NET_CURRENT_DESKTOP"), []
-        for wid in reversed(list(stack)):
-            win = d.create_resource_object("window", int(wid))
+    out = []
+    with verbunden() as d:
+        for wid, win, rect in _sichtbar(d):
             try:
-                if win.get_attributes().map_state != 2 or _hidden(d, win):
-                    continue
-                desk = _prop(d, win, "_NET_WM_DESKTOP")
-                if current is not None and desk is not None and len(desk) and int(desk[0]) not in (int(current[0]), 0xFFFFFFFF):
-                    continue
-                out.append((_describe(d, int(wid)), _no_shadow(d, win, _frame_rect(d, win, root))))
+                out.append((_describe(d, wid), _no_shadow(d, win, rect)))
             except Exception:
                 continue  # gerade geschlossen
-        return out
-    finally:
-        d.close()
+        if d.display.socket_error:
+            raise OSError("Verbindung zum Bildschirm abgerissen")  # sonst fehlten hier unbemerkt Fenster
+    return out
 
 
 def alle() -> list[tuple[Win, bool]]:
     """Wirklich alle Programmfenster, auch minimierte und auf anderen Arbeitsflächen → (Fenster, minimiert?), das zuletzt benutzte zuerst."""
-    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+    if _wayland():
         raise OSError("Fenster lassen sich unter Wayland nicht auflisten")
-    d = _display()
-    try:
-        root, out = d.screen().root, []
-        for wid in reversed(list(_prop(d, root, "_NET_CLIENT_LIST_STACKING") or [])):
+    out = []
+    with verbunden() as d:
+        for wid in reversed(list(_prop(d, d.screen().root, "_NET_CLIENT_LIST_STACKING") or [])):
             win = d.create_resource_object("window", int(wid))
             try:
                 art = list(_prop(d, win, "_NET_WM_WINDOW_TYPE") or [])
@@ -237,9 +278,7 @@ def alle() -> list[tuple[Win, bool]]:
                 out.append((_describe(d, int(wid)), _hidden(d, win)))
             except Exception:
                 continue  # gerade geschlossen
-        return out
-    finally:
-        d.close()
+    return out
 
 
 SHELLS = {"cinnamon", "gnome-shell", "plasmashell", "xfce4-panel", "mate-panel", "lxpanel", "lxqt-panel", "budgie-panel", "wf-panel"}
@@ -257,75 +296,87 @@ def shell() -> Win:
     return Win()
 
 
-def _client_message(d, wid: int, kind: str, data: list[int]):
-    from Xlib import X
-    from Xlib.protocol import event
-    root = d.screen().root
-    ev = event.ClientMessage(window=d.create_resource_object("window", wid), client_type=_atom(d, kind), data=(32, (data + [0] * 5)[:5]))
-    root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
-    d.sync()  # nicht flush(): Wird die Verbindung danach sofort geschlossen, ging der Befehl manchmal verloren
+def _befehl(wid: int, kind: str, *data) -> None:
+    """Eine Bitte an die Fensterverwaltung. Text in data steht für den Namen einer Eigenschaft."""
+    if not wid:
+        return
+    try:
+        from Xlib import X
+        from Xlib.protocol import event
+        with verbunden() as d:
+            zahlen = [_atom(d, x) if isinstance(x, str) else int(x) & 0xFFFFFFFF for x in data]  # auch Stellen links vom Bildschirmrand
+            ev = event.ClientMessage(window=d.create_resource_object("window", wid), client_type=_atom(d, kind), data=(32, (zahlen + [0] * 5)[:5]))
+            d.screen().root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+            d.sync()  # nicht flush(): So ist sicher, dass der Befehl angekommen ist
+    except Exception:
+        swallowed()
 
 
 def to_front(wid: int) -> None:
-    if not wid:
-        return
-    d = _display()
-    try:
-        from Xlib import X
-        _client_message(d, wid, "_NET_ACTIVE_WINDOW", [2, X.CurrentTime, 0])  # 2 = Anfrage von einem Werkzeug wie einem Pager
-    except Exception:
-        swallowed()
-    finally:
-        d.close()
+    _befehl(wid, "_NET_ACTIVE_WINDOW", 2, 0, 0)  # 2 = Anfrage von einem Werkzeug wie einem Pager
 
 
 def minimize(wid: int) -> None:
-    if not wid:
-        return
-    d = _display()
-    try:
-        _client_message(d, wid, "WM_CHANGE_STATE", [3])  # 3 = IconicState (ICCCM)
-    except Exception:
-        swallowed()
-    finally:
-        d.close()
+    _befehl(wid, "WM_CHANGE_STATE", 3)  # 3 = IconicState (ICCCM)
 
 
 def close(wid: int) -> None:
     """Höflich schließen, wie ein Klick auf das X: Das Programm fragt selbst, ob noch gespeichert werden soll."""
-    if not wid:
-        return
-    d = _display()
-    try:
-        from Xlib import X
-        _client_message(d, wid, "_NET_CLOSE_WINDOW", [X.CurrentTime, 2])
-    except Exception:
-        swallowed()
-    finally:
-        d.close()
+    _befehl(wid, "_NET_CLOSE_WINDOW", 0, 2)
 
 
-def maximize(wid: int) -> None:
+def maximize(wid: int, on: bool = True) -> None:
+    _befehl(wid, "_NET_WM_STATE", int(on), "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", 2)
+
+
+def _platz(d, rect) -> tuple[int, int, int, int]:
+    """Der freie Platz (ohne Leisten) auf dem Bildschirm, auf dem dieses Fenster zum größten Teil liegt."""
+    root, s = d.screen().root, d.screen()
+    x, y, w, h = rect
+    area = _prop(d, root, "_NET_WORKAREA")
+    ax, ay, aw, ah = (int(v) for v in list(area)[:4]) if area is not None and len(area) >= 4 else (0, 0, s.width_in_pixels, s.height_in_pixels)
+    try:
+        screens = [(m.x, m.y, m.width_in_pixels, m.height_in_pixels) for m in root.xrandr_get_monitors().monitors]
+    except Exception:
+        screens = []
+    screens = screens or [(0, 0, s.width_in_pixels, s.height_in_pixels)]
+
+    def shared(m):
+        return max(0, min(x + w, m[0] + m[2]) - max(x, m[0])) * max(0, min(y + h, m[1] + m[3]) - max(y, m[1]))
+    mx, my, mw, mh = max(screens, key=shared)
+    left, top = max(mx, ax), max(my, ay)
+    return left, top, min(mx + mw, ax + aw) - left, min(my + mh, ay + ah) - top
+
+
+def half(wid: int, side: str) -> None:
+    """Das Fenster auf die linke oder rechte Hälfte seines Bildschirms legen."""
     if not wid:
         return
-    d = _display()
+    maximize(wid, False)  # ein großes Fenster lässt sich sonst nicht verschieben
     try:
-        _client_message(d, wid, "_NET_WM_STATE", [1, _atom(d, "_NET_WM_STATE_MAXIMIZED_VERT"), _atom(d, "_NET_WM_STATE_MAXIMIZED_HORZ"), 2])  # 1 = einschalten
+        with verbunden() as d:
+            win, root = d.create_resource_object("window", wid), d.screen().root
+            x, y, w, h = _platz(d, _no_shadow(d, win, _frame_rect(d, win, root)))
+            wide = w // 2
+            x, w = (x, wide) if side == "left" else (x + wide, w - wide)
+            shade, frame = _prop(d, win, "_GTK_FRAME_EXTENTS"), _prop(d, win, "_NET_FRAME_EXTENTS")
+            if shade is not None and len(shade) == 4:  # der Schatten gehört zum Fenster, soll aber nicht mitzählen
+                left, right, top, bottom = (int(v) for v in shade)
+                x, y, w, h = x - left, y - top, w + left + right, h + top + bottom
+            elif frame is not None and len(frame) == 4:  # die Größe gilt ohne den Rahmen der Fensterverwaltung
+                left, right, top, bottom = (int(v) for v in frame)
+                w, h = w - left - right, h - top - bottom
+        _befehl(wid, "_NET_MOVERESIZE_WINDOW", 1 | 0xF << 8 | 2 << 12, x, y, w, h)  # 1 = gemessen an der linken oberen Ecke samt Rahmen
     except Exception:
         swallowed()
-    finally:
-        d.close()
 
 
 def mouse_button(down: bool, button: int = 1) -> None:
     from Xlib import X
     from Xlib.ext import xtest
-    d = _display()
-    try:
+    with verbunden() as d:
         xtest.fake_input(d, X.ButtonPress if down else X.ButtonRelease, button)
         d.sync()
-    finally:
-        d.close()
 
 
 # ================================================================== AT-SPI über den Hilfsprozess
@@ -351,7 +402,11 @@ class Atspi:
         self.lock = threading.Lock()
         self.n = 0
         self.python: str | None = None
-        self.broken = False   # kein Python mit AT-SPI vorhanden → nicht immer wieder versuchen
+        self.pause = 0.0      # bis dahin nicht wieder versuchen: Es ging gerade nicht
+
+    @property
+    def broken(self) -> bool:
+        return time.monotonic() < self.pause
 
     def _start(self) -> bool:
         if self.proc and self.proc.poll() is None:
@@ -361,14 +416,14 @@ class Atspi:
         if self.python is None:
             self.python = _python_with_gi()
             if not self.python:
-                self.broken = True
+                self.pause = time.monotonic() + 600  # kein Python mit AT-SPI (oder der PC war gerade überlastet)
                 return False
         try:
             self.proc = subprocess.Popen([self.python, "-I", str(HELPER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1)
         except Exception:
             swallowed()
-            self.broken = True
+            self.pause = time.monotonic() + 60
             return False
         self.lines = queue.Queue()
         threading.Thread(target=self._read, args=(self.proc, self.lines), name="live-atspi", daemon=True).start()
@@ -379,7 +434,7 @@ class Atspi:
         except Exception:
             pass
         self.close()
-        self.broken = True
+        self.pause = time.monotonic() + 60
         return False
 
     @staticmethod
@@ -428,8 +483,8 @@ class Signs:
         self.t = threading.Thread(target=self._run, name="live-schilder", daemon=True)
         self.t.start()
 
-    def put(self, marks: list[dict]):
-        self.q.put(marks)
+    def put(self, marks: list[dict], title: str = ""):
+        self.q.put((marks, title))
 
     def close(self):
         self.q.put(None)
@@ -442,29 +497,40 @@ class Signs:
             swallowed()
 
     @staticmethod
-    def pictures(marks: list[dict], size: tuple[int, int]) -> list:
-        """[(x, y, Bild)] – Nummern klein an der Ecke des Elements, Hinweise groß darunter."""
+    def pictures(marks: list[dict], size: tuple[int, int], title: str = "") -> list:
+        """[(x, y, Bild)] – Nummern klein an der Ecke des Elements, Hinweise groß darunter, die Frage oben in der Mitte."""
         from PIL import Image, ImageDraw, ImageFont
+        unit = max(1.0, size[1] / 1080)  # auf großen Bildschirmen mit viel mehr Punkten sonst winzig
 
-        def font(px):
+        def sign(text, px, pad, h, wide):
             try:
-                return ImageFont.truetype("DejaVuSans-Bold.ttf", px)
+                f = ImageFont.truetype("DejaVuSans-Bold.ttf", round(px * unit))
             except OSError:
-                return ImageFont.load_default(px)
-        out = []
-        for m in marks:
-            text = str(m.get("n") or m.get("text") or "")[:60]
-            f = font(12 if m.get("n") else 17)
-            w, h = round(f.getlength(text)) + (8 if m.get("n") else 28), 18 if m.get("n") else 36
+                f = ImageFont.load_default(round(px * unit))
+            while len(text) > 8 and f.getlength(text) > size[0] * 0.9:
+                text = text[:-2].rstrip(" …") + "…"
+            w, h = round(f.getlength(text) + pad * unit), round(h * unit)
             im = Image.new("RGB", (w, h), (16, 24, 34))
             d = ImageDraw.Draw(im)
-            d.rectangle((0, 0, w - 1, h - 1), outline=(31, 178, 208), width=1 if m.get("n") else 2)
+            d.rectangle((0, 0, w - 1, h - 1), outline=(31, 178, 208), width=wide)
             d.text((w / 2, h / 2), text, font=f, fill="white", anchor="mm")
-            x, y = (m["x"], m["y"]) if m.get("n") else (m["x"] - w // 2, m["y"] + 22)
-            out.append((max(0, min(int(x), size[0] - w)), max(0, min(int(y), size[1] - h)), im))
-            if not m.get("n"):
-                dot = Image.new("RGB", (14, 14), (229, 72, 77))
-                out.append((int(m["x"]) - 7, int(m["y"]) - 7, dot))
+            return im
+
+        def put(x, y, im):
+            out.append((max(0, min(int(x), size[0] - im.width)), max(0, min(int(y), size[1] - im.height)), im))
+        out: list = []
+        for m in marks:
+            if m.get("n"):
+                put(m["x"], m["y"], sign(str(m["n"]), 12, 8, 18, 1))
+                continue
+            if text := str(m.get("text") or "")[:60]:
+                im = sign(text, 17, 28, 36, 2)
+                put(m["x"] - im.width // 2, m["y"] + 22 * unit, im)
+            r = round(7 * unit)
+            out.append((int(m["x"]) - r, int(m["y"]) - r, Image.new("RGB", (2 * r, 2 * r), (229, 72, 77))))
+        if marks and title:
+            im = sign(title, 16, 36, 40, 2)
+            put((size[0] - im.width) // 2, 14 * unit, im)
         return out
 
     def _loop(self):
@@ -484,7 +550,7 @@ class Signs:
                     got = self.q.get(timeout=0.3)
                     if got is None:
                         break
-                    pics = self.pictures(got, (s.width_in_pixels, s.height_in_pixels))
+                    pics = self.pictures(got[0], (s.width_in_pixels, s.height_in_pixels), got[1])
                     if pics:
                         win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, 0, 0, 0, [(x, y, im.width, im.height) for x, y, im in pics])
                         if not shown:

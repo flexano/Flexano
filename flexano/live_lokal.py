@@ -31,7 +31,10 @@ FORMS = {f: base for base, forms in {
 START = re.compile(rf"^({'|'.join(sorted([*FORMS, *FORMS.values()], key=len, reverse=True))})\b", re.I)
 ASKING = re.compile(r"\b(wie|was|wer|wen|wem|wo|wann|warum|wieso|weshalb|welche\w*|ob|wenn|falls|dass|ist|hat|habe|wird|würde|nicht|kein\w*|nie|ohne)\b", re.I)
 MORE = re.compile(r"^(hauptmenü|menü|menu|weitere\w*|mehr|more|optionen|options|einstellungen|anpassen .*|customize .*)( |$)", re.I)
-ORDINAL = [("erste", "eins", "first", "1"), ("zweite", "zwei", "second", "2"), ("dritte", "drei", "third", "3"), ("vierte", "vier", "fourth", "4"), ("fünfte", "fünf", "fifth", "5")]
+ORDINAL = [("erste", "eins", "first", "1"), ("zweite", "zwei", "second", "2"), ("dritte", "drei", "third", "3"), ("vierte", "vier", "fourth", "4"), ("fünfte", "fünf", "fifth", "5"),
+           ("sechste", "sixth"), ("siebte", "siebente", "seventh"), ("achte", "eighth"), ("neunte", "ninth"), ("zehnte", "tenth")]
+SIDES = [(r"\b(ober(e|en|er|es|ste|sten|ster)|oben|top|upper)\b", 1, min), (r"\b(unter(e|en|er|es|ste|sten|ster)|unten|bottom|lower)\b", 1, max),
+         (r"\b(linke[nrs]?|links|left)\b", 0, min), (r"\b(rechte[nrs]?|rechts|right)\b", 0, max)]
 
 
 def on() -> bool:
@@ -91,6 +94,13 @@ def place(site: str, text: str) -> str:
     return PLACES[site].format(quote_plus(text)) if site in PLACES else ""
 
 
+# „Klick mit rechts auf …“, „Zweimal auf … klicken“, „Auf … doppelklicken“
+_ZWEITE = re.compile(r"(?:(?:mach\w*|mit) (?:einen |nem |einem )?)?(?P<art>doppel ?klick|rechts ?klick)(?:e|en)? (?:auf )?(?P<was>.+)"
+                     r"|(?:klick|klicke|klicken|drück|drücke|tippe?) (?P<wie>mit rechts|mit der rechten (?:maus)?taste|doppelt|zweimal)(?: auf)? (?P<ziel>.+)"
+                     r"|(?=.*\bklick)(?P<hin>mit rechts|rechts|mit der rechten (?:maus)?taste|doppelt|zweimal) (?:klicke?n? )?auf (?P<ende>.+?)(?: klicke?n?)?"
+                     r"|auf (?P<vor>.+) (?P<nach>rechts ?klicken|doppel ?klicken|doppelt klicken)", re.I)
+
+
 def tidy(text: str) -> str:
     """Füllwörter und Höflichkeit weg: „Ähm, kannst du mir mal das Terminal öffnen?“ → „öffne das Terminal“"""
     t = live_fest.clean(re.sub(r"\b(mal|bitte|doch|jetzt),\s+", r"\1 ", text, flags=re.I))  # „Mach mal, Firefox auf“
@@ -99,6 +109,8 @@ def tidy(text: str) -> str:
         if new == t:
             break
         t = new
+    if m := _ZWEITE.fullmatch(t):
+        return f"{'rechtsklick' if 'recht' in (m['art'] or m['wie'] or m['hin'] or m['nach']).lower() else 'doppelklick'} auf {m['was'] or m['ziel'] or m['ende'] or m['vor']}"
     m = re.fullmatch(r"(?:ich (?:will|möchte|würde gerne?|wüsste gerne?) )?(?:(?:mal )?wissen,? )?(.{3,}?),? (?:guck|schau|such|google|sieh)\w*(?: das| es| danach| mal| bitte| doch| kurz)*(?: (?:im|in|bei|auf) (?:netz|internet|web|google))?(?: das| mal)*(?: nach)?", t, re.I)
     if m and not _FREE.match(t) and re.search(r"(netz|internet|web|google|nach)$", t, re.I) and not START.match(t):  # „Welche Rolle hat sie in Dune, guck mal im Netz“
         return f"suche im internet nach {m.group(1)}"
@@ -199,7 +211,7 @@ def wish(t: str) -> dict | None:
     if m:
         verb = {"lösche": "löschen", "entferne": "entfernen", "kopiere": "kopieren", "drucke": "drucken", "teile": "teilen", "bearbeite": "bearbeiten", "aktualisiere": "aktualisieren"}[m.group(1).lower()]
         return {"do": "click", "target": f"{m.group(2) or ''} {verb}".strip()}
-    m = re.fullmatch(r"(doppelklick|rechtsklick)(?:e)? (?:auf )?(.+)", t, re.I)
+    m = re.fullmatch(r"(doppelklick|rechtsklick)e? (?:auf )?(.+)", t, re.I)
     if m:
         return {"do": "double" if m.group(1).lower().startswith("d") else "right", "target": m.group(2)}
     m = re.fullmatch(r"(?:klick|klicke|drück|drücke|tipp|click|press)(?: (?:auf|on|an))? (.+?)(?: an)?", t, re.I) or re.fullmatch(r"(?:wähl|wähle|select|choose) (.+?)(?: aus)?", t, re.I)
@@ -257,29 +269,49 @@ def _alike(word: str) -> set[str]:
     return {word} | {x for group in live_liste.SAME if word in group for x in group}
 
 
-NUMBERS = "null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn zwanzig".split()
 SHOW_NUMBERS = re.compile(r"(zeig|zeige|blende?|show)( mir)?( bitte)?( die| alle)? (nummern|zahlen|numbers)( an| ein)?|nummern( zeigen| an)?", re.I)
 
 
 def number(answer: str) -> int | None:
     """„Klick auf die 7“, „Nummer zwölf“, „7“ → Zahl"""
     m = re.fullmatch(r"(?:(?:klick|klicke|drück|drücke|nimm|click)(?: auf)? )?(?:die |den |das )?(?:nummer |number )?(\d{1,3}|[a-zäöüß]+)", norm(answer))
-    if not m:
-        return None
-    w = m.group(1)
-    return int(w) if w.isdigit() else NUMBERS.index(w) if w in NUMBERS else None
+    return _count(m.group(1)) if m else None
+
+
+def _count(w: str) -> int | None:
+    return int(w) if w.isdigit() else None if w in ("ein", "eine") else live_fest.spoken_number(w)
+
+
+def aimed(answer: str) -> tuple[int, dict] | None:
+    """Mehr als ein Klick auf eine Nummer: „Rechtsklick auf die 3“, „Schreib Hallo in die Vier“ → (Nummer, was dort geschehen soll)"""
+    t = tidy(answer)
+    m = re.fullmatch(r"(doppelklick|rechtsklick|(?:klicke? |drücke? )?(?:doppelt|rechts))e?(?: auf)? (?:die |den |das )?(?:nummer )?(\w+)", t, re.I)
+    if m and (n := _count(m.group(2).lower())) is not None:
+        return n, {"do": "right" if "recht" in m.group(1).lower() else "double"}
+    m = re.fullmatch(r"(?:tippe?|schreibe?|gib|trage?) (.+) (?:in|bei|auf|unter)(?: das| den| die)?(?: feld)?(?: nummer)? (\w+)(?: ein)?", t, re.I)
+    if m and (n := _count(m.group(2).lower())) is not None:
+        return n, {"do": "field", "text": m.group(1).strip(" „“\"'")}
+    return None
 
 
 def pick(answer: str, options: list[dict]) -> list[dict]:
-    """Antwort auf „Welches meinst du?“: „das zweite“ oder der Name"""
+    """Antwort auf „Welches meinst du?“: „das zweite“, „das letzte“, „das obere“ oder der Name"""
     n = number(answer)
     if n is not None:
         return [options[n - 1]] if 1 <= n <= len(options) else []
-    ws = set(norm(answer).split())
+    ws, short = set(norm(answer).split()), len(answer.split()) <= 4
     for i, names in enumerate(ORDINAL[:len(options)]):
         if ws & {n + e for n in names for e in ("", "r", "s", "n")}:
             return [options[i]]
-    return match(options, re.sub(r"^(ich meine|nimm|das|den|die)\s+", "", answer.strip(" .!"), flags=re.I))
+    if got := match(options, re.sub(r"^(ich meine|nimm|das|den|die)\s+", "", answer.strip(" .!"), flags=re.I)):
+        return got
+    if short and re.search(r"\b(letzte[nrs]?|last)\b", answer, re.I):
+        return [options[-1]]
+    for words, axis, far in SIDES:
+        if short and re.search(words, answer, re.I):
+            edge = far(o["rect"][axis] for o in options)
+            return [o for o in options if abs(o["rect"][axis] - edge) < 4]
+    return []
 
 
 def names(items: list[dict], n: int = 5) -> list[str]:

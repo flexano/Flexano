@@ -16,7 +16,7 @@ from ..config import settings
 from ..server import HTTPException, Request, _t, app
 
 
-OPTS = {"brain": ("lokal", "gratis", "cloud"), "mouse": (True, False), "mic_after": ("an", "aus"), "voice_wait": (0, 1, 3), "mic_off_minutes": (10, 60, 0)}
+OPTS = {"brain": ("lokal", "gratis", "cloud"), "assistant": (True, False), "mouse": (True, False), "mic_after": ("an", "aus"), "voice_wait": (0, 1, 3), "mic_off_minutes": (10, 60, 0)}
 
 
 def _on():
@@ -30,7 +30,7 @@ async def live_state():
     s = live.get()
     return {**s.public(img=True), "models": live.models(), "text_models": live.live_liste.models(), "problem": s.allowed() if s.state == "aus" else "",
             "blocked": live_privat.entries(), "local": live.live_lokal.on(), "head": live.live_kopf.refs() if live.live_kopf.on() else [], "ear": hoeren.ready(), "brain": denken.ready(), "voice": bool(hoeren.piper_voice()),
-            "opts": {k: settings.get(f"live.{k}") for k in ("brain", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
+            "opts": {k: settings.get(f"live.{k}") for k in ("brain", "assistant", "mouse", "mic_after", "voice_wait")} | {"mic_off_minutes": settings.get("voice.mic_off_minutes")}}
 
 
 @app.post("/api/live/opts")
@@ -121,6 +121,11 @@ async def live_voice(body: dict):
         return {**s.public(), "ignored": True, "quiet": True}
     if live.own_voice(text, str(body.get("over") or "")):  # das war Flexanos eigene Stimme aus dem Lautsprecher
         return {**s.public(), "ignored": True, "echo": True}
+    if s.dictating is not None and q.get("kind") != "erlauben":
+        from ..live_diktat import zaehlt
+        if zaehlt(text):
+            await s.say(text)
+        return s.public()
     if s.state == "frage" and q.get("kind") == "erlauben" and live.agrees(text, q.get("voice") or ""):
         if not q.get("voice"):
             return {**s.public(), "button": True}

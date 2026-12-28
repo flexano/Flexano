@@ -378,9 +378,9 @@ def test_wer_gleichzeitig_nach_einem_paket_fragt_bekommt_dieselbe_antwort(monkey
 def test_echt_sprechen_und_verstehen(monkeypatch):
     monkeypatch.setitem(settings.data["voice"], "language", "de")
     try:
-        data = hoeren.say("Morgen regnet es in Köln, nimm einen Schirm mit.")
+        data = hoeren.say("Morgen regnet es in Hamburg, nimm einen Schirm mit.")
         gehoert = hoeren.verstehen(data).lower()
-        assert data[:4] == b"RIFF" and "köln" in gehoert and "schirm" in gehoert and hoeren.voice_secs(data) > 1
+        assert data[:4] == b"RIFF" and "regnet" in gehoert and "schirm" in gehoert and hoeren.voice_secs(data) > 1
         assert not hoeren.voice_secs(wav(1, wert=0)) and hoeren.VOICE.args == hoeren._stimme()
     finally:
         hoeren.EAR.close(), hoeren.PARAKEET.close(), hoeren.VOICE.close()

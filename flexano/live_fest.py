@@ -40,7 +40,7 @@ OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast
 
 
 _ONES = {w: i for i, w in enumerate("null eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn".split())} | {"ein": 1, "eine": 1, "zwo": 2}
-_TENS = {w: i * 10 + 20 for i, w in enumerate("zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig".split())}
+_TENS = {w: i * 10 + 20 for i, w in enumerate("zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig".split())} | {"dreissig": 30}
 
 
 def spoken_number(w: str) -> int | None:

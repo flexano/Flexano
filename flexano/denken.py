@@ -19,6 +19,7 @@ import time
 from . import osapi
 from .config import DATA
 from .fehler import nebenbei, swallowed
+from .i18n import t as _t
 
 DIR = DATA / "sprachmodell"
 IDLE = 900
@@ -55,12 +56,12 @@ def known(text: str) -> str:
     """Was Flexano sicher selbst weiß. Ein kleines Modell würde hier raten."""
     t, now = text.casefold(), time.localtime()
     if re.search(r"wie ?viel uhr|wie spät|uhrzeit|what time", t):
-        return f"Es ist {now.tm_hour}:{now.tm_min:02d} Uhr."
+        return _t("Es ist {zeit} Uhr.", zeit=f"{now.tm_hour}:{now.tm_min:02d}")
     if re.search(r"(welcher|welchen|was für ein) (wochen)?tag|welches datum|der wievielte|den wievielten|what day|datum (ist )?heute", t) and not re.search(r"morgen|gestern|nächst|letzt|war |feiertag", t):
-        return f"Heute ist {DAYS[now.tm_wday]}, der {now.tm_mday}. {MONTHS[now.tm_mon - 1]} {now.tm_year}."
+        return _t("Heute ist {wochentag}, der {tag}. {monat} {jahr}.", wochentag=_t(DAYS[now.tm_wday]), tag=now.tm_mday, monat=_t(MONTHS[now.tm_mon - 1]), jahr=now.tm_year)
     if re.fullmatch(r"\W*(und )?(was|was alles) kannst du( alles| so| denn)*\W*", t):
-        return ("Ich öffne Programme, klicke auf Knöpfe, schalte Einstellungen um, tippe, suche und scrolle. Sag zum Beispiel „Öffne den Taschenrechner“ oder „Zeig Nummern“. "
-                "Einfache Fragen beantworte ich auch, nur bei Fakten kann ich mich irren.")
+        return _t("Ich öffne Programme, klicke auf Knöpfe, schalte Einstellungen um, tippe, suche und scrolle. Sag zum Beispiel „Öffne den Taschenrechner“ oder „Zeig Nummern“. "
+                  "Einfache Fragen beantworte ich auch, nur bei Fakten kann ich mich irren.")
     return ""
 
 
@@ -131,7 +132,8 @@ class Brain:
 
     def _http(self):
         import httpx
-        return httpx.AsyncClient(base_url=f"http://127.0.0.1:{self.port}", headers={"Authorization": f"Bearer {self.key}"}, trust_env=False, timeout=60)
+        # verify=False: hier läuft nichts verschlüsselt, es bleibt auf diesem PC. Das Laden der Zertifikate kostete bei jeder Frage 20 bis 40 ms
+        return httpx.AsyncClient(base_url=f"http://127.0.0.1:{self.port}", headers={"Authorization": f"Bearer {self.key}"}, trust_env=False, timeout=60, verify=False)
 
     async def _rest(self, proc):
         while self.proc is proc and proc.poll() is None:

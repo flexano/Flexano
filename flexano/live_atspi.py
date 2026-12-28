@@ -94,10 +94,27 @@ def _apps(pid: int):
     return found
 
 
+def _sandbox(pid: int) -> bool:
+    """Läuft das Programm als Flatpak? Dann spricht es über einen Vermittler mit uns, und der hat eine andere Nummer."""
+    try:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8") as f:
+            return "flatpak" in f.read()
+    except OSError:
+        return False
+
+
 def _frames(pid: int, title: str):
     """Fenster des Programms, das passendste (gleicher Titel, aktiv) zuerst."""
+    out = _ranked(_apps(pid), title)
+    if not out and pid and title and _sandbox(pid):  # dann genau das eine aktive Fenster mit diesem Titel
+        same = [x for x in _ranked(_apps(0), title) if x[0] == 3]
+        out = same if len(same) == 1 else []
+    return [f for _, f in out]
+
+
+def _ranked(apps: list, title: str) -> list:
     out = []
-    for app in _apps(pid):
+    for app in apps:
         try:
             n = app.get_child_count()
         except Exception:
@@ -115,8 +132,7 @@ def _frames(pid: int, title: str):
                 fname = ""
             score = (fname == title and bool(title)) * 2 + _has(f, Atspi.StateType.ACTIVE)
             out.append((score, f))
-    out.sort(key=lambda p: -p[0])
-    return [f for _, f in out]
+    return sorted(out, key=lambda p: -p[0])
 
 
 def _contains(acc, x: int, y: int) -> bool:

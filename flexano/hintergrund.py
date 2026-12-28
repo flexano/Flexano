@@ -19,8 +19,8 @@ from .werkzeugwahl import umfang
 GROSSES = re.compile(r"recherchier|such (mir )?(alles|ausführlich)|vergleich|analysier|programmier|\bcode\b|skript|erstell\w* (mir )?(eine?n? )?(datei|programm|website|webseite|"
                      r"präsentation|tabelle|bericht|dokument|app)|schreib\w* (mir )?(einen|eine) (bericht|text|artikel|brief|aufsatz)|install|einricht|"
                      r"fass\w* .*(datei|pdf|dokument|ordner) zusammen|plan(e|ung) .* (reise|woche|projekt)|\bbau\w* (mir )?", re.I)
-VOICE_TOOLS = {"now", "calculator", "weather", "web_search", "wikipedia", "pc", "desktop", "calendar", "memory", "todo", "notify_user",
-               "call_user", "open_with", "schedule_create", "ask_user", "secret_list", "show", "image_generate"}
+VOICE_TOOLS = {"now", "calculator", "weather", "web_search", "web_fetch", "wikipedia", "pc", "desktop", "calendar", "memory", "notes", "todo", "notify_user",
+               "call_user", "open_with", "schedule_create", "schedule_list", "schedule_delete", "knowledge_search", "ask_user", "secret_list", "show", "image_generate"}
 VOICE_FAST = ["groq:openai/gpt-oss-120b", "cerebras:gpt-oss-120b", "groq:qwen/qwen3.8-27b", "sambanova:Meta-Llama-3.3-70B-Instruct",
               "gemini:gemini-3.1-flash-lite"]
 
@@ -34,10 +34,10 @@ def zusage() -> str:
     return _t("Alles klar, darum kümmere ich mich im Hintergrund. Ich sag dir Bescheid, sobald ich fertig bin.")
 
 
-def werkzeug(history: list, voice_sid: str) -> Tool:
-    """Damit gibt das schnelle Modell eine Aufgabe an das große ab."""
+def werkzeug(history: list, voice_sid: str, ohne: frozenset = frozenset()) -> Tool:
+    """Damit gibt das schnelle Modell eine Aufgabe an das große ab. ohne: Werkzeuge, die auch dort fehlen sollen"""
     async def los(a: dict, ctx: Ctx) -> str:
-        nebenbei(background_task(str(a.get("task") or "").strip() or "?", history, voice_sid))
+        nebenbei(background_task(str(a.get("task") or "").strip() or "?", history, voice_sid, ohne, str(ctx.stats.get("tainted") or "")))
         ctx.stats["antwort"] = zusage()
         return "Läuft im Hintergrund."
     return Tool("im_hintergrund", INTERN, "Gibt eine größere Aufgabe an das große Modell ab, das sie in Ruhe erledigt: Recherche über mehrere Quellen, mehrere Arbeitsschritte, Dateien oder "
@@ -49,9 +49,22 @@ async def _still(ev: dict) -> None:
     pass
 
 
-async def background_task(task: str, history: list, voice_sid: str) -> None:
-    """Das große Modell erledigt die Aufgabe in Ruhe; danach erfährst du das Ergebnis im Gespräch (oder per Push)."""
+def _melder(sid: str):
+    """Fragt die Aufgabe um Erlaubnis, muss das jemand sehen: sonst wartet sie vergeblich und wird am Ende abgelehnt."""
     from . import push
+
+    async def emit(ev: dict) -> None:
+        if ev.get("type") == "approval" and push.BROADCAST:
+            await push.BROADCAST(ev)
+        if ev.get("type") in ("approval", "question"):
+            nebenbei(push.run_needs(ev, sid))
+    return emit
+
+
+async def background_task(task: str, history: list, voice_sid: str, ohne: frozenset = frozenset(), fremd: str = "") -> None:
+    """Das große Modell erledigt die Aufgabe in Ruhe; danach erfährst du das Ergebnis im Gespräch (oder per Push).
+    fremd: Von dort kam fremder Text, bevor die Aufgabe entstand – dann fragt es vor allem Heiklen nach."""
+    from . import live, push
     from .agent import Agent
     ctxt = "\n".join(f"{m['role']}: {str(m['content'])[:300]}" for m in history[-6:])
     bsid = store.new_session(source="hintergrund")
@@ -59,7 +72,9 @@ async def background_task(task: str, history: list, voice_sid: str) -> None:
     full = task + (f"\n\n(Kommt aus einem Sprachgespräch. Bisheriger Verlauf:\n{ctxt})" if ctxt else "")
     providers.FAST_FAIL.set(False)  # im Hintergrund darf gewartet werden
     try:
-        ans = await Agent(_still, source="hintergrund").run(full, bsid)
+        ag = Agent(_melder(bsid), source="hintergrund")
+        ag.ohne, ag.fremd = ohne, fremd
+        ans = await ag.run(full, bsid)
     except Exception as e:
         ans = f"⚠️ Das hat nicht geklappt: {e}"
     short = ans
@@ -75,7 +90,10 @@ async def background_task(task: str, history: list, voice_sid: str) -> None:
             short = ans[:400]
     if store.session_get(voice_sid):  # das Gespräch kann inzwischen gelöscht sein
         store.add_message(voice_sid, {"role": "assistant", "content": "Ergebnis aus dem Hintergrund: " + short, "meta": {"background": bsid}})
+    aus_live = bool(live.LIVE) and live.LIVE.chat == voice_sid  # der Auftrag kam aus der Live-Steuerung: Dort gehört auch die Antwort hin
+    if aus_live:
+        await live.LIVE.note("flexano", short)
     if push.BROADCAST:
-        await push.BROADCAST({"type": "bg_done", "voice_session": voice_sid, "session": bsid, "text": short, "title": task[:80]})
+        await push.BROADCAST({"type": "bg_done", "voice_session": voice_sid, "session": bsid, "text": short, "title": task[:80], "live": aus_live})
     if not push.watching():
         await push.send("✅ " + _t("Hintergrund-Aufgabe fertig"), short[:300], "done", bsid)

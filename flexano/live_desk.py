@@ -214,7 +214,7 @@ def _ask(fn, *a, timeout: float = 1.2):
 # ================================================================== Der Schreibtisch
 class Desk:
     def __init__(self):
-        self.area = (0, 0, 0, 0)     # links, oben, Breite, Höhe des Hauptbildschirms (Maus-Einheiten)
+        self.area = (0, 0, 0, 0)     # links, oben, Breite, Höhe des zuletzt aufgenommenen Bildschirms (Maus-Einheiten)
         self.expected = None         # wo die Maus nach unserer letzten Bewegung stehen muss
         self.last_input = 0.0        # wann wir zuletzt selbst geklickt/getippt haben
         self.overlay = None
@@ -229,14 +229,29 @@ class Desk:
                 swallowed()
 
     # ---------------------------------------------------------------- sehen
+    def _monitor(self, screens: list[dict]) -> dict:
+        """Der Bildschirm, auf dem das vordere Fenster (zum größten Teil) liegt, sonst der Hauptbildschirm."""
+        main = next((m for m in screens if m["left"] == 0 and m["top"] == 0), screens[0])
+        if len(screens) < 2:
+            return main
+        try:
+            front = self.window()
+            x, y, w, h = next(r for win, r in self.windows() if win.id == front)
+        except Exception:
+            return main  # kein Fenster vorne, oder das System sagt es nicht
+
+        def shared(m):
+            return max(0, min(x + w, m["left"] + m["width"]) - max(x, m["left"])) * max(0, min(y + h, m["top"] + m["height"]) - max(y, m["top"]))
+        best = max(screens, key=shared)
+        return best if shared(best) else main
+
     def capture(self):
-        """Hauptbildschirm als Pillow-Bild (wird nirgends gespeichert)."""
+        """Der Bildschirm, um den es geht, als Pillow-Bild (wird nirgends gespeichert)."""
         from PIL import Image
         try:
             import mss
             with mss.mss() as s:
-                mons = s.monitors[1:] or s.monitors
-                m = next((x for x in mons if x["left"] == 0 and x["top"] == 0), mons[0])
+                m = self._monitor(s.monitors[1:] or s.monitors)
                 self.area = (m["left"], m["top"], m["width"], m["height"])
                 shot = s.grab(m)
                 return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
@@ -263,13 +278,8 @@ class Desk:
             if self._hold and threading.get_ident() == self._owner:
                 p = self._link().screen().root.query_pointer()
                 return p.root_x, p.root_y
-            from .pc import _x
-            d = _x()
-            try:
-                p = d.screen().root.query_pointer()
-                return p.root_x, p.root_y
-            finally:
-                d.close()
+            from .live_linux import maus
+            return maus()
         from pynput import mouse
         x, y = mouse.Controller().position
         return int(x), int(y)
@@ -294,14 +304,8 @@ class Desk:
             if osapi.IS_MAC:
                 import Quartz
                 return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateHIDSystemState, 53))
-            from Xlib import XK
-            from .pc import _x
-            d = _x()
-            try:
-                code = d.keysym_to_keycode(XK.XK_Escape)
-                return bool(d.query_keymap()[code // 8] & (1 << (code % 8))) and not self.own_esc
-            finally:
-                d.close()
+            from .live_linux import gedrueckt
+            return gedrueckt("Escape") and not self.own_esc
         except Exception:
             return False
 
@@ -485,6 +489,27 @@ class Desk:
         elif WIN and h:
             U.ShowWindow(h, 3)
 
+    def half(self, h, side: str) -> None:
+        """Auf die linke oder rechte Hälfte des Bildschirms legen (side: left/right)"""
+        if osapi.IS_LINUX and h:
+            from . import live_linux
+            live_linux.half(h, side)
+        elif WIN and h:  # UNGETESTET auf echtem Windows
+            U.ShowWindow(h, 9)
+            info = (ctypes.c_long * 10)(40)  # MONITORINFO: Größe, ganzer Bildschirm, Platz ohne Taskleiste, Art
+            U.MonitorFromWindow.restype = W.HANDLE
+            if not U.GetMonitorInfoW(W.HANDLE(U.MonitorFromWindow(W.HWND(h), 2)), ctypes.byref(info)):
+                return
+            left, top, right, bottom = info[5:9]
+            full, seen = W.RECT(), W.RECT()  # Windows rechnet einen unsichtbaren Rand mit, sonst bliebe zwischen den Fenstern eine Lücke
+            U.GetWindowRect(W.HWND(h), ctypes.byref(full))
+            if ctypes.windll.dwmapi.DwmGetWindowAttribute(W.HWND(h), 9, ctypes.byref(seen), ctypes.sizeof(seen)):
+                seen = full
+            wide = (right - left) // 2
+            x, w = (left, wide) if side == "left" else (left + wide, right - left - wide)
+            dl, dr, db = seen.left - full.left, full.right - seen.right, full.bottom - seen.bottom
+            U.SetWindowPos(W.HWND(h), None, x - dl, top, w + dl + dr, bottom - top + db, 0x0014)  # ohne nach vorne zu holen
+
     # ---------------------------------------------------------------- handeln
     def _go(self, x: int, y: int, steps: int = 6, pause: float = 0.012):
         """Maus sichtbar gleiten lassen (kurz), damit man folgen kann. Steht die Maus vorher oder nachher nicht dort, wo Flexano
@@ -604,14 +629,14 @@ class Desk:
     # ---------------------------------------------------------------- zeichnen
     def show(self, status: str = "", marks: list[dict] | None = None):
         """Rahmen, Status und Markierungen über allem. Klicks gehen hindurch; auf Bildschirmfotos ist es unsichtbar."""
-        if osapi.IS_LINUX:  # unter Linux nur Markierungen und Nummern; der Status steht im Dashboard
+        if osapi.IS_LINUX:  # unter Linux nur, solange es etwas zu zeigen gibt: Die Schilder wären sonst auf jedem Bild für die KI mit drauf
             if not marks and self.overlay is None:
                 return
             try:
                 from .live_linux import Signs
                 if self.overlay is None:
                     self.overlay = Signs()
-                self.overlay.put(marks or [])
+                self.overlay.put(marks or [], status)
             except Exception:
                 swallowed()
             return
