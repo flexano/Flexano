@@ -5,6 +5,7 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
+from ..fehler import nebenbei
 from .. import voice as voice_mod
 from ..server import (  # noqa: E402
     File,
@@ -289,7 +290,7 @@ async def speaker_status():
 @app.post("/api/voice/speaker/install")
 async def speaker_install():
     from .. import speaker
-    asyncio.create_task(speaker.install())
+    nebenbei(speaker.install())
     return {"ok": True}
 
 
@@ -326,5 +327,5 @@ async def voice_addressed(body: dict):
 
 @app.post("/api/voice/install")
 async def voice_install(body: dict):
-    asyncio.create_task(voice_mod.install(body.get("what", ""), body.get("voice", "")))
+    nebenbei(voice_mod.install(body.get("what", ""), body.get("voice", "")))
     return {"ok": True}

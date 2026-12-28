@@ -4,7 +4,7 @@ Einrichtung: Bei @BotFather einen Bot anlegen, Token im Dashboard eintragen, Tel
 Dann dem Bot schreiben – beim ersten Mal erscheint im Dashboard eine Freigabe-Anfrage.
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import re
@@ -330,12 +330,12 @@ async def _poll():
                     cq = u["callback_query"]
                     if _allowed(cq["from"]["id"]) and cq.get("data") == "tunnel:on":
                         await api("answerCallbackQuery", callback_query_id=cq["id"], text=_t("Schalte ein …"))
-                        asyncio.create_task(_safe(_tunnel_then_call(cq["message"]["chat"]["id"])))
+                        nebenbei(_safe(_tunnel_then_call(cq["message"]["chat"]["id"])))
                         continue
                     if _allowed(cq["from"]["id"]) and cq.get("data", "").startswith("cmd:"):
                         _, name, val = cq["data"].split(":", 2)
                         await api("answerCallbackQuery", callback_query_id=cq["id"], text="✔")
-                        asyncio.create_task(_safe(run_command(cq["message"]["chat"]["id"], name, val)))
+                        nebenbei(_safe(run_command(cq["message"]["chat"]["id"], name, val)))
                         continue
                     if _allowed(cq["from"]["id"]) and cq.get("data", "").startswith("q:"):
                         from .agent import resolve_question, QUESTIONS
@@ -354,7 +354,7 @@ async def _poll():
                                   text={"ok": _t("Erlaubt"), "always": _t("Ab jetzt immer erlaubt"), "no": _t("Abgelehnt")}.get(act, "") if done else _t("Schon erledigt"))
                     continue
                 if "message" in u:
-                    asyncio.create_task(_safe(_handle(u["message"])))
+                    nebenbei(_safe(_handle(u["message"])))
         except asyncio.CancelledError:
             break
         except Exception as e:

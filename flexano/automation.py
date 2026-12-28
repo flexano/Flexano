@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from .fehler import nebenbei
 from .config import DATA, settings
 from .i18n import t as _t
 from . import providers, store
@@ -97,7 +98,7 @@ async def check_triggers(broadcast):
                 new = [n for n in names if n not in st["seen"]]
                 _set_state(t["id"], {"seen": names[-5000:]})
                 for n in new[:5]:
-                    asyncio.create_task(fire(t, f"Neue Datei: {p / n}", broadcast))
+                    nebenbei(fire(t, f"Neue Datei: {p / n}", broadcast))
             elif t["type"] == "web":
                 r = await providers.http().get(cfg["url"], headers=UA)
                 _, text = html_to_text(r.text) if "html" in r.headers.get("content-type", "") else ("", r.text)
@@ -108,11 +109,11 @@ async def check_triggers(broadcast):
                     hit = want in text.lower()
                     _set_state(t["id"], {"hit": hit})
                     if hit and not st.get("hit"):
-                        asyncio.create_task(fire(t, f"Auf {cfg['url']} steht jetzt „{cfg['contains']}“.", broadcast))
+                        nebenbei(fire(t, f"Auf {cfg['url']} steht jetzt „{cfg['contains']}“.", broadcast))
                     continue
                 if st.get("hash") and st["hash"] != h:
                     diff = "\n".join(list(difflib.unified_diff(st.get("text", "").splitlines(), text.splitlines(), lineterm="", n=1))[:120])
-                    asyncio.create_task(fire(t, f"Die Webseite {cfg['url']} hat sich geändert. Unterschiede:\n{diff[:6000]}", broadcast))
+                    nebenbei(fire(t, f"Die Webseite {cfg['url']} hat sich geändert. Unterschiede:\n{diff[:6000]}", broadcast))
                 _set_state(t["id"], {"hash": h, "text": text[:20000]})
             else:
                 _set_state(t["id"], st)
@@ -706,37 +707,37 @@ async def loop(broadcast):
             if settings.get("helper.enabled") and not _quiet():
                 iv = max(10, int(settings.get("helper.interval", 60) or 60))
                 if time.time() - float(settings.get("helper.last", 0) or 0) > iv * 60:
-                    asyncio.create_task(helper_run(broadcast))
+                    nebenbei(helper_run(broadcast))
             from . import plan as plan_mod
             if plan_mod.due():  # Arbeitsplan: regelmäßig hineinschauen und erledigen, was fällig ist
-                asyncio.create_task(plan_mod.check(broadcast))
+                nebenbei(plan_mod.check(broadcast))
             from . import extras, github_hub
             if extras.enabled("github") and github_hub.watch_due():  # GitHub-Wächter: Review-Anfragen, Erwähnungen, rote Builds melden
                 github_hub.WATCH["last"] = time.time()
-                asyncio.create_task(github_hub.watch(broadcast))
+                nebenbei(github_hub.watch(broadcast))
             from . import assistent
             if assistent.mail_due():  # Assistent: Postfach lesen (nur lesen) und auswerten
                 assistent.STATE["mail_last"] = time.time()
-                asyncio.create_task(assistent.mail_check(broadcast))
+                nebenbei(assistent.mail_check(broadcast))
             if assistent.briefing_due():  # Assistent: Morgen-Briefing
-                asyncio.create_task(assistent.send_briefing(broadcast))
+                nebenbei(assistent.send_briefing(broadcast))
             from . import notizen as notiz_mod
             if notiz_mod.sync_due():  # Notizen ↔ Notion
                 notiz_mod.SYNC["last"] = time.time()
-                asyncio.create_task(notiz_mod.notion_sync())
+                nebenbei(notiz_mod.notion_sync())
             if sleep_due():
                 settings.set("nightshift.last_run", datetime.now().strftime("%Y-%m-%d"))
-                asyncio.create_task(nightshift(broadcast))
+                nebenbei(nightshift(broadcast))
             # Updates: einmal am Tag (5 Minuten nach dem Start)
             if time.time() - float(settings.get("_update_checked", 0) or 0) > 86400 and time.time() - STARTED > 300:
                 settings.set("_update_checked", time.time())
                 from . import updater
-                asyncio.create_task(updater.periodic(broadcast))
+                nebenbei(updater.periodic(broadcast))
             # Fähigkeiten-Check: einmal am Tag (und 2 Minuten nach dem Start)
             if time.time() - float(settings.get("_cap_checked", 0) or 0) > 86400 and time.time() - STARTED > 120:
                 settings.set("_cap_checked", time.time())
                 from . import faehigkeiten
-                asyncio.create_task(faehigkeiten.periodic(broadcast))
+                nebenbei(faehigkeiten.periodic(broadcast))
         except Exception as e:
             store.log(f"Automatik-Fehler: {e}", "error")
         await asyncio.sleep(15)

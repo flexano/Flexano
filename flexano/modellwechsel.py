@@ -18,7 +18,7 @@ import re
 import time
 
 from .config import settings
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 # Fehlertexte, die eindeutig „dieses Modell gibt es (hier) nicht“ heißen
 GONE = re.compile(r"model[_ ]not[_ ]found|does not exist|decommission|no longer (available|supported|served)|has been (retired|removed|deprecated|shut ?down)"
@@ -295,6 +295,6 @@ def _note(text: str, level: str = "info"):
     try:
         from . import push
         if push.BROADCAST:
-            asyncio.get_running_loop().create_task(push.BROADCAST({"type": "push", "title": "Flexano", "text": text, "kind": level}))
+            nebenbei(push.BROADCAST({"type": "push", "title": "Flexano", "text": text, "kind": level}))
     except Exception:
         swallowed()

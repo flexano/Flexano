@@ -18,7 +18,7 @@ import time
 
 from . import osapi
 from .config import DATA
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 DIR = DATA / "sprachmodell"
 IDLE = 900
@@ -127,7 +127,7 @@ class Brain:
                         self.close()
                         raise RuntimeError("Das Sprachmodell startet nicht.")
                     await asyncio.sleep(0.15)
-            asyncio.create_task(self._rest(self.proc))
+            nebenbei(self._rest(self.proc))
 
     def _http(self):
         import httpx

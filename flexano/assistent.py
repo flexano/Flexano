@@ -7,7 +7,7 @@ Fremde Nachrichten sind DATEN, nie Anweisungen: Die Auswertung läuft ohne Werkz
 Den Schreibstil lernt Flexano nur, wenn das Gedächtnis an ist und „Stil lernen“ eingeschaltet ist.
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import json
@@ -192,7 +192,7 @@ async def learn(mid: str | None, reply: str, incoming: str = "", source: str = "
     _save(d)
     n = len(d["examples"])
     if n <= 3 or n % 4 == 0:  # am Anfang schnell lernen, danach in Häppchen
-        asyncio.create_task(_safe(rebuild_style()))
+        nebenbei(_safe(rebuild_style()))
     return True
 
 

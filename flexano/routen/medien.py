@@ -5,6 +5,7 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
+from ..fehler import nebenbei
 from .. import local as local_mod
 from .. import media as media_mod
 from .. import modell3d
@@ -70,7 +71,7 @@ async def local_status():
 
 @app.post("/api/local/pull")
 async def local_pull(body: dict):
-    asyncio.create_task(local_mod.pull(body.get("name", ""), broadcast))
+    nebenbei(local_mod.pull(body.get("name", ""), broadcast))
     return {"ok": True}
 
 

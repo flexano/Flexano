@@ -1,6 +1,6 @@
 """Fernzugriff: das Dashboard vom Handy aus benutzen – im Heimnetz oder über einen sicheren Tunnel von überall."""
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import os
@@ -206,10 +206,10 @@ async def start_tunnel() -> dict:
                 break
         if not STATE["url"]:
             raise RuntimeError("Tunnel hat keine Adresse geliefert")
-        asyncio.create_task(_drain(p))
+        nebenbei(_drain(p))
         settings.set("remote.tunnel_auto", True)  # nach einem Neustart automatisch wieder an
         store.log(f"Fernzugriff: Tunnel aktiv {STATE['url']}")
-        asyncio.create_task(_tunnel_changed())
+        nebenbei(_tunnel_changed())
     except Exception as e:
         STATE["error"] = str(e)[:200]
         await stop_tunnel()

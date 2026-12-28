@@ -3,7 +3,7 @@
 Alle Kanäle teilen sich dieselbe Logik (Freigabe, Befehle, Gespräche, Erlaubnis-Fragen per Antwort „ja/immer/nein“).
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import email
@@ -254,9 +254,9 @@ async def _discord():
                     app_id = (ev["d"].get("application") or {}).get("id") or me.get("id")
                     _st("discord", info="@" + me.get("username", ""))
                     _DISCORD.update(app_id=app_id, hdr=hdr)
-                    asyncio.create_task(_safe(_discord_menu(app_id, hdr)))
+                    nebenbei(_safe(_discord_menu(app_id, hdr)))
                 elif ev["t"] == "INTERACTION_CREATE" and ev["d"].get("type") == 2:
-                    asyncio.create_task(_safe(_discord_slash(ev["d"], hdr)))
+                    nebenbei(_safe(_discord_slash(ev["d"], hdr)))
                 elif ev["t"] == "MESSAGE_CREATE":
                     d = ev["d"]
                     if d["author"].get("bot"):
@@ -290,7 +290,7 @@ async def _discord():
 
                     async def reply_voice(ogg, _cid=cid):
                         await providers.http().post(f"{DISCORD_API}/channels/{_cid}/messages", headers=hdr, files={"files[0]": ("antwort.ogg", ogg, "audio/ogg")})
-                    asyncio.create_task(_safe(handle("discord", cid, d["author"]["id"], d["author"].get("username", ""), text, reply, images or None,
+                    nebenbei(_safe(handle("discord", cid, d["author"]["id"], d["author"].get("username", ""), text, reply, images or None,
                                                      audio=audio, reply_voice=reply_voice)))
         finally:
             hb.cancel()
@@ -392,7 +392,7 @@ async def _slack():
                     for c in _chunks(m, 3500):
                         await providers.http().post("https://slack.com/api/chat.postMessage", headers={"Authorization": f"Bearer {bot}"},
                                                     json={"channel": _c, "text": c})
-                asyncio.create_task(_safe(handle("slack", ch_id, ev.get("user", ""), ev.get("user", ""), text, reply)))
+                nebenbei(_safe(handle("slack", ch_id, ev.get("user", ""), ev.get("user", ""), text, reply)))
 
 
 async def _slack_send(chat, text):
@@ -450,7 +450,7 @@ async def _matrix():
                     up = (await http.post(f"{hs}/_matrix/media/v3/upload?filename=antwort.ogg", headers={**h, "Content-Type": "audio/ogg"}, content=ogg)).json()
                     await http.put(f"{hs}/_matrix/client/v3/rooms/{_room}/send/m.room.message/fp{int(time.time() * 1000)}", headers=h,
                                    json={"msgtype": "m.audio", "body": "antwort.ogg", "url": up["content_uri"], "info": {"mimetype": "audio/ogg", "size": len(ogg)}})
-                asyncio.create_task(_safe(handle("matrix", room, ev["sender"], ev["sender"], body, reply, audio=audio, reply_voice=reply_voice)))
+                nebenbei(_safe(handle("matrix", room, ev["sender"], ev["sender"], body, reply, audio=audio, reply_voice=reply_voice)))
 
 
 async def _matrix_send(chat, text):
@@ -573,7 +573,7 @@ async def _email():
                 subj = _m["subject"] if _m["subject"].lower().startswith("re:") else "Re: " + _m["subject"]
                 await loop.run_in_executor(None, _smtp_send, _m["from"], subj, text, _m["id"])
             body = (f"Betreff: {m['subject']}\n\n" if m["subject"] else "") + m["text"]
-            asyncio.create_task(_safe(handle("email", m["from"], m["from"], m["from"], body, reply)))
+            nebenbei(_safe(handle("email", m["from"], m["from"], m["from"], body, reply)))
         await asyncio.sleep(max(20, int(conf("email").get("interval", 60))))
 
 
@@ -617,7 +617,7 @@ async def _ntfy():
 
             async def reply(m):
                 await _ntfy_send(None, m)
-            asyncio.create_task(_safe(handle("ntfy", c["topic"], "ntfy", "Handy", ev.get("message", ""), reply)))
+            nebenbei(_safe(handle("ntfy", c["topic"], "ntfy", "Handy", ev.get("message", ""), reply)))
 
 
 async def _ntfy_send(chat, text):
@@ -658,7 +658,7 @@ async def _signal():
                 import base64
                 await providers.http().post(f"{api}/v2/send", json={"message": "", "number": num, "recipients": [_to],
                                             "base64_attachments": ["data:audio/ogg;filename=antwort.ogg;base64," + base64.b64encode(ogg).decode()]})
-            asyncio.create_task(_safe(handle("signal", src, src, env.get("sourceName") or src, dm.get("message") or "", reply, audio=audio, reply_voice=reply_voice)))
+            nebenbei(_safe(handle("signal", src, src, env.get("sourceName") or src, dm.get("message") or "", reply, audio=audio, reply_voice=reply_voice)))
         await asyncio.sleep(3)
 
 

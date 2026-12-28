@@ -6,7 +6,7 @@ Der Agent liest Seiten als nummerierte Liste von Bedienelementen und klickt/tipp
 eingreifen (z. B. zum Einloggen).
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import base64
@@ -275,7 +275,7 @@ async def act(a: dict, ctx=None) -> str:
         try:
             return await _act(a, ctx)
         finally:
-            asyncio.create_task(_push())
+            nebenbei(_push())
 
 
 async def _act(a: dict, ctx) -> str:

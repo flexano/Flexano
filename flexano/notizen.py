@@ -8,6 +8,7 @@ import time
 import uuid
 from datetime import datetime
 
+from .fehler import nebenbei
 from . import store
 from .config import DATA
 from .tools import S, tool
@@ -197,7 +198,6 @@ def schedule_of(z: dict) -> str:
 
 async def plan_job(data: dict, broadcast=None) -> dict:
     """Aufbereiteten Auftrag speichern (Zeitplan) oder sofort starten."""
-    import asyncio
     from . import scheduler
     sched = schedule_of(data.get("zeit") or {})
     job = {"name": str(data.get("titel") or "Auftrag")[:80], "prompt": str(data.get("auftrag") or "").strip(),
@@ -206,7 +206,7 @@ async def plan_job(data: dict, broadcast=None) -> dict:
         raise ValueError("Der Auftrag ist leer")
     if not sched:
         job["id"] = "sofort-" + uuid.uuid4().hex[:6]
-        asyncio.create_task(scheduler.run_job(job, broadcast))
+        nebenbei(scheduler.run_job(job, broadcast))
         store.log(f"Auftrag „{job['name']}“ sofort gestartet")
         return {"ok": True, "when": "jetzt"}
     nr = scheduler.next_run(sched, time.time())
