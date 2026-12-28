@@ -73,8 +73,14 @@ async def local_status():
 
 @app.post("/api/local/pull")
 async def local_pull(body: dict):
-    nebenbei(local_mod.pull(body.get("name", ""), broadcast))
-    return {"ok": True}
+    name = local_mod.name_pruefen(body.get("name", ""))
+    nebenbei(local_mod.pull(name, broadcast))
+    return {"ok": True, "name": name}
+
+
+@app.post("/api/local/stop")
+async def local_stop(body: dict):
+    return {"ok": local_mod.pull_stop(str(body.get("name") or ""))}
 
 
 @app.post("/api/local/use")

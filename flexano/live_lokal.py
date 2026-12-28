@@ -42,7 +42,7 @@ def on() -> bool:
 def here(ref: str) -> bool:
     """Rechnet dieses Modell wirklich auf diesem PC? („…:cloud“ läuft bei Ollama im Internet)"""
     from .agent import is_local_ref
-    return is_local_ref(ref) and not re.search(r"[:-]cloud$", ref)
+    return is_local_ref(ref)
 
 
 # ------------------------------------------------------------------ Freitext: suchen und eingeben

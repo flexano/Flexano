@@ -187,10 +187,10 @@ LOCAL_PROVIDERS = {"ollama", "lmstudio", "llamacpp", "localai", "vllm", "jan", "
 
 
 def is_local(ref: str) -> bool:
-    """Läuft das Modell auf diesem PC?"""
+    """Läuft das Modell auf diesem PC? („ollama:…-cloud“ läuft bei Ollama im Internet)"""
     p = ref.split(":", 1)[0]
     if p in LOCAL_PROVIDERS:
-        return True
+        return not re.search(r"[:-]cloud$", ref)
     url = (settings.providers().get(p, {}) or {}).get("base_url", "")
     return any(h in url for h in ("://localhost", "://127.0.0.1", "://0.0.0.0", "://[::1]"))
 
@@ -255,6 +255,20 @@ GRENZEN_FILE = DATA / "modell-grenzen.json"
 _GRENZE_VORGABE = {"groq": 8000}  # Gratis-Zugang: so viele Tokens pro Minute, also auch höchstens so viel auf einmal
 STAND: dict[str, dict] = {}       # Modell → {"max": Tokens je Anfrage, "fenster": gilt das für Frage + Antwort?, "tag": …, "tag_rest": …, "tag_bis": …, "min_rest": …, "min_bis": …}
 _stand_da = False
+_LMSTUDIO: dict[str, float] = {}  # wann zuletzt gefragt wurde, mit wie viel Platz das Modell geladen ist
+
+
+async def vorbereiten(ref: str) -> None:
+    """Programme auf diesem PC kürzen zu lange Anfragen selbst, mittendrin und ohne etwas zu sagen. Darum vorher fragen, wie viel hineinpasst."""
+    p, _, model = mw.current(ref).partition(":")
+    if p == "ollama":
+        from . import ollama
+        await ollama.zeig(model)
+    elif p == "lmstudio" and time.time() - _LMSTUDIO.get(model, 0) > 300:  # dort lässt sich das zwischendurch umstellen
+        _LMSTUDIO[model] = time.time()
+        from . import local
+        if n := await local.lmstudio_fenster(model):
+            _grenze_merken(f"{p}:{model}", n, fenster=True)
 
 
 def _stand(ref: str) -> dict:
@@ -283,12 +297,16 @@ def _grenze_merken(ref: str, tokens: int, fenster: bool = False) -> None:
 def grenze(ref: str) -> int:
     """Wie viele Tokens passen höchstens in eine Anfrage an dieses Modell? 0 = keine bekannte Grenze."""
     ref = mw.current(ref)
+    if ref.startswith("ollama:"):
+        from . import ollama
+        return ollama.weite(ref.split(":", 1)[1])
     return int(_stand(ref).get("max") or _GRENZE_VORGABE.get(ref.split(":", 1)[0], 0))
 
 
 def fenster(ref: str) -> bool:
     """Gilt die Grenze für Frage und Antwort zusammen (Kontext-Fenster des Modells) statt pro Minute?"""
-    return bool(_stand(mw.current(ref)).get("fenster"))
+    ref = mw.current(ref)
+    return ref.startswith("ollama:") or bool(_stand(ref).get("fenster"))
 
 
 def _kopfzeilen(ref: str, h) -> None:
@@ -951,6 +969,9 @@ async def _chat_once(ref: str, messages: list, tools: list | None = None, temper
         try:
             if c["kind"] == "anthropic":
                 rep = await _anthropic_chat(c, model, messages, tools, max_tokens, on_text, nur_text)
+            elif pname == "ollama":
+                from . import ollama
+                rep = await ollama.chat(c, model, messages, None if nur_text else tools, temperature, max_tokens, on_text)
             else:
                 rep = await _openai_chat(c, model, messages, None if nur_text else tools, temperature, max_tokens, on_text, patience)
         except ProviderError as e:

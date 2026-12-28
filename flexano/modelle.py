@@ -84,8 +84,12 @@ def roles(level: int, profile: dict | None = None) -> dict:
     checker = _with_fallback(_usable(settings.get("models.free_checker"))) or free
     prem = _usable(settings.get("models.premium"))
     note = ""
+    lokal = [m for m in _usable(settings.get("models.local") or []) if is_local_ref(m)]
+    if not free:  # sonst nichts eingerichtet: Dann arbeitet, was auf diesem PC läuft
+        free = lokal
+        fast, checker = fast or free, checker or free
     if settings.get("models.local_only"):
-        free = [m for m in free if is_local_ref(m)] or [m for m in _usable(settings.get("models.local") or []) if is_local_ref(m)]
+        free = [m for m in free if is_local_ref(m)] or lokal
         fast = [m for m in fast if is_local_ref(m)] or free
         checker = [m for m in checker if is_local_ref(m)] or free
         prem = []
@@ -247,6 +251,7 @@ async def _frage(ref: str, messages: list, tools: list, namen: set, zeige, patie
     als_text = bool(tools) and not nur_text and (settings.get("boost.tool_mode", "auto") == "json" or ref in NO_NATIVE_TOOLS)
     temp = settings.get("models.temperature_free", 0.3) if _is_free_ref(ref) else None
     hoechstens, kleiner, effort = 0, 0, None
+    await providers.vorbereiten(ref)
     try:
         for _ in range(4):
             grenze = providers.grenze(ref)

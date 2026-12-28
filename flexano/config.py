@@ -176,7 +176,7 @@ DEFAULTS: dict = {
     # 2 = Premium plant, Gratis arbeitet, 3 = nur Premium
     "regler": {"level": 0},
     "models": {
-        "fallback_mode": "beides", "fallback_cost": "nur_gratis", "local_only": False, "vision_mode": "automatisch", "local": [],
+        "fallback_mode": "beides", "fallback_cost": "nur_gratis", "local_only": False, "vision_mode": "automatisch", "local": [], "local_ctx": 0,
         # Jede Rolle ist eine Liste: das erste Modell zuerst, die anderen als Ersatz
         # (z. B. wenn ein Gratis-Modell gerade am Limit ist).
         "free_main": ["nvidia:nvidia/nemotron-3-ultra-550b-a55b", "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -317,6 +317,7 @@ SCHEMA = {
     "models.temperature_free": ("Kreativität Standard-Modelle", "0 = genau, 1 = kreativ", "number", None),
     "models.anthropic_effort": ("Claude-Denktiefe", "", "select", ["low", "medium", "high", "xhigh", "max"]),
     "models.request_timeout": ("Zeitlimit pro Anfrage (Sek.)", "", "number", None),
+    "models.local_ctx": ("Gesprächslänge für Ollama (Tokens)", "Wie viel ein lokales Modell auf einmal im Blick hat. 0 = passend zu deinem PC (4096 bis 32768). Mehr braucht mehr Arbeitsspeicher und dauert länger.", "number", None),
     "models.speech_to_text": ("Bevorzugte Spracherkennung", "Wird zuerst probiert (z. B. groq:whisper-large-v3-turbo). Leer oder „auto“ = Flexano wählt selbst aus allen eingerichteten Anbietern; fällt einer aus, springt der nächste ein.", "text", None),
     "boost.enabled": ("Schlau-Booster an", "Schwache Modelle arbeiten in kleinen, geprüften Schritten.", "bool", None),
     "boost.triage": ("Einfache Fragen direkt beantworten", "Spart Zeit bei Smalltalk.", "bool", None),
@@ -357,8 +358,8 @@ SCHEMA = {
 }
 
 SCHEMA.update({
-    "voice.tts": ("Stimme (Sprachausgabe)", "browser = lokal im Browser · edge = Microsoft-Edge-Stimmen (inoffiziell, nur für privat, auf eigenes Risiko) · gemini = Google-Stimmen · openai = kostet wenig · piper = komplett offline.", "select", ["edge", "gemini", "browser", "openai", "piper"]),
-    "voice.stt": ("Spracherkennung", "cloud = schnell über Groq/OpenAI-Whisper · lokal = faster-whisper auf deinem PC (offline, privat).", "select", ["cloud", "lokal"]),
+    "voice.tts": ("Stimme (Sprachausgabe)", "browser = im Browser, sofort · piper = auf diesem PC, ohne Internet · gemini, mistral, elevenlabs, deepgram, openai = natürliche Stimmen im Internet (brauchen einen Key; OpenAI nur noch bis 5. Januar 2027) · edge = Microsoft Edge (inoffiziell, nur für privat, auf eigenes Risiko).", "select", ["browser", "piper", "gemini", "mistral", "elevenlabs", "deepgram", "openai", "edge"]),
+    "voice.stt": ("Spracherkennung", "cloud = im Internet, schnell (z. B. Groq Whisper) · lokal = auf deinem PC, nichts geht ins Internet.", "select", ["cloud", "lokal"]),
     "voice.barge_check": ("Beim Dazwischenreden", "„Sofort“: Flexano verstummt sofort, sobald du redest. „Erst prüfen“: Flexano spricht leiser weiter und prüft in ca. 1 Sekunde, ob du ihn meinst – redest du mit jemand anderem, macht es einfach weiter. Mit Weckwort oder „Stopp“ reagiert es immer sofort.", "select", ["sofort", "pruefen"]),
     "appearance.theme": ("Hell oder dunkel", "Wie der PC = folgt der Einstellung deines Computers · Nach Uhrzeit = dunkel in der eingestellten Zeit · Nach Sonne = dunkel nach Sonnenuntergang an deinem Ort · oder fest hell/dunkel.", "select", ["auto", "zeit", "sonne", "light", "dark"]),
     "appearance.dark_from": ("Dunkel ab (Uhrzeit)", "Für „Nach Uhrzeit“, z. B. 19:00.", "text", None),
