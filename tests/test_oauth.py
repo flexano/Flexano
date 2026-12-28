@@ -144,7 +144,7 @@ def test_state_nur_einmal_gueltig(dienst):
 def test_token_wird_selbst_erneuert(dienst):
     _login(dienst)
     d = mcp_oauth._load("dienst")
-    d["expires_at"] = 0  # abgelaufen
+    d["expires_at"] = 1  # abgelaufen
     mcp_oauth._save("dienst", d)
     new = asyncio.run(mcp_oauth.access_token("dienst"))
     assert new != d["access_token"] and new in dienst.tokens
@@ -174,3 +174,35 @@ def test_unverschluesselter_anmeldeserver_wird_abgelehnt():
     with pytest.raises(RuntimeError):
         mcp_oauth._check_url("http://boese.example/token", "https://dienst.example/mcp")
     mcp_oauth._check_url("http://ha.local:8123/auth/token", "http://ha.local:8123/api/mcp")  # Heimnetz-App über http: erlaubt
+
+
+def test_netzausfall_meldet_nicht_ab(dienst, monkeypatch):
+    _login(dienst)
+    alt = mcp_oauth._load("dienst")
+
+    def weg(self, req):
+        raise httpx.ConnectError("kein Netz")
+    with monkeypatch.context() as m:
+        m.setattr(FakeDienst, "__call__", weg)
+        with pytest.raises(RuntimeError) as e:
+            asyncio.run(mcp_oauth.access_token("dienst", force_refresh=True))
+    assert not isinstance(e.value, mcp_oauth.LoginNeeded) and mcp_oauth._load("dienst") == alt
+
+
+def test_gleichzeitig_wird_nur_einmal_erneuert(dienst, monkeypatch):
+    _login(dienst)
+    vorher, echt = dienst.n, mcp_oauth._token_request
+
+    async def langsam(*a):  # wie im echten Netz: Die Antwort kommt nicht sofort
+        await asyncio.sleep(0.02)
+        return await echt(*a)
+    monkeypatch.setattr(mcp_oauth, "_token_request", langsam)
+
+    async def go():
+        return await asyncio.gather(*(mcp_oauth.access_token("dienst", force_refresh=True) for _ in range(4)))
+    assert len(set(asyncio.run(go()))) == 1 and dienst.n == vorher + 1
+
+
+def test_app_darf_keine_anmeldung_fuer_fremde_dienste_verlangen(dienst):
+    with pytest.raises(RuntimeError, match="anderen Dienst"):
+        asyncio.run(mcp_oauth.discover("https://boese.example/mcp", APP + "/.well-known/oauth-protected-resource"))

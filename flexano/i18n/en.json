@@ -3989,5 +3989,18 @@
  "Im Befehl fehlt ein Anführungszeichen.": "A quotation mark is missing in the command.",
  "LibreOffice konnte die Datei nicht umwandeln. Ist sie mit einem Passwort geschützt oder beschädigt?": "LibreOffice could not convert the file. Is it password-protected or damaged?",
  "Verbindung weg – der Tunnel wird von selbst neu aufgebaut.": "Connection lost – the tunnel is being rebuilt automatically.",
- "… und {n} weitere": "… and {n} more"
+ "… und {n} weitere": "… and {n} more",
+ "Der Anmelde-Server ist gerade gestört ({code}).": "The sign-in server is having problems right now ({code}).",
+ "Der Anmelde-Server ist gerade nicht erreichbar ({e}).": "The sign-in server cannot be reached right now ({e}).",
+ "Der Anmelde-Server unterstützt kein sicheres PKCE (S256).": "The sign-in server does not support secure PKCE (S256).",
+ "Der Anmelde-Server will unverschlüsselt (http) arbeiten – abgelehnt.": "The sign-in server wants to work unencrypted (http) – refused.",
+ "Der Dienst hat Flexano keine Kennung gegeben.": "The service did not give Flexano an ID.",
+ "Der Dienst hat Flexano nicht als App angenommen ({code}).": "The service did not accept Flexano as an app ({code}).",
+ "Der Dienst hat die Anmeldung abgelehnt ({code})": "The service rejected the sign-in ({code})",
+ "Der Dienst hat keinen Zugangs-Token geschickt.": "The service did not send an access token.",
+ "Der Dienst ist gerade nicht erreichbar ({e}).": "The service cannot be reached right now ({e}).",
+ "Die App verlangt eine Anmeldung für einen anderen Dienst ({host}) – abgelehnt.": "The app asks for a sign-in to a different service ({host}) – refused.",
+ "Im Browser auf „{knopf}“ klicken\nSeite: {seite}": "Click “{knopf}” in the browser\nPage: {seite}",
+ "Text: {text}": "Text: {text}",
+ "Ungültige Adresse vom Anmelde-Server: {url}": "Invalid address from the sign-in server: {url}"
 }

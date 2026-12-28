@@ -14,9 +14,11 @@ import re
 import shutil
 import time
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from .config import DATA, settings
-from . import store
+from .i18n import t as _t
+from . import schutz, store
 
 PROFILE = DATA / "browser-profile"
 CANDIDATES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge", "microsoft-edge-stable"]
@@ -55,6 +57,45 @@ SNAP_JS = r"""() => {
   }
   return out;
 }"""
+
+
+# Was löst Enter in diesem Feld aus? Die Beschriftung des Absende-Knopfs, bei Nachrichtenfeldern „absenden“, bei Suchfeldern nichts.
+ENTER_JS = r"""el => {
+  if (!el || !el.closest) return '';
+  const f = el.closest('form'), k = f && f.querySelector('button[type=submit],input[type=submit],button:not([type])');
+  if (el.type === 'search' || el.getAttribute('role') === 'searchbox' || (f && f.getAttribute('role') === 'search') || /^(q|query|s|search|suche)$/i.test(el.name || '')) return '';
+  return (k && (k.innerText || k.value || k.getAttribute('aria-label'))) || (el.tagName === 'TEXTAREA' || el.isContentEditable ? 'absenden' : '');
+}"""
+
+
+def _gesperrt(url: str) -> str:
+    """Warum die KI diese Seite nicht benutzen darf ("" = sie darf)."""
+    if url in ("", "about:blank"):
+        return ""
+    teile = urlsplit(url)
+    if teile.scheme == "file":
+        p = Path(unquote(teile.path)).resolve()
+        return "Diese Datei ist geschützt." if p == DATA.resolve() or schutz.private_path(p) else ""
+    if teile.scheme not in ("http", "https"):
+        return "Solche Adressen öffne ich nicht – nur Webseiten."
+    return "Das ist Flexano selbst. Einstellungen und Rückfragen dort gehören dem Nutzer." if schutz.own_address(url) else ""
+
+
+async def _darf(p, label: str, a: dict, ctx) -> str:
+    """Vor Kaufen, Senden, Löschen & Co. fragen → "" (los) oder warum nicht."""
+    if not settings.get("browser.confirm_words", True) or not RISKY.search(label or ""):
+        return ""
+    mode = settings.get("tools.approval", "ask")
+    if mode == "deny":
+        return "Abgelehnt: solche Klicks sind in den Einstellungen verboten."
+    if mode != "ask" or "browser" in (settings.get("tools.always_tools") or []):
+        return ""
+    if not getattr(ctx, "approve", None):
+        return "Dafür ist eine Erlaubnis nötig, hier kann aber niemand gefragt werden."
+    frage = _t("Im Browser auf „{knopf}“ klicken\nSeite: {seite}", knopf=schutz.sichtbar(label.strip(), 200), seite=schutz.sichtbar(p.url, 500))
+    if a.get("text") and not a.get("_from_vault"):
+        frage += "\n" + _t("Text: {text}", text=schutz.sichtbar(a["text"]))
+    return "" if await ctx.approve("browser", frage, a) else "Der Nutzer hat diesen Klick NICHT erlaubt."
 
 
 class _B:
@@ -237,6 +278,9 @@ async def _settle(p):
 
 
 async def snapshot(p, query: str = "") -> str:
+    if grund := await asyncio.to_thread(_gesperrt, p.url):  # auch über einen Link oder eine Weiterleitung dorthin
+        await p.goto("about:blank")
+        return grund
     try:
         els = await p.evaluate(SNAP_JS)
     except Exception as e:
@@ -285,8 +329,10 @@ async def _act(a: dict, ctx) -> str:
         url = (a.get("url") or "").strip()
         if not url:
             return "url fehlt."
-        if not re.match(r"^[a-z]+:", url):
-            url = "https://" + url
+        if not re.match(r"^[a-z][a-z-]*:(?!\d)", url, re.I):  # „localhost:3000“ ist ein Rechner, keine Art von Adresse
+            url = ("http://" if re.match(r"(?:localhost|127\.|\[::1\])", url) else "https://") + url
+        if grund := await asyncio.to_thread(_gesperrt, url):
+            return grund
         if a.get("new_tab"):
             p = await B.ctx.new_page()
             B.cur = len(_pages()) - 1
@@ -298,6 +344,8 @@ async def _act(a: dict, ctx) -> str:
                 return f"Konnte {url} nicht öffnen: {str(e)[:200]}"
         await _settle(p)
         return await snapshot(p)
+    if action not in ("tabs", "tab", "close_tab", "close") and (grund := await asyncio.to_thread(_gesperrt, p.url)):
+        return grund
     if action == "snapshot":
         return await snapshot(p)
     if action == "find":
@@ -309,13 +357,8 @@ async def _act(a: dict, ctx) -> str:
     if action == "click":
         el = await _el(p, a.get("ref"))
         label = ((await el.inner_text(timeout=2000)) if await el.count() else "") or (await el.get_attribute("value") or "") or (await el.get_attribute("aria-label") or "")
-        if settings.get("browser.confirm_words", True) and RISKY.search(label or "") and ctx and ctx.approve:
-            mode = settings.get("tools.approval", "ask")
-            if mode == "deny":
-                return "Abgelehnt: solche Klicks sind in den Einstellungen verboten."
-            if mode == "ask" and "browser" not in (settings.get("tools.always_tools") or []):
-                if not await ctx.approve("browser", f"Im Browser auf „{label.strip()[:80]}“ klicken\nSeite: {p.url}", a):
-                    return "Der Nutzer hat diesen Klick NICHT erlaubt."
+        if nein := await _darf(p, label, a, ctx):
+            return nein
         _note(f"klickt [{a.get('ref')}] {label.strip()[:60]}")
         await el.scroll_into_view_if_needed(timeout=5000)
         await el.click(timeout=8000)
@@ -334,6 +377,8 @@ async def _act(a: dict, ctx) -> str:
             await el.click(timeout=5000)
             await p.keyboard.type(text, delay=15)
         if a.get("enter"):
+            if nein := await _darf(p, await el.evaluate(ENTER_JS), a, ctx):
+                return nein + " Der Text steht im Feld, abgeschickt ist nichts."
             await el.press("Enter")
             await _settle(p)
         return await snapshot(p)
@@ -346,6 +391,9 @@ async def _act(a: dict, ctx) -> str:
             await el.select_option(val, timeout=5000)
         return await snapshot(p)
     if action == "press":
+        if "enter" in str(a.get("key") or "Enter").lower():
+            if nein := await _darf(p, await p.evaluate("(" + ENTER_JS + ")(document.activeElement)"), a, ctx):
+                return nein
         await p.keyboard.press(a.get("key") or "Enter")
         await _settle(p)
         return await snapshot(p)
