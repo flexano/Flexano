@@ -41,8 +41,8 @@ Alles, was im Dashboard geht, geht auch im Terminal. Deutsche Namen funktioniere
 
 | Befehl | Was er macht |
 |---|---|
-| `flexano chat` | Im Terminal chatten (`/neu`, `/regler 0-3`, `/exit`) |
-| `flexano ask "Frage"` (`frag`) | Eine Frage stellen, nur die Antwort ausgeben – gut für Skripte |
+| `flexano chat` | Im Terminal chatten: Antworten erscheinen beim Schreiben, Rückfragen beantwortest du direkt dort. `/hilfe` zeigt alle Befehle (`/neu`, `/gespraeche`, `/weiter 3`, `/datei PFAD`, `/staerke`, `/regler 0-3`, `/exit`), Strg+C stoppt nur die laufende Antwort |
+| `flexano ask "Frage"` (`frag`) | Eine Frage stellen, nur die Antwort ausgeben – gut für Skripte. `-d DATEI` schickt eine Datei mit, `cat brief.txt \| flexano ask "Fasse das zusammen"` den Text eines anderen Befehls |
 
 ## Wartung
 
@@ -55,7 +55,9 @@ Alles, was im Dashboard geht, geht auch im Terminal. Deutsche Namen funktioniere
 | `flexano update zurück` | Letztes Update rückgängig machen |
 | `flexano update kanal stabil\|neueste` | Nur fertige Versionen oder jede Änderung |
 | `flexano update repo NAME/Flexano` | GitHub-Repository einstellen (sonst aus der Git-Adresse) |
-| `flexano backup [ORDNER]` (`sicherung`) | Sicherung von Programm und Daten: eigener Ordner mit Backup und passender Anleitung (ohne API-Keys und Tresor), Standard: ~/Flexano-Backups |
+| `flexano backup [ORDNER]` (`sicherung`) | Sicherung von Programm und Daten: eigener Ordner mit beidem und einer Anleitung (ohne API-Keys, Tresor und Passwort), Standard: `~/Flexano-Backups`. Mit `NAME.zip` nur die Daten |
+| `flexano backup zurück DATEI` | Eine Sicherung einspielen. Der jetzige Stand wird vorher gesichert, danach startet Flexano neu |
+| `flexano backup liste` | Sicherungen, die Flexano von selbst angelegt hat (einmal in der Woche, die letzten vier bleiben) |
 | `flexano version` | Version und Ordner |
 | `flexano dev …` | Entwickler-Werkzeug für Erweiterungen (siehe Dashboard → Werkstatt) |
 

@@ -294,10 +294,18 @@ async def _papierkorb(broadcast) -> None:
         await asyncio.to_thread(papierkorb.aufraeumen)
 
 
+async def _sicherung(broadcast) -> None:
+    """Einmal in der Woche (oder am Tag) eine Sicherung anlegen."""
+    if time.time() - STARTED > 300 and time.time() - _zahl("_sicherung_geprueft", 0) > 3600:
+        settings.set("_sicherung_geprueft", time.time())
+        from . import sicherung
+        await asyncio.to_thread(sicherung.automatisch)
+
+
 PUNKTE = {"Auslöser": lambda broadcast: ausloeser.pruefen(broadcast),  # erst beim Aufruf nachsehen: ausloeser.py und dieses Modul laden sich gegenseitig
           "Nachholen": automatisch.nachholen, "Volle Kontrolle": full_access_expiry, "Kalender-Erinnerung": _kalender, "Doktor": _doktor, "Mithilfe": _mithilfe,
           "Arbeitsplan": _arbeitsplan, "GitHub": _github, "Post": _post, "Briefing": _briefing, "Notion": _notion, "Schlafen": _schlafen, "Updates": _updates,
-          "Fähigkeiten-Check": _faehigkeiten, "Papierkorb": _papierkorb}
+          "Fähigkeiten-Check": _faehigkeiten, "Papierkorb": _papierkorb, "Sicherung": _sicherung}
 _LAEUFT: dict[str, asyncio.Task] = {}
 
 

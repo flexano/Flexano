@@ -50,7 +50,7 @@ function toast(text, ms = 4500, tap = null, knopf = "") {
 }
 // Löschen: erst fragen, dann in den Papierkorb – die Meldung bietet gleich „Rückgängig“ an. danach() lädt die Liste neu
 async function wegDamit(frage, adresse, danach) {
-  if (!await fxConfirm(frage + "\n\n" + t("Es liegt danach noch 30 Tage im Papierkorb (Seite „Rückgängig“)."), { danger: true, ok: t("Löschen") })) return false;
+  if (!await fxConfirm(frage + "\n\n" + t("Es liegt danach noch 30 Tage im Papierkorb (Seite „Sicherung & Papierkorb“)."), { danger: true, ok: t("Löschen") })) return false;
   const r = await api("DELETE", adresse); await danach();
   if (r.papierkorb) toast(t("In den Papierkorb gelegt"), 8000, async () => { await api("POST", `/api/papierkorb/${r.papierkorb}/zurueck`); await danach(); toast(t("Wieder da")); }, t("Rückgängig"));
   else toast(t("Gelöscht"));
@@ -109,7 +109,7 @@ const PAGES = {
   models: ["🔑", t("Modelle & Keys"), () => renderModels()], scout: ["🔭", t("Modell-Scout"), loadScout], agents: ["👥", t("Team"), loadTeam], apps: ["📦", t("Apps"), loadApps], browser: ["🌐", t("Browser"), loadBrowser], show: ["🖼️", t("Anzeige"), loadShow],
   skills: ["📚", t("Skills"), loadSkills], plugins: ["🛠", t("Werkstatt"), loadPlugins], ext: ["🧩", t("Erweiterung"), () => {}], tools: ["🔌", t("Werkzeuge"), renderTools],
   memory: ["🧠", t("Gedächtnis"), loadMemory], knowledge: ["📂", t("Wissensbasis"), loadKnowledge], auto: ["⚡", t("Automatik & Mithilfe"), loadAuto],
-  todos: ["✅", t("Aufgaben"), loadTodos], plan: ["📋", t("Plan & Regeln"), loadPlan], github: ["🐙", t("GitHub"), loadGithub], werkstatt3d: ["🧊", t("3D-Werkstatt"), loadM3d], tv: ["📺", t("Fernseher"), loadTv], notizen: ["🗒️", t("Notizen"), loadNotes], projekte: ["🚀", t("Projekte"), loadProjekte], channels: ["📡", t("Kanäle"), renderChannels], doctor: ["🩺", t("Doktor"), loadDoctor], migrate: ["🔄", t("Umzug & Sync"), loadMigrate], undo: ["↩️", t("Rückgängig"), loadUndo],
+  todos: ["✅", t("Aufgaben"), loadTodos], plan: ["📋", t("Plan & Regeln"), loadPlan], github: ["🐙", t("GitHub"), loadGithub], werkstatt3d: ["🧊", t("3D-Werkstatt"), loadM3d], tv: ["📺", t("Fernseher"), loadTv], notizen: ["🗒️", t("Notizen"), loadNotes], projekte: ["🚀", t("Projekte"), loadProjekte], channels: ["📡", t("Kanäle"), renderChannels], doctor: ["🩺", t("Doktor"), loadDoctor], migrate: ["🔄", t("Umzug & Sync"), loadMigrate], undo: ["↩️", t("Sicherung & Papierkorb"), loadUndo],
   stats: ["📊", t("Nutzung & Kosten"), loadStats], update: ["⬆️", t("Updates"), () => loadUpdate()], hilfe: ["❓", t("Hilfe"), () => { loadHelp(); setTimeout(() => $("helpQ")?.focus(), 100); }], setup: ["🧭", t("Einrichtung"), () => wizStep(WIZ.step || 0)], faehig: ["✅", t("Fähigkeiten-Check"), loadCaps], push: ["🔔", t("Benachrichtigungen"), loadPush], settings: ["⚙️", t("Alle Einstellungen"), renderAll],
   calendar: ["📅", t("Kalender"), loadCalendar], assistent: ["💼", t("Persönlicher Assistent"), loadAssistent], vault: ["🔐", t("Tresor"), loadVault], look: ["🎨", t("Aussehen"), loadLook],
   voice: ["🎤", t("Sprechen"), loadVoice], hub: ["⚙️", t("Einstellungen"), loadHub], extras: ["🧩", t("Extra-Funktionen"), loadExtras], live: ["⚡", t("Live-Steuerung"), loadLive], gallery: ["🖼️", t("Galerie & Medien"), loadMediaGallery], local: ["💻", t("Lokale KI"), loadLocal], access: ["🛡", t("Zugriff & Rechte"), loadAccess], handy: ["📱", t("Handy-App"), loadHandy], remote: ["📱", t("Fernzugriff"), loadRemote],
@@ -125,7 +125,7 @@ const HUB_MID = [["extras", t("Extra-Funktionen"), t("3D, Musik & Videos, Fernse
 const HUB_COMMON = [...HUB_TOP, ...HUB_MID];
 const HUB_ADV = [["hilfe", t("Hilfe"), t("Erklärungen, Befehle und Tipps zu allem")], ["local", t("Lokale KI"), t("Ollama & Co., offline arbeiten")], ["scout", t("Modell-Scout"), t("Neue Modelle finden und testen")], ["skills", t("Skills"), t("Gelernte Anleitungen ansehen & bearbeiten")],
   ["plugins", t("Werkstatt"), t("Eigene Werkzeuge & Erweiterungen bauen")], ["tools", t("Werkzeuge"), t("Eingebaute Werkzeuge an/aus, Websuche")], ["remote", t("Fernzugriff"), t("Vom Handy aus benutzen")],
-  ["doctor", t("Doktor"), t("Prüfen & selbst reparieren")], ["migrate", t("Umzug & Sync"), t("Hermes / OpenClaw übernehmen")], ["undo", t("Rückgängig"), t("Änderungen an Dateien zurücknehmen")],
+  ["doctor", t("Doktor"), t("Prüfen & selbst reparieren")], ["migrate", t("Umzug & Sync"), t("Hermes / OpenClaw übernehmen")], ["undo", t("Sicherung & Papierkorb"), t("Sichern, Gelöschtes und frühere Stände zurückholen")],
   ["settings", t("Alle Einstellungen (Experten)"), t("Jede Einstellung als Liste und als JSON")]];
 // Extra-Funktionen (extras.py): erscheinen erst im Menü, wenn sie eingeschaltet sind. „true“ = auch die Seite geht erst dann auf
 const EXTRAS = [["projekte", t("Webseiten, Spiele und kleine Programme bauen lassen"), true], ["gallery", t("Musik und Videos erstellen, eigene Medien bearbeiten"), true],
@@ -300,7 +300,7 @@ async function refresh() { S = await api("GET", "/api/state"); applyExtras(); }
 const ACTIONS = [
   ["💬", t("Neues Gespräch"), () => { show("chat"); newChat(); }], ["🕶", t("Inkognito-Chat an/aus"), () => { show("chat"); toggleIncog(); }],
   ["🌙", t("Jetzt schlafen (Gedächtnis aufräumen)"), runNight], ["📦", t("Apps verbinden"), () => show("apps")], ["🩺", t("Doktor: prüfen & reparieren"), () => { show("doctor"); runDoctor(false); }], ["🩺", t("Modelle prüfen"), () => { show("scout"); runHealth(); }],
-  ["🔎", t("Neue Modelle suchen"), () => { show("scout"); discover(); }], ["💾", t("Backup herunterladen"), () => (location.href = "/api/backup")],
+  ["🔎", t("Neue Modelle suchen"), () => { show("scout"); discover(); }], ["💾", t("Sicherung anlegen oder einspielen"), () => show("undo")],
   ["🌓", t("Hell/Dunkel wechseln"), toggleTheme], ["⚖️", t("Regler auf 0 (Standard)"), () => setLevel(0)], ["⚖️", t("Regler auf 3 (nur Premium)"), () => setLevel(3)],
 ];
 let PAL = [], PALSEL = 0;

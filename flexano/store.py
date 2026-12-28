@@ -518,7 +518,7 @@ def skill_weg(name: str) -> str | None:
 
 
 def skill_delete(name: str) -> str:
-    return "Skill nicht gefunden." if skill_weg(name) is None else "Skill gelöscht (liegt noch 30 Tage im Papierkorb, Seite „Rückgängig“)."
+    return "Skill nicht gefunden." if skill_weg(name) is None else "Skill gelöscht (liegt noch 30 Tage im Papierkorb, Seite „Sicherung & Papierkorb“)."
 
 
 def skill_toggle(name: str, enabled: bool):

@@ -436,7 +436,39 @@ async function explainDoctor(btn) {
 }
 
 // ================================================================ RÜCKGÄNGIG
+async function siListe() {
+  const r = await api("GET", "/api/sicherungen");
+  $("siListe").innerHTML = r.items.map((e) => `<div class="row between fest zeile">
+    <div style="min-width:0;flex:1"><b>${fmtTime(e.ts)}</b><div class="small muted">${e.automatisch ? t("von selbst angelegt") : e.name.startsWith("vor-") ? t("Stand vor dem letzten Einspielen") : t("von dir angelegt")} · ${fmtSize(e.groesse)}</div></div>
+    <div class="row fest" style="gap:4px"><button class="btn sm" onclick="siEinspielen(${js(e.name)})">↩ ${t("Einspielen")}</button>
+      <button class="btn sm" title="${t("Herunterladen")}" onclick="location.href='/api/sicherungen/'+encodeURIComponent(${js(e.name)})">${ic("download", "ic sm")}</button>
+      <button class="btn sm bad" title="${t("Löschen")}" onclick="siWeg(${js(e.name)})">✕</button></div></div>`).join("")
+    || `<div class="muted small" style="padding:8px 6px 2px">${t("Noch keine Sicherung auf diesem PC.")}</div>`;
+}
+async function siJetzt(btn) {
+  btn.disabled = true;
+  try { const r = await api("POST", "/api/sicherungen"); toast("💾 " + t("Gesichert: {n} Dateien, {groesse}", { n: r.dateien, groesse: fmtSize(r.groesse) }) + (r.ausgelassen.length ? " · " + t("{n} ausgelassen", { n: r.ausgelassen.length }) : ""), 6000); await siListe(); }
+  finally { btn.disabled = false; }
+}
+async function siWeg(name) { if (!await fxConfirm(t("Diese Sicherung löschen? Das lässt sich nicht rückgängig machen."), { danger: true, ok: t("Löschen") })) return; await api("DELETE", "/api/sicherungen/" + encodeURIComponent(name)); siListe(); }
+async function siHoch(f) {
+  if (!f) return; toast(t("Lese „{name}“ …", { name: f.name })); const fd = new FormData(); fd.append("file", f);
+  const r = await api("POST", "/api/sicherungen/hochladen", fd);
+  if (!await siEinspielen(r.name, r)) await api("DELETE", "/api/sicherungen/" + encodeURIComponent(r.name));
+}
+// Zeigt erst, was drin ist. Der jetzige Stand wird vorher gesichert, danach startet Flexano neu
+async function siEinspielen(name, r) {
+  r = r || await api("GET", `/api/sicherungen/${encodeURIComponent(name)}/inhalt`);
+  const z = r.zahlen, zeilen = [[z.gespraeche, t("Gespräche")], [z.notizen, t("Notizen")], [z.termine, t("Termine")], [z.aufgaben, t("Aufgaben")], [z.zeitplaene, t("Zeitpläne")]].filter((x) => x[0] != null).map((x) => `${x[0]} ${x[1]}`).join(" · ");
+  const text = t("Sicherung vom {wann}", { wann: fmtTime(r.ts) }) + (r.rechner ? ` (${r.rechner})` : "") + (zeilen ? "\n" + zeilen : "") + "\n\n"
+    + t("Ersetzt Einstellungen, Gespräche, Kalender und Aufgaben durch diesen Stand. Der jetzige wird vorher gesichert. Flexano startet danach neu.")
+    + (r.eigene ? "" : "\n\n" + t("Sie stammt nicht von diesem PC. Zugriffsrechte, KI-Anbieter, Kanäle und verbundene Apps bleiben deshalb, wie sie hier sind, und Erweiterungen warten auf deine Freigabe."));
+  if (!await fxConfirm(text, { ok: t("Einspielen") })) return false;
+  const e = await api("POST", `/api/sicherungen/${encodeURIComponent(name)}/einspielen`);
+  toast(t("Eingespielt – Flexano startet neu …") + (e.wartet.length ? " " + t("Wartet auf Freigabe: {liste}", { liste: e.wartet.join(", ") }) : ""), 8000); waitRestart(); return true;
+}
 async function loadUndo() {
+  siListe();
   const [pk, cps] = await Promise.all([api("GET", "/api/papierkorb"), api("GET", "/api/checkpoints")]);
   $("pkListe").innerHTML = pk.items.map((e) => `<div class="row between fest zeile">
     <div style="min-width:0;flex:1"><div class="ell"><b>${esc(e.titel)}</b></div>
@@ -445,7 +477,7 @@ async function loadUndo() {
       <button class="btn sm bad" title="${t("Endgültig löschen")}" onclick="pkWeg(${js(e.id)},${js(e.titel)})">✕</button></div></div>`).join("")
     || `<div class="muted small" style="padding:10px 6px">${t("Der Papierkorb ist leer.")}</div>`;
   $("cpTable").innerHTML = `<tr><th>${t("Wann")}</th><th>${t("Datei")}</th><th>${t("Anlass")}</th><th></th></tr>` + cps.map((c) => `<tr><td class="small">${fmtTime(c.ts)}</td><td class="mono">${esc(c.path)}</td><td class="small muted">${esc(c.reason || "")}${c.existed ? "" : " " + t("(war neu)")}</td>
-    <td><button class="btn sm" onclick="restoreCp('${c.id}')">↩ ${t("Diesen Stand wiederherstellen")}</button></td></tr>`).join("") + (cps.length ? "" : `<tr><td colspan="4" class="muted">${t("Noch keine Sicherungen.")}</td></tr>`);
+    <td><button class="btn sm" onclick="restoreCp('${c.id}')">↩ ${t("Diesen Stand wiederherstellen")}</button></td></tr>`).join("") + (cps.length ? "" : `<tr><td colspan="4" class="muted">${t("Noch keine früheren Stände.")}</td></tr>`);
 }
 async function pkZurueck(id) { const r = await api("POST", `/api/papierkorb/${id}/zurueck`); toast(t("„{name}“ ist wieder da", { name: r.name })); loadUndo(); }
 async function pkWeg(id, titel) { if (!await fxConfirm(t("„{name}“ endgültig löschen? Das lässt sich nicht rückgängig machen.", { name: titel }), { danger: true, ok: t("Endgültig löschen") })) return; await api("DELETE", "/api/papierkorb/" + id); loadUndo(); }

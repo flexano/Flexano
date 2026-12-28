@@ -1,5 +1,5 @@
 """Papierkorb: Was gelöscht wird (Erweiterungen, Skills, Projekte, 3D-Modelle …), liegt hier noch 30 Tage
-und lässt sich mit einem Klick zurückholen (Seite „Rückgängig“)."""
+und lässt sich mit einem Klick zurückholen (Seite „Sicherung & Papierkorb“)."""
 from __future__ import annotations
 
 import os

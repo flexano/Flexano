@@ -15,7 +15,6 @@ import time
 
 from .config import DATA, settings
 from .i18n import t as _t
-from . import store
 
 # Empfohlene Anbieter für den Anfang (Name, warum)
 def start_providers() -> list[tuple[str, str]]:
@@ -486,57 +485,3 @@ def wizard(section: str | None = None):
     elif yes(_t("Flexano jetzt starten und das Dashboard öffnen?")):
         cmd_start(argparse.Namespace(no_browser=False))
     say(f"{D}" + _t("Wichtige Befehle: flexano status · flexano doctor · flexano hilfe") + f"{X}\n")
-
-
-# ------------------------------------------------------------------ Im Terminal chatten
-def terminal_chat():
-    from .agent import Agent, resolve_approval
-    from .tools import alle_laden
-    alle_laden()
-
-    sid = store.new_session(source="terminal")
-    print(_t("Flexano im Terminal. /neu = neues Gespräch, /regler 0-3, /exit = beenden") + "\n")
-    regler = None
-
-    async def emit(ev):
-        t = ev["type"]
-        if t == "plan":
-            print("📋 " + _t("Plan:"), *[f"  {i + 1}. {s['goal']}" for i, s in enumerate(ev["steps"])], sep="\n")
-        elif t == "tool_call":
-            print(f"  🔧 {ev['name']} {str(ev['args'])[:120]}")
-        elif t == "check" and not ev["ok"]:
-            print("  🔍 " + _t("Prüfer:") + f" {ev['problem']}")
-        elif t in ("warn", "error"):
-            print(f"  ⚠️ {ev['text']}")
-        elif t == "approval":
-            ans = await asyncio.get_running_loop().run_in_executor(None, input, f"  🔐 {ev['reason']}\n  " + _t("Erlauben? [j/N]") + " ")
-            resolve_approval(ev["id"], ans.strip().lower() in ("j", "ja", "y", "yes"))
-        elif t == "learned":
-            print("  🧠 " + _t("gelernt ({was}):", was=ev["what"]) + f" {ev['text'][:120]}")
-
-    async def loop():
-        nonlocal sid, regler
-        while True:
-            try:
-                msg = (await asyncio.get_running_loop().run_in_executor(None, input, _t("Du:") + " ")).strip()
-            except (EOFError, KeyboardInterrupt):
-                break
-            if not msg:
-                continue
-            if msg in ("/exit", "/ende", "exit"):
-                break
-            if msg == "/neu":
-                sid = store.new_session(source="terminal")
-                print(_t("Neues Gespräch.") + "\n")
-                continue
-            if msg.startswith("/regler"):
-                try:
-                    regler = int(msg.split()[1])
-                    print(f"Regler = {regler}\n")
-                except Exception:
-                    print(_t("Nutzung: /regler 0..3"))
-                continue
-            ans = await Agent(emit, source="terminal", regler=regler).run(msg, sid)
-            print(f"\nFlexano: {ans}\n")
-
-    asyncio.run(loop())

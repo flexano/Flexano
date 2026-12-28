@@ -22,7 +22,7 @@ from .config import DATA, WORKSPACE, settings
 PROTECTED = ("secrets.json", "vault.json", "vault.key", "sessions.json", "notizen.json", "projekte.key")
 # Im Datenordner zusätzlich privat: Dashboard-Passwort, Zertifikate, Browser-Cookies, Gespräche, Protokolle …
 PRIVATE_DATA = {"secrets.json", "vault.json", "vault.key", "sessions.json", "settings.json", "tls", "browser-profile",
-                "app-fenster", "voice_id", "updates", "logs"}
+                "app-fenster", "voice_id", "updates", "logs", "sicherungen"}
 # Zugangsdaten anderer Programme
 _FOREIGN = re.compile(r"(?:^|[\\/])(?:\.ssh[\\/](?!config$|known_hosts|[^\\/]*\.pub$)[^\\/]+|\.gnupg(?:[\\/]|$)|\.aws[\\/]credentials|"
                       r"\.git-credentials|\.netrc|id_(?:rsa|ed25519|ecdsa))$", re.I)

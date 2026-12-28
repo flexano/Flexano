@@ -235,7 +235,8 @@ async def _supervise(name: str, info: dict):
         delay = min(delay * 2, 300)
 
 
-async def load(name: str) -> dict:
+async def load(name: str, hintergrund: bool = True) -> dict:
+    """hintergrund=False: nur Werkzeuge und Hooks (im Terminal – was sie dauerhaft tut, erledigt schon das laufende Flexano)."""
     await unload(name)
     d = EXT_DIR / name
     info = {"module": None, "manifest": manifest(name), "error": "", "trace": "", "task": None, "provides": [], "loaded_at": time.time()}
@@ -261,9 +262,9 @@ async def load(name: str) -> dict:
             await asyncio.wait_for(asyncio.to_thread(spec.loader.exec_module, mod), LADEZEIT)
         info.update(module=mod, api=api, provides=_provides(mod, name))
         _werkzeuge(name, info)
-        if callable(getattr(mod, "on_startup", None)):
+        if hintergrund and callable(getattr(mod, "on_startup", None)):
             await asyncio.wait_for(_call(mod.on_startup, api), LADEZEIT)
-        if callable(getattr(mod, "run", None)):
+        if hintergrund and callable(getattr(mod, "run", None)):
             if inspect.iscoroutinefunction(mod.run):
                 info["task"] = nebenbei(_supervise(name, info))
             else:
@@ -292,10 +293,10 @@ def _ordner() -> list[Path]:
     return sorted(d for d in EXT_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
 
 
-async def load_all():
+async def load_all(hintergrund: bool = True):
     for d in _ordner():
         if enabled(d.name) and not pending(d.name):
-            await load(d.name)
+            await load(d.name, hintergrund)
 
 
 def all_info() -> list[dict]:

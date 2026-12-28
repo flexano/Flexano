@@ -150,9 +150,13 @@ Das zeigt mit ✔ / ! / ✘, was schon geht (Denken, Bilder sehen, Hören, Sprec
 ## Aktualisieren, sichern, entfernen
 
 ```bash
-flexano update      # neue Version holen – deine Daten bleiben
-flexano backup      # alle Daten sichern (ohne Keys)
+flexano update                  # neue Version holen – deine Daten bleiben
+flexano backup                  # Programm und Daten sichern (ohne Keys und Passwort)
+flexano backup zurück DATEI     # eine Sicherung einspielen
 ```
+
+Einmal in der Woche legt Flexano von selbst eine Sicherung an. Im Dashboard findest du alle unter **Einstellungen → Sicherung & Papierkorb**:
+herunterladen, einspielen oder eine neue anlegen. Vor dem Einspielen wird der jetzige Stand immer zuerst gesichert.
 
 **Entfernen:** `flexano stop`, dann den Programmordner löschen.
 Deine Daten liegen getrennt in `~/.flexano`; lösch den Ordner nur, wenn du wirklich alles weg haben willst.

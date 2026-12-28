@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from .config import DATA, settings
-from . import providers, store
+from . import neustart, providers, store
 
 BIN = DATA / "bin"
 STATE = {"proc": None, "url": "", "started": 0, "error": ""}
@@ -143,7 +143,7 @@ def set_lan(on: bool) -> dict:
         ensure_password()
     settings.set("server.host", "0.0.0.0" if on else "127.0.0.1")
     # Neustart, damit die neue Adresse gilt (der Wächter startet sofort neu)
-    asyncio.get_running_loop().call_later(1.5, lambda: os._exit(3))
+    neustart.bald()
     return {"restarting": True, "password": settings.get("server.password") if on else ""}
 
 

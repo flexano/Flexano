@@ -101,13 +101,22 @@ def wait_up(sec: float = 40) -> bool:
 def cmd_run(a=None):
     """Im Vordergrund laufen (für den Wächter, systemd, Docker oder zum Zuschauen)."""
     import uvicorn
+
+    from . import neustart
     host = settings.get("server.host", "127.0.0.1")
     if running():
         say(_t("Flexano läuft bereits: {url}", url=url()))
         return
     say(_t("Flexano läuft. Dashboard: {url}", url=url()) + f"  {D}" + _t("(Strg+C beendet)") + X)
     if host != "0.0.0.0":
-        uvicorn.run("flexano.server:app", host=host, port=port(), log_level="warning", timeout_graceful_shutdown=3)
+        neustart.SERVER[:] = [uvicorn.Server(uvicorn.Config("flexano.server:app", host=host, port=port(), log_level="warning", timeout_graceful_shutdown=3))]
+        try:
+            neustart.SERVER[0].run()
+        except KeyboardInterrupt:
+            pass
+        neustart.beenden()
+        if not neustart.SERVER[0].started:
+            raise SystemExit(1)
         return
     # Im WLAN: zusätzlich eine sichere https-Adresse (Port +1) – ohne sie sperren Browser Mikrofon und Kamera
     from .remote import tls_files, lan_ip
@@ -123,9 +132,12 @@ def cmd_run(a=None):
     for sv in servers[1:]:
         sv.install_signal_handlers = lambda: None  # Signale nur einmal behandeln
 
+    neustart.SERVER[:] = servers
+
     async def both():
         await asyncio.gather(*(sv.serve() for sv in servers))
     asyncio.run(both())
+    neustart.beenden()
 
 
 def cmd_waechter(a=None):
@@ -144,8 +156,9 @@ def cmd_waechter(a=None):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    crashes, doctor_rounds, env = 0, 0, {**os.environ, "FLEXANO_NO_BROWSER": "1"}
-    from . import updater
+    gewollt: list[float] = []
+    crashes, doctor_rounds, env = 0, 0, {**os.environ, "FLEXANO_NO_BROWSER": "1", "FLEXANO_WAECHTER": "1"}
+    from . import neustart, updater
     LOGFILE.parent.mkdir(parents=True, exist_ok=True)
     while True:
         t = time.time()
@@ -159,6 +172,11 @@ def cmd_waechter(a=None):
         if time.time() - t < 30 and running():  # Port ist belegt: ein anderes Flexano läuft schon → nicht endlos neu starten
             print("ℹ️  " + _t("Ein anderes Flexano läuft schon auf {url} – dieser Wächter beendet sich.", url=url()), flush=True)
             break
+        gewollt = [x for x in gewollt if time.time() - x < 120] + ([time.time()] if code == neustart.CODE else [])
+        if code == neustart.CODE and len(gewollt) < 6:  # gewollter Neustart (Update, Fernzugriff, Sicherung eingespielt): kein Absturz
+            print("🔄 " + _t("Flexano startet neu …"), flush=True)
+            time.sleep(1)
+            continue
         crashes = 0 if time.time() - t > 300 else crashes + 1
         if crashes == 0:
             doctor_rounds = 0
@@ -177,7 +195,7 @@ def cmd_waechter(a=None):
             print("🩺 " + _t("Mehrere Abstürze – der Doktor prüft und repariert …"), flush=True)
             subprocess.run([sys.executable, "-m", "flexano", "doctor"], cwd=str(ROOT), env=env, **osapi.hidden())
             crashes = 0
-        time.sleep(1 if code == 3 else 5)  # Code 3 = gewollter Neustart (z. B. Fernzugriff)
+        time.sleep(5)
     PIDFILE.unlink(missing_ok=True)
 
 
@@ -287,7 +305,8 @@ def cmd_app(a=None):
 
 def _has_ai() -> bool:
     provs = settings.providers()
-    return any(settings.api_keys(p) for p in provs) or bool(settings.get("models.local"))
+    eigene = settings.get("custom_providers") or {}
+    return any(settings.api_keys(p) for p in provs) or any(c.get("no_key") for c in eigene.values()) or bool(settings.get("models.local"))
 
 
 def cmd_status(a=None):
@@ -347,27 +366,15 @@ def cmd_check(a=None):
 
 
 def cmd_chat(a=None):
-    from .einrichtung import terminal_chat
-    terminal_chat()
+    from .terminal import chatten
+    chatten()
 
 
 def cmd_ask(a):
-    """Eine Frage stellen, Antwort ausgeben (gut für Skripte)."""
-    from .agent import Agent
-    from .tools import alle_laden
-    alle_laden()
-
-    async def emit(ev):
-        if ev["type"] == "approval":
-            from .agent import resolve_approval
-            resolve_approval(ev["id"], False)
-            print(f"  {WARN} " + _t("Abgelehnt (braucht Erlaubnis): {grund}", grund=ev.get("reason", "")[:200]), file=sys.stderr)
-    print(asyncio.run(Agent(emit, source="terminal").run(" ".join(a.frage), _session("terminal-fragen"))))
-
-
-def _session(name: str) -> str:
-    from . import store
-    return store.ensure_session(None, source="terminal")
+    """Eine Frage stellen, Antwort ausgeben (gut für Skripte). Endet mit 1, wenn es nicht ging."""
+    from .terminal import fragen
+    if not fragen(" ".join(a.frage), a.datei):
+        raise SystemExit(1)
 
 
 # ------------------------------------------------------------------ Modelle & Keys
@@ -547,6 +554,63 @@ def cmd_update(a=None):
 
 
 
+def cmd_backup(a=None):
+    """Sicherung schreiben, auflisten oder zurückspielen. Keys & Tresor bleiben immer draußen."""
+    from . import sicherung
+    worte = [str(w) for w in (getattr(a, "wert", None) or [])]
+    was = (worte[0] if worte else "").lower().replace("ü", "ue")
+    if was in ("liste", "list", "ls"):
+        for x in sicherung.liste():
+            say(f"{time.strftime('%d.%m.%Y %H:%M', time.localtime(x['ts']))}  {x['groesse'] // 1024:>7} KB  {x['name']}")
+        say(f"{D}" + _t("Ordner: {pfad}", pfad=sicherung.ORT) + X)
+        return
+    if was in ("zurueck", "einspielen", "restore"):
+        return _backup_zurueck(worte[1:], bool(getattr(a, "ja", False)))
+    ziel = Path(worte[0]).expanduser() if worte else Path.home() / "Flexano-Backups"
+    nur_daten = ziel.suffix.lower() == ".zip"
+    say(_t("Sichere deine Daten …") if nur_daten else _t("Sichere Programm und Daten …"))
+    if nur_daten:
+        ordner, r = ziel.parent, sicherung.erstellen(ziel)
+        say(f"{OK} " + _t("Gespeichert:") + f" {B}{r['pfad']}{X}  ({r['groesse'] // 1024} KB)")
+    else:
+        ordner = ziel / f"Flexano-Backup-{time.strftime('%Y-%m-%d_%H%M%S')}"
+        r = sicherung.erstellen(ordner / "Flexano-Daten.zip")
+        _programm_sichern(ordner)
+        say(f"{OK} " + _t("Gespeichert im Ordner:") + f" {B}{ordner}{X}  ({sum(f.stat().st_size for f in ordner.iterdir()) // 1024} KB)")
+        say("   " + _t("Darin: deine Daten, das Programm und eine Anleitung zum Wiederherstellen"))
+    if r["ausgelassen"]:
+        say(f"{WARN} " + _t("Nicht dabei: {liste}", liste=", ".join(f"{n} – {g}" for n, g in r["ausgelassen"][:5])) + (" …" if len(r["ausgelassen"]) > 5 else ""))
+    say(f"{WARN} " + _t("API-Keys und Tresor sind aus Sicherheit NICHT dabei."))
+    say(f"{D}" + _t("Zurückspielen: {befehl}", befehl=f'flexano backup zurück "{r["pfad"]}"') + X)
+
+
+def _programm_sichern(ordner: Path) -> None:
+    """Das Programm selbst (ohne Umgebung) und eine Anleitung daneben – so geht es auch auf einem leeren PC weiter."""
+    import tarfile
+    with tarfile.open(ordner / "Flexano-Programm.tar.gz", "w:gz") as t:
+        t.add(ROOT, arcname="Flexano", filter=lambda ti: None if {".venv", "__pycache__"} & set(Path(ti.name).parts) else ti)
+    wohin = _home_rel(ROOT.parent)
+    (ordner / "ANLEITUNG Wiederherstellen.txt").write_text(f"""Flexano wiederherstellen (Sicherung vom {time.strftime('%d.%m.%Y %H:%M')})
+============================================================
+
+Flexano-Daten.zip         deine Daten: Gespräche, Notizen, Gedächtnis, Skills, Kalender, Einstellungen, Dateien
+Flexano-Programm.tar.gz   das Programm
+Nicht dabei: API-Keys, Tresor, Passwort (aus Sicherheit) und Modelle (lassen sich neu laden)
+
+Nur die Daten zurückholen (Flexano ist noch da)
+  Dashboard → Einstellungen → Sicherung & Papierkorb → „Aus Datei einspielen“ → Flexano-Daten.zip
+  oder im Terminal:   flexano backup zurück "{ordner / 'Flexano-Daten.zip'}"
+
+Auf einem neuen PC
+  1. Programm auspacken:   tar -xzf Flexano-Programm.tar.gz -C {wohin}
+  2. Installieren:         {wohin}/Flexano/{'install.ps1' if osapi.IS_WIN else 'install.sh'}
+  3. Daten einspielen:     wie oben
+  4. API-Keys, Kanäle und verbundene Apps neu eintragen (Dashboard → Einrichtung)
+
+Der Stand vor dem Einspielen wird immer zuerst gesichert.
+""", encoding="utf-8")
+
+
 def _home_rel(p) -> str:
     """Pfad mit ~ statt dem eigenen Home-Ordner (für Anleitungen)."""
     try:
@@ -555,62 +619,34 @@ def _home_rel(p) -> str:
     except ValueError:
         return str(p)
 
-def cmd_backup(a=None):
-    """Sicherung: eigener Ordner mit Backup (Programm + Daten) und Anleitung mit gleichem Namen. Keys & Tresor bleiben draußen."""
-    import sqlite3
-    import tarfile
-    import tempfile
-    import shutil
-    name = f"Flexano-Backup-{time.strftime('%Y-%m-%d_%H%M')}"
-    base = Path(getattr(a, "ziel", "") or (Path.home() / "Flexano-Backups")).expanduser()
-    folder = base / name
-    folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / f"{name}.tar.gz"
-    skip = {"browser-profile", "cache", "voices", "checkpoints", "tls", "bin", "flexano.pid", "flexano.db", "flexano.db-wal", "flexano.db-shm",
-            "secrets.json", "secrets.json.bak", "vault.json", "vault.key"}  # Keys & Tresor aus Sicherheit nie im Backup
-    say(_t("Sichere Programm und Daten …"))
-    tmp = Path(tempfile.mkdtemp())
+
+def _backup_zurueck(worte: list[str], ja: bool) -> None:
+    from . import sicherung
+    from .fehler import Eingabefehler
+    if not worte:
+        say(_t("Nutzung: flexano backup zurück DATEI"))
+        raise SystemExit(1)
     try:
-        has_db = (DATA / "flexano.db").exists()
-        if has_db:
-            src = sqlite3.connect(f"file:{DATA / 'flexano.db'}?mode=ro", uri=True)
-            dst = sqlite3.connect(tmp / "flexano.db")
-            src.backup(dst)  # Datenbank sauber kopieren, auch wenn Flexano läuft
-            dst.close()
-            src.close()
-        with tarfile.open(dest, "w:gz") as t:
-            t.add(ROOT, arcname="Flexano", filter=lambda ti: None if any(x in (".venv", "__pycache__") for x in Path(ti.name).parts) else ti)
-            for p in DATA.iterdir():
-                if p.name in skip:
-                    continue
-                if p.name == "voice_id":
-                    for f in p.glob("*.json"):
-                        t.add(f, arcname=f".flexano/voice_id/{f.name}")
-                    continue
-                t.add(p, arcname=f".flexano/{p.name}")
-            if has_db:
-                t.add(tmp / "flexano.db", arcname=".flexano/flexano.db")
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    osapi.chmod_private(dest)
-    (folder / f"{name} - ANLEITUNG Wiederherstellen.txt").write_text(f"""Flexano – Backup wiederherstellen ({name})
-===================================
-
-Inhalt: Flexano/ = das Programm · .flexano/ = deine Daten (Einstellungen, Chats, Gedächtnis, Skills, Erweiterungen, Kalender, Team)
-NICHT enthalten: API-Keys, Tresor, Stimmen-Modelle, Browser-Zwischenspeicher (aus Sicherheit bzw. neu ladbar)
-
-1. Falls Flexano läuft:            flexano stop
-2. Programm zurück:                 tar -xzf {name}.tar.gz -C {_home_rel(ROOT.parent)} Flexano
-3. Daten zurück:                    tar -xzf {name}.tar.gz -C ~ .flexano
-4. Installieren:                    {_home_rel(ROOT.parent)}/Flexano/{'install.ps1' if osapi.IS_WIN else 'install.sh'}
-5. Starten:                         flexano start   (oder Doppelklick auf „Flexano“)
-6. API-Keys & Telegram neu:         Dashboard → Einrichtung / Kanäle  (oder: flexano keys add ANBIETER)
-
-Achtung: Schritt 3 überschreibt die aktuellen Daten in ~/.flexano.
-""")
-    say(f"{OK} " + _t("Gespeichert im Ordner:") + f" {B}{folder}{X}  ({dest.stat().st_size // 1024} KB)")
-    say("   " + _t("Darin: das Backup und „{datei}“", datei=f"{name} - ANLEITUNG Wiederherstellen.txt"))
-    say(f"{WARN} " + _t("API-Keys und Tresor sind aus Sicherheit NICHT dabei."))
+        datei = Path(" ".join(worte)).expanduser()
+        datei = datei if datei.is_file() else sicherung.pfad(datei.name)
+        info = sicherung.ansehen(datei)
+        say(_t("Sicherung vom {wann}", wann=time.strftime("%d.%m.%Y %H:%M", time.localtime(info["ts"]))) + (f" · {info['rechner']}" if info["rechner"] else ""))
+        say(_t("Gespräche: {a} · Notizen: {b} · Termine: {c}", a=info["zahlen"].get("gespraeche", "?"), b=info["zahlen"].get("notizen", "?"), c=info["zahlen"].get("termine", "?")))
+        say(f"{WARN} " + _t("Ersetzt Einstellungen, Gespräche, Kalender und Aufgaben durch diesen Stand. Der jetzige wird vorher gesichert."))
+        if not ja and not yes(_t("Einspielen?"), False):
+            return
+        lief = running()
+        if lief:
+            cmd_stop()
+        r = sicherung.einspielen(datei)
+    except Eingabefehler as e:
+        say(f"{FAIL} {e}")
+        raise SystemExit(1) from None
+    say(f"{OK} " + _t("Eingespielt. Der Stand von vorher liegt hier: {pfad}", pfad=r["vorher"]))
+    if r["wartet"]:
+        say(f"{WARN} " + _t("Die Sicherung stammt von einem anderen PC. Wartet auf deine Freigabe in der Werkstatt: {liste}", liste=", ".join(r["wartet"])))
+    if lief:
+        cmd_start(argparse.Namespace(no_browser=True))
 
 
 def cmd_dev(a):
@@ -704,14 +740,15 @@ def _help() -> str:
         "",
         f"  {B}" + _t("Benutzen") + X,
         l("flexano chat", _t("im Terminal chatten")),
-        l("flexano ask \"" + _t("Frage") + "\"", _t("eine Frage stellen, Antwort ausgeben"), "frag"),
+        l("flexano ask \"" + _t("Frage") + "\"", _t("eine Frage stellen, Antwort ausgeben") + " (-d " + _t("Datei") + ")", "frag"),
+        l("… | flexano ask \"" + _t("Frage") + "\"", _t("dazu den Text aus einem anderen Befehl mitgeben")),
         "",
         f"  {B}" + _t("Wartung") + X,
         l("flexano doctor", _t("alles prüfen und reparieren"), "doktor"),
         l("flexano logs [-f]", _t("Protokoll ansehen (-f = live mitlesen)")),
         l("flexano update", _t("neue Version von GitHub holen (Daten bleiben)"), "aktualisieren"),
         l("flexano update prüfen", _t("nur nachsehen") + " · update zurück = " + _t("rückgängig") + " · update kanal stabil|neueste"),
-        l("flexano backup [ORT]", _t("Sicherung deiner Daten"), "sicherung"),
+        l("flexano backup [ORT]", _t("Sicherung deiner Daten") + " · backup zurück " + _t("DATEI") + " · backup liste", "sicherung"),
         l("flexano version", ""),
         l("flexano dev …", _t("Werkzeuge für Entwickler (Erweiterungen bauen)")),
         "",
@@ -779,7 +816,8 @@ def main(argv: list[str] | None = None):
     s.add_argument("-f", "--follow", action="store_true")
     s.add_argument("-n", type=int, default=40)
     s = sub.add_parser("ask", add_help=False)
-    s.add_argument("frage", nargs="+")
+    s.add_argument("frage", nargs="*")
+    s.add_argument("-d", "--datei", action="append")
     for name in ("models", "keys", "channels", "autostart"):
         s = sub.add_parser(name, add_help=False)
         s.add_argument("aktion", nargs="?")
@@ -789,7 +827,8 @@ def main(argv: list[str] | None = None):
     s = sub.add_parser("language", add_help=False)
     s.add_argument("kuerzel", nargs="?")
     s = sub.add_parser("backup", add_help=False)
-    s.add_argument("ziel", nargs="?")
+    s.add_argument("wert", nargs="*")
+    s.add_argument("--ja", "-y", action="store_true")
     s = sub.add_parser("_nach_update", add_help=False)
     s.add_argument("von", nargs="?")
     s = sub.add_parser("dev", add_help=False)

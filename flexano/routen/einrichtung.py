@@ -6,6 +6,7 @@ from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
 from ..fehler import nebenbei
+from .. import neustart
 from .. import voice as voice_mod
 from ..server import (  # noqa: E402
     File,
@@ -155,7 +156,7 @@ async def update_apply():
         raise HTTPException(400, str(e)[:400])
     if not res.get("nothing"):
         store.log(f"Update {res['from']} → {res['to']} – starte neu")
-        asyncio.get_running_loop().call_later(1.5, lambda: os._exit(3))
+        neustart.bald()
     return {**res, "log": log}
 
 
@@ -166,7 +167,7 @@ async def update_rollback():
         res = await asyncio.to_thread(updater.rollback, lambda m: None)
     except Exception as e:
         raise HTTPException(400, str(e)[:400])
-    asyncio.get_running_loop().call_later(1.5, lambda: os._exit(3))
+    neustart.bald()
     return res
 
 

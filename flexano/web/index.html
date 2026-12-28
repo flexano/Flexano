@@ -1016,7 +1016,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-stethoscope"/></svg></span>Zustand</b><button class="btn sm" onclick="show('doctor')">Doktor</button></div><div id="homeHealth"></div></div>
     <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-radio-tower"/></svg></span>Kanäle</b><button class="btn sm" onclick="show('channels')">Einrichten</button></div><div id="homeChannels" class="row"></div></div>
     <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-zap"/></svg></span>Schnell-Aktionen</b></div><div class="qa">
-      <button onclick="runNight()"><svg class="ic"><use href="#i-moon"/></svg>Jetzt schlafen</button><button onclick="location.href='/api/backup'"><svg class="ic"><use href="#i-save"/></svg>Backup laden</button>
+      <button onclick="runNight()"><svg class="ic"><use href="#i-moon"/></svg>Jetzt schlafen</button><button onclick="show('undo')"><svg class="ic"><use href="#i-save"/></svg>Sicherung</button>
       <button onclick="show('scout')"><svg class="ic"><use href="#i-telescope"/></svg>Neue Modelle suchen</button><button onclick="show('knowledge')"><svg class="ic"><use href="#i-upload"/></svg>Dokument hochladen</button></div></div>
   </div>
   </div>
@@ -1665,8 +1665,14 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 
 <!-- RÜCKGÄNGIG -->
 <section class="page" id="p-undo">
-  <h1>Rückgängig</h1>
-  <p class="sub">Gelöschtes zurückholen und Dateien auf einen früheren Stand bringen.</p>
+  <h1>Sicherung & Papierkorb</h1>
+  <p class="sub">Alles sichern, Gelöschtes zurückholen und Dateien auf einen früheren Stand bringen.</p>
+  <h2>💾 Sicherungen</h2>
+  <p class="small muted">Gespräche, Notizen, Kalender, Gedächtnis, Skills und Einstellungen in einer Datei – ohne Schlüssel und Passwörter. Einmal in der Woche legt Flexano von selbst eine an.</p>
+  <div class="card" style="padding:12px">
+    <div class="row"><button class="btn pri" onclick="siJetzt(this)">💾 Jetzt sichern</button><button class="btn" onclick="location.href='/api/backup'">⬇ Herunterladen</button><button class="btn" onclick="$('siIn').click()">⬆ Aus Datei einspielen</button><input type="file" id="siIn" accept=".zip,.gz" class="hide" onchange="siHoch(this.files[0]);this.value=''"></div>
+    <div id="siListe" style="margin-top:8px"></div>
+  </div>
   <h2>🗑 Papierkorb</h2>
   <p class="small muted">Gelöschte Erweiterungen, Skills, Werkzeuge, Agenten und Dateien aus der Galerie bleiben hier noch 30 Tage.</p>
   <div class="card" style="padding:4px 12px" id="pkListe"></div>
@@ -1961,7 +1967,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="card" id="allForm"></div>
   <h2>Experten: komplette Einstellungen (JSON)</h2>
   <div class="card"><textarea id="rawJson" rows="22"></textarea>
-  <div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveRaw()">Speichern</button><button class="btn" onclick="location.href='/api/backup'">💾 Backup laden</button><button class="btn" onclick="toggleTheme()">🌓 Hell/Dunkel</button></div>
+  <div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveRaw()">Speichern</button><button class="btn" onclick="show('undo')">💾 Sicherung</button><button class="btn" onclick="toggleTheme()">🌓 Hell/Dunkel</button></div>
   <p class="muted small" id="pathsInfo"></p></div>
 </section>
 

@@ -484,7 +484,7 @@ async def explain(models_level: int | None = None) -> str:
                                       "FAKTEN über Flexano (nur diese benutzen, nichts erfinden):\n"
                                       "- Dashboard-Seiten heißen genau: Übersicht, Chat, Aufgaben, Kalender, Automatik & Mithilfe, Gedächtnis, Wissensbasis, Apps, Kanäle, Einstellungen. "
                                       "Unter Einstellungen: Modelle & Keys, Regler & Stärke, Modell-Scout, Skills, Werkstatt, Werkzeuge, Zugriff & Rechte, Nutzung & Kosten, Updates, Doktor, "
-                                      "Rückgängig, Alle Einstellungen.\n"
+                                      "Sicherung & Papierkorb, Alle Einstellungen.\n"
                                       "- Keys trägt man unter „Modelle & Keys“ ein; pro Anbieter sind mehrere Keys möglich (automatischer Wechsel).\n"
                                       "- Modelle findet und testet man unter „Modell-Scout“, welche Flexano benutzt, steht unter „Modelle & Keys“. "
                                       "Nenne KEINE konkreten Modellnamen, die nicht im Bericht stehen.\n"

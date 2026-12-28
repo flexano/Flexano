@@ -38,8 +38,10 @@ async function undoUpdate() {
   if (!await fxConfirm(t("Das letzte Update rückgängig machen? Deine Daten bleiben."))) return;
   try { await api("POST", "/api/update/rollback"); toast(t("Gehe zurück auf die vorige Version – starte neu …")); waitRestart(); } catch (e) { toast(e.message, 10000); }
 }
-function waitRestart() {  // warten, bis Flexano wieder da ist, dann neu laden
-  let n = 0; const t = setInterval(async () => { n++; try { const r = await fetch("/api/strengths", { cache: "no-store" }); if (r.ok && n > 2) { clearInterval(t); location.reload(); } } catch (e) {} if (n > 90) clearInterval(t); }, 1500);
+async function waitRestart() {  // warten, bis ein neu gestartetes Flexano antwortet, dann neu laden
+  const start = async () => { try { const r = await fetch("/api/lebt", { cache: "no-store" }); return r.ok ? (await r.json()).start : 0; } catch (e) { return 0; } };
+  const alt = await start(); let n = 0;
+  const uhr = setInterval(async () => { const s = await start(); if (s && s !== alt) { clearInterval(uhr); location.reload(); } else if (++n > 120) clearInterval(uhr); }, 1500);
 }
 
 

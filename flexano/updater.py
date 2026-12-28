@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, neustart
 from .config import DATA, PKG, ROOT, pip_args, settings
 from .i18n import t as _t
 
@@ -449,6 +449,6 @@ async def periodic(broadcast=None):
         try:
             res = await asyncio.to_thread(apply, lambda m: store.log("Update: " + m), info)
             store.log(f"Automatisches Update {res['from']} → {res['to']} – starte neu")
-            asyncio.get_running_loop().call_later(2, lambda: os._exit(3))
+            neustart.bald()
         except Exception as e:
             store.log(f"Automatisches Update ging nicht: {e}", "warn")

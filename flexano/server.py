@@ -9,13 +9,13 @@ import ipaddress
 import json
 import secrets as _secrets
 import os
+import shutil
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import io
 import time as _time
-import zipfile
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
@@ -24,7 +24,7 @@ from .config import PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS
 from . import i18n, push as push_mod
 from .i18n import t as _t
 from . import agent as agent_mod, ausloeser, automatisch, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, schlafen, scheduler, store, takt, telegram
-from . import papierkorb
+from . import ablage, neustart, papierkorb, sicherung
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
 from . import extras, live
@@ -1179,15 +1179,21 @@ async def get_file(path: str):
     return FileResponse(_safe_file(path))
 
 
+async def _empfangen(file: UploadFile, ziel: Path) -> None:
+    """Hochgeladenes in Stücken auf die Platte schreiben: Ein Film muss so nicht erst komplett in den Arbeitsspeicher."""
+    try:
+        with ziel.open("wb") as f:
+            while stueck := await file.read(1 << 20):
+                await asyncio.to_thread(f.write, stueck)
+    except BaseException:
+        ziel.unlink(missing_ok=True)
+        raise
+
+
 @app.post("/api/upload")
 async def upload(file: UploadFile = File(...), knowledge: int = 0):
-    d = Path(settings.get("tools.workdir")) / "uploads"
-    d.mkdir(parents=True, exist_ok=True)
-    name = Path(file.filename or "datei").name
-    dest = d / name
-    if dest.exists():
-        dest = d / f"{dest.stem}_{int(_time.time())}{dest.suffix}"
-    dest.write_bytes(await file.read())
+    dest = ablage.freier_platz(Path(settings.get("tools.workdir")) / "uploads", file.filename or "datei")
+    await _empfangen(file, dest)
     msg = ""
     if knowledge:
         try:
@@ -1480,17 +1486,74 @@ async def budget():
     return features.budget_status()
 
 
+@app.get("/api/lebt")
+async def lebt():
+    """Läuft Flexano, und seit wann? Nach einem Neustart steht hier eine andere Zahl."""
+    return {"start": automation.STARTED}
+
+
 @app.get("/api/backup")
 async def backup():
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for base, prefix in ((DATA, "data"), (SKILLS_DIR, "skills")):
-            for f in base.rglob("*"):
-                if f.is_file() and f.name != "secrets.json" and "workspace" not in f.parts and not {"sprachmodell", "spracherkennung", "texterkennung"} & set(f.parts) and f.suffix not in (".db-wal", ".db-shm"):
-                    z.write(f, f"{prefix}/{f.relative_to(base)}")
-    from fastapi.responses import Response
-    return Response(buf.getvalue(), media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="flexano-backup-{_time.strftime("%Y-%m-%d")}.zip"'})
+    """Frische Sicherung herunterladen (ohne Schlüssel und Passwörter)."""
+    from starlette.background import BackgroundTask
+    tmp = Path(tempfile.mkdtemp(prefix="flexano-backup-"))
+    try:
+        r = await asyncio.to_thread(sicherung.erstellen, tmp / sicherung.dateiname())
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return FileResponse(r["pfad"], media_type="application/zip", filename=Path(r["pfad"]).name, background=BackgroundTask(shutil.rmtree, tmp, ignore_errors=True))
+
+
+@app.get("/api/sicherungen")
+async def sicherungen():
+    return {"items": sicherung.liste(), "auto": settings.get("backup.auto"), "ordner": str(sicherung.ORT)}
+
+
+@app.post("/api/sicherungen")
+async def sicherung_jetzt():
+    r = await asyncio.to_thread(sicherung.erstellen, sicherung.ORT / sicherung.dateiname("manuell"))
+    return {**r, "name": Path(r["pfad"]).name}
+
+
+@app.get("/api/sicherungen/{name}")
+async def sicherung_laden(name: str):
+    p = sicherung.pfad(name)
+    return FileResponse(p, media_type="application/zip", filename=p.name)
+
+
+@app.delete("/api/sicherungen/{name}")
+async def sicherung_loeschen(name: str):
+    sicherung.pfad(name).unlink()
+    return {"ok": True}
+
+
+@app.post("/api/sicherungen/hochladen")
+async def sicherung_hochladen(file: UploadFile = File(...)):
+    """Eine Sicherungs-Datei bereitlegen und zeigen, was darin steckt. Eingespielt wird sie erst nach deinem Klick."""
+    p = ablage.freier_platz(sicherung.ORT, sicherung.dateiname("hochgeladen"))
+    try:
+        await _empfangen(file, p)
+        return {"name": p.name, **await asyncio.to_thread(sicherung.ansehen, p)}
+    except BaseException:
+        p.unlink(missing_ok=True)
+        raise
+
+
+@app.get("/api/sicherungen/{name}/inhalt")
+async def sicherung_inhalt(name: str):
+    return {"name": name, **await asyncio.to_thread(sicherung.ansehen, sicherung.pfad(name))}
+
+
+@app.post("/api/sicherungen/{name}/einspielen")
+async def sicherung_einspielen(name: str):
+    """Zurückspielen und neu starten."""
+    p = sicherung.pfad(name)
+    r = await asyncio.to_thread(sicherung.einspielen, p)
+    if p.name.startswith("hochgeladen-"):
+        p.unlink(missing_ok=True)
+    neustart.bald()
+    return {**r, "vorher": Path(r["vorher"]).name}
 
 
 @app.get("/api/overview")

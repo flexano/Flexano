@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sys
 import time
 import uuid
 
@@ -106,9 +107,11 @@ def _short(text: str, n: int = 220) -> str:
 
 async def _rundruf(ev: dict) -> None:
     """An alle offenen Oberflächen (nicht nur an die, in der gefragt wurde)."""
+    server = sys.modules.get(f"{__package__}.server")  # im Terminal läuft keiner
+    if server is None:
+        return
     try:
-        from .server import broadcast
-        await broadcast(ev)
+        await server.broadcast(ev)
     except Exception:
         swallowed()
 
@@ -197,7 +200,7 @@ class Agent:
         try:
             await self.emit({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "secret": secret})
             await _rundruf({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "source": self.source, "secret": secret})
-            if self.source == "telegram" or settings.get("telegram.enabled"):
+            if self.source != "terminal" and (self.source == "telegram" or settings.get("telegram.enabled")):  # die Knöpfe dort gehen an das laufende Flexano
                 nebenbei(telegram.ask_question(qid, question + ("\n\n🔐 Schick mir den Wert als Antwort – ich lege ihn sofort in den Tresor und lösche deine Nachricht." if secret else ""),
                                                opts, multi, self.source))
             antwort = await asyncio.wait_for(fut, float(settings.get("ask.timeout", 600) or 600))
@@ -259,7 +262,7 @@ class Agent:
         ctx.stats["strength"] = self.strength
         if self.fremd:
             ctx.stats.update(tainted=self.fremd, taint_sources=[self.fremd])
-        ctx.stats["live"] = self.source == "dashboard" and not self.depth  # die Antwort schon beim Schreiben zeigen
+        ctx.stats["live"] = self.source in ("dashboard", "terminal") and not self.depth  # die Antwort schon beim Schreiben zeigen
         minutes = float(boost_for(self.strength).get("max_task_minutes", 8) or 0)
         if self.eltern and self.eltern.ctx and self.eltern.ctx.stats.get("deadline"):
             ctx.stats["deadline"] = self.eltern.ctx.stats["deadline"]
@@ -267,7 +270,7 @@ class Agent:
             ctx.stats["deadline"] = time.time() + minutes * 60
         ACTIVE_RUNS[self.run_id] = {"session": session_id, "ctx": ctx, "started": time.time(), "task": user_text[:200], "activity": "startet",
                                     "eltern": self.eltern.run_id if self.eltern else "",
-                                    "aio": asyncio.current_task() if self.depth == 0 and self.source == "dashboard" else None}
+                                    "aio": asyncio.current_task() if self.depth == 0 and self.source in ("dashboard", "terminal") else None}
         trace: dict = {"steps": [], "level": level}
         try:
             await self.emit({"type": "start", "run_id": self.run_id, "level": level, "level_text": REGLER_TEXT[level],
@@ -824,7 +827,7 @@ async def erlaubnis(tool: str, reason: str, args: dict, emit, source: str, sessi
     ok = None
     try:
         await emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer})
-        if source == "telegram" or settings.get("telegram.enabled"):
+        if source != "terminal" and (source == "telegram" or settings.get("telegram.enabled")):
             nebenbei(telegram.ask_approval(aid, tool, reason, immer, source))
         ok = await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
         return ok

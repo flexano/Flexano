@@ -134,7 +134,7 @@ async function loadRemote() {
         <button class="btn sm" onclick="remotePw(true)">${ic("refresh-cw", "ic sm")} ${t("Neues erzeugen")}</button><button class="btn sm" onclick="remotePw(false)">${ic("pencil", "ic sm")} ${t("Eigenes setzen")}</button></div>` : `<p class="small muted">${t("Wird beim Einschalten automatisch erzeugt.")}</p>`}
       <p class="small muted" style="margin-bottom:0">${t("Am PC selbst brauchst du kein Passwort. Von anderen Geräten einmal eingeben – danach bleibt man 90 Tage angemeldet. Tipp: Telegram ist die einfachste Art, Flexano unterwegs zu nutzen.")}</p></div>`;
 }
-async function remoteLan(on) { const r = await api("POST", "/api/remote/lan", { on }); toast(on ? t("Heimnetz an – Flexano startet neu (10 Sek.)") : t("Heimnetz aus – Flexano startet neu")); setTimeout(() => location.reload(), 9000); }
+async function remoteLan(on) { const r = await api("POST", "/api/remote/lan", { on }); toast(on ? t("Heimnetz an – Flexano startet neu (10 Sek.)") : t("Heimnetz aus – Flexano startet neu")); waitRestart(); }
 async function remoteTunnel(on, el) { el.disabled = true; $("remoteBox").insertAdjacentHTML("afterbegin", `<p class="small muted"><span class="spin"></span> ${on ? t("Starte Tunnel … (bis zu 1 Minute)") : t("Beende Tunnel …")}</p>`); await api("POST", "/api/remote/tunnel", { on }); loadRemote(); }
 async function remotePw(gen) { const body = gen ? { new: true } : { password: await fxPrompt(t("Neues Passwort (mind. 6 Zeichen):")) || "" }; if (!gen && body.password.length < 6) return; await api("POST", "/api/remote/password", body); toast(t("Passwort geändert")); loadRemote(); }
 
