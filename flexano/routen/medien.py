@@ -19,6 +19,7 @@ from ..server import (  # noqa: E402
     settings,
 )
 from .. import server as _srv  # noqa: E402
+from ..tools import _int  # noqa: E402
 
 
 async def broadcast(ev):  # beim Aufruf nachschlagen (Tests können server.broadcast ersetzen)
@@ -28,24 +29,27 @@ async def broadcast(ev):  # beim Aufruf nachschlagen (Tests können server.broad
 # ------------------------------------------------------------------ Medien & Galerie
 @app.get("/api/media")
 async def media_list(kind: str = ""):
-    return {"items": media_mod.gallery(kind), "providers": {k: media_mod.available(k) for k in media_mod.ORDER},
+    return {"items": await asyncio.to_thread(media_mod.gallery, kind), "providers": {k: media_mod.available(k) for k in media_mod.ORDER},
             "settings": settings.get("media") or {}}
 
 
 @app.post("/api/media/create")
 async def media_create(body: dict):
-    kind, prompt = body.get("kind", "image"), (body.get("prompt") or "").strip()
+    kind, prompt, wer = str(body.get("kind") or "image"), str(body.get("prompt") or "").strip(), str(body.get("provider") or "")
     if not prompt:
         raise HTTPException(400, _t("Beschreibung fehlt"))
+
+    async def melden(text: str):
+        await broadcast({"type": "media_status", "kind": kind, "text": text})
     try:
         if kind == "music":
-            r = await media_mod.music(prompt, int(body.get("seconds") or 30), body.get("provider") or "")
+            r = await media_mod.music(prompt, _int(body.get("seconds"), 30, 3, 180), wer, melden)
         elif kind == "video":
-            r = await media_mod.video(prompt, int(body.get("seconds") or 8), body.get("provider") or "")
+            r = await media_mod.video(prompt, _int(body.get("seconds"), 8, 2, 120), wer, melden)
         else:
-            r = await media_mod.image(prompt, int(body.get("width") or 1024), int(body.get("height") or 1024), body.get("provider") or "")
+            r = await media_mod.image(prompt, _int(body.get("width"), 1024, 64, 4096), _int(body.get("height"), 1024, 64, 4096), wer, melden)
     except Exception as e:
-        raise HTTPException(400, str(e)[:400])
+        raise HTTPException(400, str(e)[:600])
     await broadcast({"type": "media_done", "kind": kind, **r})
     return r
 
@@ -87,7 +91,7 @@ async def local_delete(name: str):
 # ------------------------------------------------------------------ 3D-Werkstatt
 @app.get("/api/modelle3d")
 async def modelle3d_liste():
-    return {"items": modell3d.all_models(), "meshy": bool(modell3d.meshy_key())}
+    return {"items": await asyncio.to_thread(modell3d.all_models), "meshy": bool(modell3d.meshy_key())}
 
 
 @app.get("/api/modelle3d/{name}/datei/{fmt}")
@@ -110,8 +114,16 @@ async def modell3d_aktion(name: str, action: str):
         await viewer.show({"path": str(d / "modell.glb"), "title": modell3d.meta(d).get("title") or d.name})
         return {"ok": True}
     if action == "zurueck":
-        return {"text": _t(modell3d.rollback(d.name))}
+        return {"text": await asyncio.to_thread(modell3d.rollback, d.name)}
     if action == "ordner":
         from .. import apps
         return {"text": str(await apps.tool({"action": "open", "path": str(d)}))}
     raise HTTPException(400)
+
+
+@app.delete("/api/modelle3d/{name}")
+async def modell3d_loeschen(name: str):
+    d = modell3d.mdir(name)
+    if not (d / "modell.json").exists():
+        raise HTTPException(404)
+    return {"ok": True, "papierkorb": await asyncio.to_thread(papierkorb.weg, d, "modell3d", modell3d.meta(d).get("title") or d.name)}

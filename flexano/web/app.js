@@ -44,7 +44,7 @@ async function doLogin() { try { await api("POST", "/api/login", { password: $("
 function toast(text, ms = 4500, tap = null, knopf = "") {
   const box = $("toast"), d = document.createElement("div");
   d.textContent = text; d.title = text; d.onclick = () => { d.remove(); if (tap && !knopf) tap(); };
-  if (knopf) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = knopf; b.onclick = tap; d.append(b); }
+  if (knopf) { const b = document.createElement("button"); d.className = "mit"; b.className = "btn sm"; b.textContent = knopf; b.onclick = tap; d.append(b); }
   box.appendChild(d); while (box.children.length > 3) box.firstElementChild.remove();
   setTimeout(() => d.remove(), Math.min(ms, 8000));
 }
@@ -438,6 +438,7 @@ function listenEvents() {
     if (ev.type === "widgets_changed" && $("p-handy").classList.contains("on")) handyWidgets();
     if (ev.type === "handy_changed" && $("p-handy").classList.contains("on")) { loadHandy(); if (HANDY_PAIR) { HANDY_PAIR = null; $("handyPair").classList.add("hide"); toast("📱 " + t("Handy gekoppelt")); } }
     if (ev.type === "media_done" && $("p-gallery").classList.contains("on")) loadMediaGallery();
+    if (ev.type === "media_status" && $("mkBtn").disabled) mediaStatus(ev.text);
     if (ev.type === "local_pull" && $("p-local").classList.contains("on")) { clearTimeout(window.__lp); window.__lp = setTimeout(loadLocal, 700); }
     if (ev.type === "question_done") document.querySelectorAll("#q-" + ev.id).forEach((e) => e.remove());
     if (ev.type === "show") {

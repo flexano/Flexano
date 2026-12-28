@@ -23,17 +23,21 @@ async function studioSave() {
 function mkProviders() {
   const ps = MEDIA.providers[MKIND] || [];
   $("mkProv").innerHTML = `<option value="auto">${t("Automatisch (beste verfügbare)")}</option>` + ps.map((p) => `<option value="${p.id}" ${p.ready ? "" : "disabled"}>${p.label}${p.ready ? "" : " – " + p.note}</option>`).join("");
-  $("mkSecW").style.display = MKIND === "image" ? "none" : ""; $("mkSec").value = MKIND === "video" ? 10 : 30;
-  $("mkInfo").innerHTML = (MKIND === "image" ? t("Bilder: Pollinations geht auch ohne Key.") + " " : MKIND === "music" ? t("Musik: Ohne Key komponiert Flexano selbst eine Melodie (einfacher Synthesizer). Mit Pollinations-Key echte KI-Musik (Lyria, ElevenLabs).") + " " : t("Videos: Ohne Key macht Flexano ein Video aus KI-Bildern mit Kamerafahrten und Musik. Mit Pollinations-Key echte KI-Videos (Veo, Wan, Seedance, Kling).") + " ")
+  $("mkSecW").style.display = MKIND === "image" ? "none" : ""; $("mkFormW").style.display = MKIND === "image" ? "" : "none";
+  $("mkSec").value = MKIND === "video" ? 10 : 30; $("mkSec").max = MKIND === "video" ? 120 : 180;
+  $("mkInfo").innerHTML = (MKIND === "image" ? t("Bilder gehen ohne Key. Der Gratis-Dienst malt etwa alle 45 Sekunden eines.") + " " : MKIND === "music" ? t("Ohne Key schreibt die Text-KI die Noten, und Flexano spielt sie selbst (ohne Gesang). Mit Pollinations-Key gibt es echte KI-Musik, das kostet dort Guthaben.") + " " : t("Ohne Key macht Flexano das Video selbst: aus KI-Bildern mit Kamerafahrten, Untertiteln und Musik oder als programmierte Animation. Mit Pollinations-Key gibt es echte KI-Videos, das kostet dort Guthaben.") + " ")
     + (ps.some((p) => p.id === "pollinations_key" && !p.ready) ? `<a href="https://enter.pollinations.ai/keys" target="_blank">${t("Key holen")} ↗</a> <input type="password" id="pollKey" placeholder="${t("Pollinations-Key einfügen")}" style="width:220px;display:inline-block;margin-left:6px"><button class="btn sm" onclick="savePollKey()">${t("Speichern")}</button>` : "");
 }
 async function savePollKey() { const v = $("pollKey").value.trim(); if (!v) return; await api("POST", "/api/keys/pollinations", { key: v }); toast(t("Pollinations-Key gespeichert")); loadMediaGallery(); }
 async function mediaCreate() {
   const prompt = $("mkPrompt").value.trim(); if (!prompt) return toast(t("Bitte beschreiben, was entstehen soll."));
-  const b = $("mkBtn"); b.disabled = true; b.innerHTML = `<span class="spin"></span> ${MKIND === "image" ? t("male …") : MKIND === "music" ? t("komponiere …") : t("drehe Video … (einige Minuten)")}`;
-  try { const r = await api("POST", "/api/media/create", { kind: MKIND, prompt, provider: $("mkProv").value, seconds: +$("mkSec").value }); toast("✨ " + t("Fertig (über {name})", { name: r.provider })); $("mkPrompt").value = ""; GTAB = ""; await loadMediaGallery(); }
-  catch (e) {} finally { b.disabled = false; b.innerHTML = `${ic("wand-sparkles", "ic sm")} ${t("Erstellen")}`; }
+  const b = $("mkBtn"), [width, height] = MKFORM[$("mkForm").value] || MKFORM.quadrat; if (b.disabled) return;
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> ${MKIND === "image" ? t("male …") : MKIND === "music" ? t("komponiere …") : t("drehe Video … (einige Minuten)")}`;
+  try { const r = await api("POST", "/api/media/create", { kind: MKIND, prompt, provider: $("mkProv").value, seconds: +$("mkSec").value, width, height }); toast("✨ " + t("Fertig (über {name})", { name: r.provider })); $("mkPrompt").value = ""; await loadMediaGallery(); }
+  catch (e) {} finally { b.disabled = false; b.innerHTML = `${ic("wand-sparkles", "ic sm")} ${t("Erstellen")}`; mediaStatus(""); }
 }
+const MKFORM = { quadrat: [1024, 1024], quer: [1344, 768], hoch: [768, 1344] };
+function mediaStatus(text) { $("mkStatus").textContent = text; $("mkStatus").classList.toggle("hide", !text); }
 function drawMediaGallery() {
   const items = MEDIA.items.filter((x) => !GTAB || x.kind === GTAB);
   $("galCount").textContent = t("{n} Datei(en)", { n: items.length });

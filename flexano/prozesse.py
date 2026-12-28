@@ -136,6 +136,12 @@ def _alive(p) -> bool:
         return False
 
 
+def umgebung(**dazu: str) -> dict:
+    """Umgebung für fremde oder selbst gebaute Programme: alles wie gewohnt, nur ohne Schlüssel, Passwörter und Flexanos eigene Angaben."""
+    env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSW|FLEXANO|PYTHON", k, re.I)}
+    return {**env, "PYTHONUTF8": "1", **dazu}
+
+
 async def run(cmd: list, *, cwd=None, timeout: float = 60, env: dict | None = None, stdin: bytes | None = None,
               keep: int = 400_000, grace: float = 0.4) -> Result:
     """Programm unsichtbar ausführen und die Ausgabe einsammeln. Wirft nur, wenn es sich gar nicht starten lässt."""

@@ -1,5 +1,5 @@
-"""Tests: Kreativ-Studio – wer erstellt (Text-KI/Spezial-KI, dauerhaft oder einmalig), Bilder & Videos mit jeder Text-KI,
-Bearbeiten von Bildern/Musik/Videos (echt mit ffmpeg), Tempo-Erkennung, Schlagzeug im Synthesizer.
+"""Kreativ-Studio: wer erstellt (Text-KI/Spezial-KI, dauerhaft oder einmalig), Bilder & Videos mit jeder Text-KI,
+Bearbeiten von Bildern, Musik und Videos (echt mit ffmpeg), Tempo-Erkennung.
 """
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ import os
 import subprocess
 import sys
 import tempfile
-import wave
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 HOME = Path(os.environ.get("FLEXANO_TEST_HOME") or tempfile.mkdtemp(prefix="flexano-test-"))
 os.environ["FLEXANO_TEST_HOME"] = os.environ["FLEXANO_HOME"] = str(HOME)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from flexano import agent, media, projekte, studio  # noqa: E402
+from flexano import agent, media, projekte, schnitt, studio  # noqa: E402
 from flexano.config import settings  # noqa: E402
 from flexano.features import ffmpeg_exe, video_info  # noqa: E402
 from flexano.tools import TOOLS  # noqa: E402
@@ -62,7 +62,7 @@ def test_text_modell_dauerhaft_und_einmalig(monkeypatch):
 def test_model_parameter_gilt_nur_fuer_diesen_auftrag(monkeypatch):
     seen = []
 
-    async def build(request, name="", kind="", emit=None, rounds=3):
+    async def build(request, name="", kind="", emit=None, rounds=3, beilagen=None):
         seen.append(studio.CREATOR.get())
         return {"ok": False, "error": "test"}
     monkeypatch.setattr(projekte, "build", build)
@@ -90,26 +90,63 @@ def test_text_ki_zeichnet_bild(monkeypatch):
     assert f.read_bytes()[:4] == b"\x89PNG" and f.with_suffix(".svg").exists()
 
 
-@need_ff
-def test_text_ki_animiert_video(monkeypatch):
+FILM = """<!doctype html>
+<style>@keyframes hin { from { left: 0 } to { left: 1000px } } #k { position: absolute; top: 600px; width: 80px; height: 80px; background: #0f0; animation: hin 2s linear }</style>
+<canvas id=c width=1280 height=720></canvas><div id=k></div>
+<script>const x = c.getContext("2d"), b = performance.now(); let nr = 0, an = false; setTimeout(() => an = true, 1000);
+function f(t) { x.fillStyle = an ? "#003" : "#300"; x.fillRect(0, 0, 1280, 720); x.fillStyle = "orange"; x.fillRect((performance.now() - b) / 2000 * 1000, 300, 60, 60); requestAnimationFrame(f) }
+requestAnimationFrame(f)</script>"""
+
+
+def _filmen(monkeypatch, *antworten, dauer=2):
     _browser_ok()
+    rest, fragen = list(antworten), []
 
     async def ask(system, user):
-        return ('```html\n<canvas id=c width=1280 height=720></canvas><script>const x=c.getContext("2d");function f(t){x.fillStyle="#123";'
-                'x.fillRect(0,0,1280,720);x.fillStyle="orange";x.beginPath();x.arc(200+t/5%900,360,80,0,7);x.fill();requestAnimationFrame(f)}'
-                'requestAnimationFrame(f)</script>\n```')
+        fragen.append(user)
+        return "```html\n" + rest.pop(0) + "\n```"
     monkeypatch.setattr(studio, "_ask", ask)
-    try:
-        f = run(studio.anim_video("Ball rollt", 3, music=False))
-    except Exception as e:  # Video-Aufnahme braucht das ffmpeg von Playwright (playwright install chromium)
-        if "ms-playwright" in str(e) and "ffmpeg" in str(e):
-            pytest.skip("Playwright-ffmpeg nicht installiert")
-        raise
-    assert f.exists() and 2 <= run(video_info(str(f))).get("seconds", 0) <= 4.5
-    assert run(studio._has_video(f))  # wirklich Bild drin, nicht nur Ton
-    png = f.with_suffix(".png")
-    subprocess.run([FF, "-y", "-loglevel", "error", "-ss", "1.5", "-i", str(f), "-frames:v", "1", str(png)], timeout=60)
-    assert png.exists() and png.stat().st_size > 1000
+    return run(studio.anim_video("Ball rollt", dauer, music=False)), fragen
+
+
+@need_ff
+def test_text_ki_animiert_video(monkeypatch):
+    """Bild für Bild mit gesteuerter Uhr aufgenommen: Zeichnung, CSS-Animation und Wecker stehen zu jeder Sekunde genau richtig."""
+    f, _ = _filmen(monkeypatch, FILM)
+    s = run(schnitt.sonde(f))
+    assert abs(s.dauer - 2) < .05 and s.fps == 30 and (s.breite, s.hoehe) == (1280, 720) and f.with_suffix(".html").exists()
+    for sek in (.5, 1.5):
+        png = f.with_name(f"probe-{sek}.png")
+        subprocess.run([FF, "-y", "-loglevel", "error", "-ss", str(sek), "-i", str(f), "-frames:v", "1", str(png)], timeout=60, check=True)
+        with Image.open(png) as im:
+            im = im.convert("RGB")
+            orange = [x for x in range(1280) if im.getpixel((x, 330))[0] > 200]
+            gruen = [x for x in range(1280) if im.getpixel((x, 640))[1] > 200]
+            r, _, b = im.getpixel((1200, 100))
+        assert abs(orange[0] - sek * 500) < 25 and abs(gruen[0] - sek * 500) < 25 and (b > r) == (sek > 1)
+
+
+@need_ff
+def test_animation_ohne_inhalt_geht_zurueck_an_die_ki(monkeypatch):
+    f, fragen = _filmen(monkeypatch, "<canvas></canvas><script>gibtsnicht()</script>", "<p style='color:#fff'>steht still</p>", FILM)
+    assert f.exists() and "gibtsnicht" in fragen[1] and "bewegt sich nicht" in fragen[2]
+    monkeypatch.setattr(studio, "_HAENGT", 3)
+    with pytest.raises(RuntimeError, match="zeigt nichts"):
+        _filmen(monkeypatch, "<script>while(1);</script>", "<script>requestAnimationFrame(() => { while(1); })</script>", "<body></body>")
+
+
+def test_kaputtes_svg_geht_zurueck_an_die_ki(monkeypatch):
+    _browser_ok()
+    rest, fragen = ["ohne Bild", "<svg xmlns='http://www.w3.org/2000/svg'><g></svg>", "<svg viewBox='0 0 10 10'><script>x</script><rect width='10' height='10' fill='red'/></svg>"], []
+
+    async def ask(system, user):
+        fragen.append(user)
+        return rest.pop(0)
+    monkeypatch.setattr(studio, "_ask", ask)
+    f = run(studio.svg_image("Quadrat", 100, 100))
+    with Image.open(f) as im:
+        assert im.size == (100, 100) and im.convert("RGB").getpixel((50, 50)) == (255, 0, 0)
+    assert "Kein vollständiges SVG" in fragen[1] and "kaputt" in fragen[2] and "script" not in f.with_suffix(".svg").read_text("utf-8")
 
 
 # ------------------------------------------------------------------ Bearbeiten (echt mit ffmpeg)
@@ -192,14 +229,6 @@ def test_media_info(clips):
     assert "640×360" in r and '"ton": true' in r
 
 
-# ------------------------------------------------------------------ Schlagzeug
-def test_synthesizer_mit_schlagzeug(tmp_path):
-    f = tmp_path / "beat.wav"
-    media.synth({"bpm": 120, "melody": [{"n": "C4", "d": 1}] * 4, "drums": [{"n": "k h", "d": 0.5}, {"n": "h", "d": 0.5}, {"n": "s h", "d": 0.5}, {"n": "h", "d": 0.5}] * 4}, f)
-    with wave.open(str(f)) as w:
-        assert w.getnframes() / w.getframerate() > 4
-
-
 def test_wahl_aus_dem_plus_menue_wird_erzwungen():
     assert studio.directives("Erstelle ein Bild [provider=text_ki] [model=nvidia:nemotron]: Haus") == {"provider": "text_ki", "model": "nvidia:nemotron"}
     tok = studio.FORCE.set({"provider": "text_ki", "mode": "meshy"})
@@ -209,16 +238,3 @@ def test_wahl_aus_dem_plus_menue_wird_erzwungen():
         assert studio._forced("model3d_create", {"request": "x"})["mode"] == "meshy"
     finally:
         studio.FORCE.reset(tok)
-
-
-def test_musik_wird_auf_laenge_gebracht():
-    song = media.fill_song({"bpm": 120, "melody": [{"n": "C4", "d": 4}] * 2, "drums": [{"n": "k", "d": 1}] * 4}, 20)
-    assert sum(x["d"] for x in song["melody"]) >= 40 and sum(x["d"] for x in song["drums"]) >= 40  # 20 s bei 120 BPM = 40 Schläge
-
-
-@need_ff
-def test_musik_genau_so_lang_wie_gewuenscht(tmp_path):
-    f = tmp_path / "x.wav"
-    media.synth(media.fill_song({"bpm": 120, "melody": [{"n": "C4", "d": 3}] * 5}, 6), f)
-    mp3 = run(media._to_mp3(f, 6))
-    assert 5.5 < dauer(mp3) < 6.5

@@ -127,18 +127,22 @@ def _q(s: str) -> str:
     return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def open_terminal(cmd: list[str], cwd: str | None = None):
+# Terminal-Programme und wie sie einen Befehl annehmen; das vom Nutzer eingestellte zuerst
+TERMINALS = [["x-terminal-emulator", "-e"], ["gnome-terminal", "--"], ["konsole", "-e"], ["xfce4-terminal", "-x"], ["mate-terminal", "-x"], ["kitty"], ["alacritty", "-e"],
+             ["xterm", "-e"]]
+
+
+def open_terminal(cmd: list[str], cwd: str | None = None, env: dict | None = None):
     """Neues Terminal-Fenster mit einem Befehl öffnen."""
     if IS_WIN:
-        subprocess.Popen(["cmd", "/c", "start", "Flexano", "cmd", "/k", *cmd], cwd=cwd)
+        subprocess.Popen(["cmd", "/c", "start", "Flexano", "cmd", "/k", *cmd], cwd=cwd, env=env)
     elif IS_MAC:
         line = " ".join(_sh_quote(c) for c in cmd)
         osa(f'tell application "Terminal" to do script {_q((f"cd {_sh_quote(cwd)}; " if cwd else "") + line)}')
     else:
-        for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"):
-            if has(t):
-                subprocess.Popen([t, "--", *cmd] if t == "gnome-terminal" else [t, "-e", " ".join(_sh_quote(c) for c in cmd)],
-                                 cwd=cwd, start_new_session=True)
+        for t in TERMINALS:
+            if has(t[0]):
+                subprocess.Popen([*t, *cmd], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 return
         nope("Ein Terminal öffnen")
 

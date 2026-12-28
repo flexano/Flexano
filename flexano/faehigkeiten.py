@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 import time
 
-from .config import settings
 from . import store
+from .config import settings
+from .i18n import t as _t
 
 STATES = {"ok": "✔", "teilweise": "!", "fehlt": "✘", "optional": "·"}
 
@@ -59,44 +60,44 @@ def check() -> list[dict]:
     main, prem = _usable("free_main"), _usable("premium")
     provs = sorted({_prov(r) for r in main})
     if not main and not prem:
-        add("denken", "Denken & Antworten", "fehlt", "kein Modell", "Ohne KI-Anbieter geht nichts. Am schnellsten: ein Key von NVIDIA, Groq oder Google Gemini.",
-            {"action": "setup", "label": "Einrichten"}, ("nvidia", "groq", "gemini", "openrouter"))
+        add("denken", _t("Denken & Antworten"), "fehlt", _t("kein Modell"), _t("Ohne KI-Anbieter geht nichts. Am schnellsten: ein Key von NVIDIA, Groq oder Google Gemini."),
+            {"action": "setup", "label": _t("Einrichten")}, ("nvidia", "groq", "gemini", "openrouter"))
     elif len(provs) < 2:
-        add("denken", "Denken & Antworten", "teilweise", f"nur {', '.join(_label(p) for p in provs) or 'Premium'}",
-            "Nur ein Anbieter: ist der am Limit oder gestört, steht Flexano still. Ein zweiter Anbieter springt dann ein.",
+        add("denken", _t("Denken & Antworten"), "teilweise", _t("nur {name}", name=", ".join(_label(p) for p in provs) or "Premium"),
+            _t("Nur ein Anbieter: ist der am Limit oder gestört, steht Flexano still. Ein zweiter Anbieter springt dann ein."),
             None, ("groq", "nvidia", "gemini", "openrouter", "cerebras", "mistral"))
     else:
-        add("denken", "Denken & Antworten", "ok", f"{len(main)} Modelle bei {len(provs)} Anbietern (mit Ersatz)")
+        add("denken", _t("Denken & Antworten"), "ok", _t("{n} Modelle bei {p} Anbietern (mit Ersatz)", n=len(main), p=len(provs)))
 
     fast = _usable("free_fast")
-    add("schnell", "Schnelle Entscheidungen", "ok" if fast else ("teilweise" if main else "fehlt"),
-        fast[0] if fast else "nimmt das Hauptmodell (langsamer)", "" if fast else "Ein kleines, schnelles Modell macht Flexano flotter.",
-        None if fast else {"action": "auto_models", "label": "Automatisch wählen"}, () if fast else ("groq", "cerebras", "gemini"))
+    add("schnell", _t("Schnelle Entscheidungen"), "ok" if fast else ("teilweise" if main else "fehlt"),
+        fast[0] if fast else _t("nimmt das Hauptmodell (langsamer)"), "" if fast else _t("Ein kleines, schnelles Modell macht Flexano flotter."),
+        None if fast else {"action": "auto_models", "label": _t("Automatisch wählen")}, () if fast else ("groq", "cerebras", "gemini"))
 
     chk = _usable("free_checker")
     other = [r for r in chk if main and _family(r) != _family(main[0])]
-    add("pruefer", "Prüfer (zweite Meinung)", "ok" if other else ("teilweise" if chk or main else "fehlt"),
-        other[0] if other else (chk[0] if chk else "keiner"),
-        "" if other else "Am besten prüft ein Modell aus einer ANDEREN Familie – es sieht andere Fehler.",
-        None if other else {"action": "auto_models", "label": "Automatisch wählen"}, () if other else ("groq", "gemini", "nvidia"))
+    add("pruefer", _t("Prüfer (zweite Meinung)"), "ok" if other else ("teilweise" if chk or main else "fehlt"),
+        other[0] if other else (chk[0] if chk else _t("keiner")),
+        "" if other else _t("Am besten prüft ein Modell aus einer ANDEREN Familie – es sieht andere Fehler."),
+        None if other else {"action": "auto_models", "label": _t("Automatisch wählen")}, () if other else ("groq", "gemini", "nvidia"))
 
     vis = _usable("vision")
-    add("sehen", "Bilder verstehen", "ok" if vis else "fehlt", vis[0] if vis else "kein Bild-Modell",
-        "" if vis else "Damit Flexano Fotos, Screenshots und Dokumente sieht.", None if vis else {"action": "auto_models", "label": "Automatisch suchen"},
+    add("sehen", _t("Bilder verstehen"), "ok" if vis else "fehlt", vis[0] if vis else _t("kein Bild-Modell"),
+        "" if vis else _t("Damit Flexano Fotos, Screenshots und Dokumente sieht."), None if vis else {"action": "auto_models", "label": _t("Automatisch suchen")},
         () if vis else ("gemini", "openrouter", "groq"))
 
     stt = speech.stt_chain()
     cloud = [r for r in stt if r != "lokal"]
-    add("hoeren", "Hören (Sprache verstehen)", "ok" if len(stt) >= 2 else ("teilweise" if stt else "fehlt"),
-        " → ".join(stt[:3]) or "nichts",
-        "" if len(stt) >= 2 else ("Nur ein Weg – fällt der aus, versteht Flexano dich nicht. Tipp: lokale Erkennung installieren (offline)." if stt
-                                  else "Für Sprechen, Telefonieren und Sprachnachrichten. Groq oder OpenAI liefern Whisper."),
-        None if "lokal" in stt else {"action": "install_whisper", "label": "Lokale Erkennung installieren (~150 MB)"},
+    add("hoeren", _t("Hören (Sprache verstehen)"), "ok" if len(stt) >= 2 else ("teilweise" if stt else "fehlt"),
+        " → ".join(stt[:3]) or _t("nichts"),
+        "" if len(stt) >= 2 else (_t("Nur ein Weg – fällt der aus, versteht Flexano dich nicht. Tipp: lokale Erkennung installieren (offline).") if stt
+                                  else _t("Für Sprechen, Telefonieren und Sprachnachrichten. Groq oder OpenAI liefern Whisper.")),
+        None if "lokal" in stt else {"action": "install_whisper", "label": _t("Lokale Erkennung installieren (~150 MB)")},
         () if cloud else ("groq", "openai", "gemini"))
 
     tts = speech.tts_chain()
-    add("sprechen", "Sprechen (Stimme)", "ok" if len(tts) >= 2 else ("teilweise" if tts else "fehlt"), " → ".join(tts[:3]) or "nur Browser",
-        "" if len(tts) >= 2 else "Eine zweite Stimme springt ein, wenn die erste ausfällt.", None, () if len(tts) >= 2 else ("gemini", "openai"))
+    add("sprechen", _t("Sprechen (Stimme)"), "ok" if len(tts) >= 2 else ("teilweise" if tts else "fehlt"), " → ".join(tts[:3]) or _t("nur Browser"),
+        "" if len(tts) >= 2 else _t("Eine zweite Stimme springt ein, wenn die erste ausfällt."), None, () if len(tts) >= 2 else ("gemini", "openai"))
 
     try:
         rs = remote.status()
@@ -105,38 +106,37 @@ def check() -> list[dict]:
     away = bool(rs.get("tunnel_url") or rs.get("lan"))
     ring = bool(settings.get("telegram.enabled")) or any((settings.get(f"channels.{k}") or {}).get("enabled") for k in ("ntfy", "discord", "signal", "matrix"))
     if not stt:
-        st, tip = "fehlt", "Telefonieren braucht Spracherkennung (siehe „Hören“)."
+        st, tip = "fehlt", _t("Telefonieren braucht Spracherkennung (siehe „Hören“).")
     elif not away or not ring:
         st = "teilweise"
-        tip = " ".join(x for x in ("Geht nur am PC – fürs Handy den Fernzugriff einschalten." if not away else "",
-                                   "Kein Handy-Kanal zum Klingeln – am einfachsten Telegram oder ntfy." if not ring else "") if x)
+        tip = " ".join(x for x in (_t("Geht nur am PC – fürs Handy den Fernzugriff einschalten.") if not away else "",
+                                   _t("Kein Handy-Kanal zum Klingeln – am einfachsten Telegram oder ntfy.") if not ring else "") if x)
     else:
         st, tip = "ok", ""
-    add("telefon", "Telefonieren", st, ("PC + Handy" if away else "nur am PC") + (" · klingelt über Kanäle" if ring else ""), tip,
-        {"action": "page:remote", "label": "Fernzugriff einrichten"} if not away else ({"action": "page:channels", "label": "Kanal einrichten"} if not ring else None))
+    add("telefon", _t("Telefonieren"), st, (_t("PC + Handy") if away else _t("nur am PC")) + (" · " + _t("klingelt über Kanäle") if ring else ""), tip,
+        {"action": "page:remote", "label": _t("Fernzugriff einrichten")} if not away else ({"action": "page:channels", "label": _t("Kanal einrichten")} if not ring else None))
 
     img = [x for x in media.available("image") if x["ready"]]
-    add("malen", "Bilder malen", "ok" if img else "fehlt", ", ".join(x["label"] for x in img[:2]) or "nichts")
-    for cid, name, kind in (("musik", "Musik machen", "music"), ("video", "Videos machen", "video")):
-        ready = [x for x in media.available(kind) if x["ready"] and x["id"] != "lokal"]
-        real = [x for x in ready if x["id"] != "gemini"]  # Gemini/Lyria geht nur mit Google-Abrechnung
-        gem = any(x["id"] == "gemini" for x in ready)
-        what = "Musik" if kind == "music" else "Videos"
-        add(cid, name, "ok" if real else "teilweise", real[0]["label"] if real else ("Gemini (nur mit Google-Abrechnung)" if gem else "nur einfach (selbst gebaut)"),
-            "" if real else f"Echte KI-{what} mit einem Pollinations-Key (enter.pollinations.ai)" + (" – oder Abrechnung bei Google einschalten." if gem else "."),
-            None if real else {"action": "page:gallery", "label": "Key eintragen"})
+    add("malen", _t("Bilder malen"), "ok" if img else "fehlt", ", ".join(x["label"] for x in img[:2]) or _t("nichts"))
+    for cid, name, kind, selbst, mehr in (
+            ("musik", _t("Musik machen"), "music", _t("komponiert und spielt selbst (ohne Gesang)"),
+             _t("Lieder mit Gesang gehen mit einem Pollinations-Key (enter.pollinations.ai, kostet dort Guthaben).")),
+            ("video", _t("Videos machen"), "video", _t("aus KI-Bildern mit Musik oder als Animation"),
+             _t("Gefilmt wirkende KI-Videos gehen mit einem Pollinations-Key (enter.pollinations.ai, kostet dort Guthaben)."))):
+        echt = any(x["id"] == "pollinations_key" and x["ready"] for x in media.available(kind))
+        add(cid, name, "ok", "Pollinations" if echt else selbst, "" if echt else mehr, None if echt else {"action": "page:gallery", "label": _t("Key eintragen")})
 
     eng = settings.get("tools.web_search_engine") or "gratis"
     own = eng != "gratis" and settings.secret("searxng_url" if eng == "searxng" else f"{eng}_api_key")
-    add("suche", "Im Internet suchen", "ok", eng.capitalize() if own else "You.com, Exa, Bing (gratis, ohne Konto)")
+    add("suche", _t("Im Internet suchen"), "ok", eng.capitalize() if own else _t("You.com, Exa, Bing (gratis, ohne Konto)"))
 
-    add("premium", "Premium-KI (für sehr schwere Aufgaben)", "ok" if prem else "optional", prem[0] if prem else "keine",
-        "" if prem else "Optional: Claude oder ChatGPT für Regler 1–3.", None, () if prem else ("anthropic", "openai"))
+    add("premium", _t("Premium-KI (für sehr schwere Aufgaben)"), "ok" if prem else "optional", prem[0] if prem else _t("keine"),
+        "" if prem else _t("Optional: Claude oder ChatGPT für Regler 1–3."), None, () if prem else ("anthropic", "openai"))
 
     loc = settings.get("models.local") or []
-    add("offline", "Ohne Internet", "ok" if loc else "optional", loc[0] if loc else "nein",
-        "" if loc else "Optional: mit Ollama läuft Flexano auch ohne Internet (auf diesem PC eher langsam).",
-        None if loc else {"action": "page:local", "label": "Lokale KI ansehen"})
+    add("offline", _t("Ohne Internet"), "ok" if loc else "optional", loc[0] if loc else _t("nein"),
+        "" if loc else _t("Optional: mit Ollama läuft Flexano auch ohne Internet (auf diesem PC eher langsam)."),
+        None if loc else {"action": "page:local", "label": _t("Lokale KI ansehen")})
     return out
 
 
@@ -158,7 +158,7 @@ async def auto_fix(include_downloads: bool = False) -> list[str]:
         from . import voice
         if not voice.installed().get("faster_whisper"):
             await voice.install("faster_whisper")
-            done.append("Lokale Spracherkennung installiert")
+            done.append(_t("Lokale Spracherkennung installiert"))
     return done
 
 
@@ -192,18 +192,18 @@ def cli(fix: bool = False):
     from .cli import B, D, X, G, Y, R, say, head
     col = {"ok": G + "✔" + X, "teilweise": Y + "!" + X, "fehlt": R + "✘" + X, "optional": D + "·" + X}
     if fix:
-        say("Richte ein, was mit deinen Keys geht …")
-        for line in asyncio.run(auto_fix()) or ["Nichts zu tun."]:
+        say(_t("Richte ein, was mit deinen Keys geht …"))
+        for line in asyncio.run(auto_fix()) or [_t("Nichts zu tun.")]:
             say("  " + line)
-    head("Reichen deine KI-Modelle? (Fähigkeiten-Check)")
+    head(_t("Reichen deine KI-Modelle? (Fähigkeiten-Check)"))
     for c in check():
         say(f"{col[c['status']]} {B}{c['name']:<34}{X} {c['uses']}")
         if c["tip"]:
             say(f"    {D}{c['tip']}{X}")
         if c["add"]:
-            say(f"    {D}Würde helfen: " + ", ".join(f"{a['label']} ({a['url']})" for a in c["add"][:3]) + X)
+            say(f"    {D}" + _t("Würde helfen:") + " " + ", ".join(f"{a['label']} ({a['url']})" for a in c["add"][:3]) + X)
     print()
     s = summary()
     if s["gaps"] and not fix:
-        say(f"Automatisch einrichten, was mit deinen Keys geht: {B}flexano check --fix{X}")
-        say(f"Neuen Key eintragen: {B}flexano keys add ANBIETER{X}   ·   Modus: {s['mode']} (auto · fragen · aus) → flexano setup ki\n")
+        say(_t("Automatisch einrichten, was mit deinen Keys geht:") + f" {B}flexano check --fix{X}")
+        say(_t("Neuen Key eintragen:") + f" {B}flexano keys add {_t('ANBIETER')}{X}   ·   " + _t("Modus: {m} (auto · fragen · aus) → flexano setup ki", m=s["mode"]) + "\n")

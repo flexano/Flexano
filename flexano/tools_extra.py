@@ -22,14 +22,21 @@ async def t_look(a, ctx):
     return await features.describe_images([await asyncio.to_thread(features.image_from_file, str(p))], str(a.get("question") or ""))
 
 
-@tool("image_generate", "image_generate", "Malt ein Bild nach Beschreibung und speichert es (Galerie). Anbieter automatisch (Pollinations, NVIDIA, Gemini …). "
-      "Beschreibung am besten auf Englisch und detailliert.",
+def _melder(ctx):
+    """Zwischenstände („Bild 2 von 4 …“) als Statuszeile im Chat zeigen."""
+    async def melden(text: str):
+        await ctx.emit({"type": "status", "text": text})
+    return melden
+
+
+@tool("image_generate", "image_generate", "Malt ein Bild nach Beschreibung und speichert es (Galerie). Anbieter automatisch (Pollinations, NVIDIA …; geht einer nicht, übernimmt der nächste). "
+      "Beschreibung am besten auf Englisch und detailliert. Mehrere Bilder: nacheinander aufrufen.",
       {"prompt": S("Bildbeschreibung"), "width": S("Breite (Standard 1024)", "integer"), "height": S("Höhe (Standard 1024)", "integer"),
        "provider": S("auto, pollinations, nvidia, gemini, openai oder text_ki (die Text-KI zeichnet selbst als SVG) – nur angeben, wenn der Nutzer es so will")}, ["prompt"])
 async def t_img(a, ctx):
     from . import media
     try:
-        r = await media.image(a["prompt"], _int(a.get("width"), 1024, 64, 4096), _int(a.get("height"), 1024, 64, 4096), a.get("provider") or "")
+        r = await media.image(a["prompt"], _int(a.get("width"), 1024, 64, 4096), _int(a.get("height"), 1024, 64, 4096), a.get("provider") or "", _melder(ctx))
     except Exception as e:
         return f"Bild konnte nicht erstellt werden: {e}"
     await ctx.emit({"type": "image", "path": r["path"]})
@@ -37,14 +44,14 @@ async def t_img(a, ctx):
 
 
 @tool("music_create", "media", "Erstellt Musik/ein Lied nach Beschreibung (Stimmung, Stil, Instrumente) und zeigt es an. Anbieter automatisch: "
-      "Pollinations (mit Key: echte KI-Musik), Google Lyria, sonst komponiert Flexano selbst eine Melodie (lokal).",
-      {"prompt": S("Beschreibung, z. B. 'fröhlicher Sommer-Pop mit Gitarre'"), "seconds": S("Länge in Sekunden (Standard 30)", "integer"),
+      "Pollinations (mit Key: echte KI-Musik), sonst schreibt die Text-KI die Noten und Flexano spielt sie selbst (ohne Gesang).",
+      {"prompt": S("Beschreibung, z. B. 'fröhlicher Sommer-Pop mit Gitarre'"), "seconds": S("Länge in Sekunden (Standard 30, höchstens 180)", "integer"),
        "provider": S("auto, pollinations_key, gemini (Lyria) oder lokal (Text-KI komponiert) – nur angeben, wenn der Nutzer es so will")}, ["prompt"])
 async def t_music(a, ctx):
     from . import media, viewer
-    await ctx.emit({"type": "status", "text": "Erstelle Musik … (kann 1–3 Minuten dauern)"})
+    await ctx.emit({"type": "status", "text": _t("Erstelle Musik …")})
     try:
-        r = await media.music(a["prompt"], _int(a.get("seconds"), 30, 1, 600), a.get("provider") or "")
+        r = await media.music(a["prompt"], _int(a.get("seconds"), 30, 3, 180), a.get("provider") or "", _melder(ctx))
     except Exception as e:
         return f"Musik konnte nicht erstellt werden: {e}"
     await viewer.show({"path": r["path"], "title": "🎵 " + (r.get("title") or a["prompt"][:60])}, ctx)
@@ -52,13 +59,14 @@ async def t_music(a, ctx):
 
 
 @tool("video_create", "media", "Erstellt ein kurzes Video nach Beschreibung und zeigt es an. Anbieter automatisch: Pollinations (mit Key: echte KI-Videos "
-      "wie Veo/Wan/Seedance), sonst lokal aus KI-Bildern + Musik mit Kamerafahrten.",
-      {"prompt": S("Beschreibung des Videos"), "seconds": S("Länge in Sekunden (Standard 8)", "integer"), "provider": S("auto, pollinations_key, lokal (Diashow) oder text_ki (Text-KI programmiert eine Animation) – nur auf Wunsch")}, ["prompt"])
+      "wie Veo/Wan/Seedance), sonst selbst gemacht: lokal (KI-Bilder mit Kamerafahrten, Untertiteln und Musik) oder text_ki (programmierte Animation, "
+      "gut für Erklärvideos, Schrift, Formen, Diagramme).",
+      {"prompt": S("Beschreibung des Videos"), "seconds": S("Länge in Sekunden (Standard 8)", "integer"), "provider": S("auto, pollinations_key, lokal (Bilder mit Kamerafahrten) oder text_ki (Animation). Weglassen, wenn nichts davon besser passt")}, ["prompt"])
 async def t_video(a, ctx):
     from . import media, viewer
-    await ctx.emit({"type": "status", "text": "Erstelle Video … (kann einige Minuten dauern)"})
+    await ctx.emit({"type": "status", "text": _t("Erstelle Video … (kann einige Minuten dauern)")})
     try:
-        r = await media.video(a["prompt"], _int(a.get("seconds"), 8, 1, 120), a.get("provider") or "")
+        r = await media.video(a["prompt"], _int(a.get("seconds"), 8, 2, 120), a.get("provider") or "", _melder(ctx))
     except Exception as e:
         return f"Video konnte nicht erstellt werden: {e}"
     await viewer.show({"path": r["path"], "title": "🎬 " + a["prompt"][:60]}, ctx)

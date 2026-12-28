@@ -1040,12 +1040,16 @@ def deletes(name: str, args: dict) -> str:
 
 
 def _file_args(args: dict) -> list[str]:
-    """Alle Datei-Angaben eines Werkzeug-Aufrufs (ohne Webadressen und lange Texte)."""
-    out = []
-    for k in ("path", "file", "src", "source", "local", "image", "attach"):
-        v = args.get(k)
-        out += [x for x in (v if isinstance(v, list) else [v])
-                if isinstance(x, str) and 0 < len(x) < 1000 and "\n" not in x and not x.startswith(("http://", "https://"))]
+    """Alle Datei-Angaben eines Werkzeug-Aufrufs, auch in einzelnen Schritten (ops) – ohne Webadressen und lange Texte."""
+    out, ops = [], args.get("ops")
+    if isinstance(ops, str):
+        from .providers import repair_json
+        ops = repair_json(ops)
+    for teil in (args, *(o for o in (ops if isinstance(ops, list) else [ops]) if isinstance(o, dict))):
+        for k in ("path", "file", "files", "src", "source", "local", "image", "attach"):
+            v = teil.get(k)
+            out += [x for x in (v if isinstance(v, list) else [v])
+                    if isinstance(x, str) and 0 < len(x) < 1000 and "\n" not in x and not x.startswith(("http://", "https://"))]
     return out
 
 
@@ -1094,12 +1098,18 @@ def access_check(name: str, args: dict) -> tuple[str, str]:
         if name in WRITE_TOOLS or (name == "desktop" and args.get("action") not in ("screenshot", "clipboard_get", "info", "notify")):
             return "Nur-Lesen-Modus: Ich darf nichts verändern oder ausführen. Sag dem Nutzer, was du tun würdest.", ""
     if not name.startswith("mcp__") and name not in ("github", "http_request"):
+        eng, fremd = (settings.get("access.scope") or "lesen_ueberall") in ("arbeitsordner", "ordner") and name not in PATH_TOOLS, []
         for x in _file_args(args):  # auch Wissensbasis, Medien, Anhänge …
             try:
-                if schutz.private_path(_path(x)):
+                p = _path(x)
+                if schutz.private_path(p):
                     return "Diese Datei ist geschützt (Schlüssel/Tresor).", ""
             except (OSError, ValueError, RuntimeError):
                 continue
+            if eng and not _in_roots(p):
+                fremd.append(str(p))
+        if fremd:
+            return "", "Zugriff außerhalb der freigegebenen Ordner: " + ", ".join(fremd[:8])
     if name in PATH_TOOLS and args.get("path") and not str(args["path"]).startswith(("http://", "https://")):
         p = _path(args["path"])
         if schutz.private_path(p):

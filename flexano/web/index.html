@@ -45,7 +45,7 @@ h2{font-size:15.5px;margin:24px 0 10px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:14px}
 .card.hl{border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid2>*,.grid>*,.grid4>*{min-width:0}
 .ghi{display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)}.ghi:last-child{border:0}.ghi .t{flex:1;min-width:0}.ghi .t a{font-weight:600}.ghi .ai{display:flex;gap:4px;flex-wrap:wrap}.ghbadge{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);margin-left:4px}.ghbadge.gruen{color:#15803d;border-color:#22c55e66}.ghbadge.rot{color:#b91c1c;border-color:#ef444466}.ghbadge.laeuft{color:#a16207;border-color:#eab30866}#ghBody pre{max-height:60vh;overflow:auto;background:var(--panel2);padding:12px;border-radius:10px;font-size:12.5px}
 #accPill.warn{color:#c2410c;border-color:color-mix(in srgb,#ea580c 55%,transparent);background:color-mix(in srgb,#ea580c 10%,transparent)}
 #accPop .opt.on{background:color-mix(in srgb,var(--accent) 12%,transparent)}
@@ -281,7 +281,7 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .question .opts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 #qDock{position:fixed;right:18px;top:18px;width:min(420px,calc(100vw - 36px));z-index:60;display:flex;flex-direction:column;gap:8px}
 #qDock .question{box-shadow:var(--shadow);background:var(--panel)}
-@media (max-width:800px){.showwrap{flex-direction:column}.showlist{width:100%;max-height:200px}}
+@media (max-width:800px){.showwrap{flex-direction:column}.showlist{width:100%;max-height:200px}.showmain{width:100%}}
 /* ================================================================== Flexano Design 2 */
 :root{
   --r:18px;--r-sm:calc(var(--r)*.62);--r-lg:calc(var(--r)*1.35);--r-pill:999px;--fs:14px;--d:1;
@@ -589,6 +589,8 @@ body.tgapp nav,body.tgapp .sessions{display:none!important}body.tgapp #callBox{b
 /* Galerie */
 .galgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
 .gitem{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow-sm)}
+.pbild{display:block;width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer;aspect-ratio:22/15;object-fit:cover}
+.pbild.ohne{display:grid;place-items:center;cursor:default;color:var(--accent);background:linear-gradient(150deg,var(--panel3),var(--panel2))}.pbild.ohne svg{width:52px;height:52px;opacity:.75}
 .gitem img,.gitem video{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:var(--panel3);cursor:pointer}
 .gitem .gm{height:120px;display:grid;place-items:center;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,var(--panel)),color-mix(in srgb,var(--accent2) 20%,var(--panel)));color:var(--accent)}
 .gitem .gm .ic{width:42px;height:42px}
@@ -935,7 +937,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 .toast div{pointer-events:auto;cursor:pointer;font-size:12px!important;line-height:1.3;padding:6px 10px!important;border-radius:10px!important;max-width:100%;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:calc(2.6em + 12px);opacity:.94;box-shadow:0 6px 16px -8px rgba(0,0,0,.45)!important}
 .toast div .ic{width:13px;height:13px}
-.toast div .btn{margin-left:10px;padding:3px 9px;font-size:12px;vertical-align:middle}
+.toast div.mit{display:flex;align-items:center;gap:10px;max-height:none;white-space:nowrap}.toast div .btn{padding:3px 9px;font-size:12px}
 .zeile{padding:9px 6px;border-bottom:1px solid var(--line);gap:10px}.zeile:last-child{border-bottom:0}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .quickask input:focus,.quickask input:focus-visible{box-shadow:none!important;outline:none!important}
@@ -1839,9 +1841,11 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <p class="sub">Bilder, Musik und Videos erstellen – und alles, was Flexano erstellt hat, an einem Ort. Im Chat geht es genauso: „Mal mir …“, „Mach mir ein Lied über …“, „Erstelle ein Video von …“.</p>
   <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-sparkles"/></svg></span>Neu erstellen</b></div>
     <div class="row" style="margin-bottom:10px"><div class="seg" id="mkKind"><button data-v="image" class="on"><svg class="ic sm"><use href="#i-image"/></svg> Bild</button><button data-v="music"><svg class="ic sm"><use href="#i-music"/></svg> Musik</button><button data-v="video"><svg class="ic sm"><use href="#i-film"/></svg> Video</button></div>
-      <select id="mkProv" style="width:auto"></select><span id="mkSecW" class="row small"><input type="number" id="mkSec" value="30" style="width:80px"> Sekunden</span></div>
+      <select id="mkProv" style="width:auto"></select><span id="mkFormW"><select id="mkForm" style="width:auto"><option value="quadrat">Quadrat</option><option value="quer">Querformat</option><option value="hoch">Hochformat</option></select></span>
+      <span id="mkSecW" class="row small"><input type="number" id="mkSec" value="30" min="3" style="width:80px"> Sekunden</span></div>
     <div class="row" style="flex-wrap:nowrap"><input type="text" id="mkPrompt" placeholder="Beschreibung, z. B. „Ein Fuchs im Weltall, digitale Kunst“" style="flex:1" onkeydown="if(event.key==='Enter')mediaCreate()">
       <button class="btn pri" id="mkBtn" onclick="mediaCreate()"><svg class="ic sm"><use href="#i-wand-sparkles"/></svg> Erstellen</button></div>
+    <div id="mkStatus" class="small hide" style="margin-top:8px" role="status"></div>
     <div id="mkInfo" class="small muted" style="margin-top:8px"></div>
   </div>
   <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-sliders-horizontal"/></svg></span>Wer erstellt?</b></div>

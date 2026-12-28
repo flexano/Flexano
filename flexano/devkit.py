@@ -66,12 +66,40 @@ def _code_block(text: str, lang: str = "") -> str:
     return (max(m, key=len) if m else text or "").strip()
 
 
-async def _ask(system: str, user: str) -> str:
+async def _ask(system: str, user: str, zweck: str = "werkstatt") -> str:
+    """Das gewählte Text-Modell fragen (Baupläne, Code, Zeichnungen). Bricht die Antwort ab, weil sie zu lang wird, schreibt es sie zu Ende."""
     from .agent import llm
-    quiet = lambda ev: asyncio.sleep(0)
-    from .studio import creator_models  # gewähltes Text-Modell für Baupläne & Code (einmalig oder als Standard)
-    rep = await llm(creator_models(), [{"role": "system", "content": system}, {"role": "user", "content": user}], None, quiet, "werkstatt")
-    return rep.text
+    from .providers import ProviderError
+    from .studio import creator_models
+    anfang = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    msgs, out = anfang, ""
+    for _ in range(4):
+        try:
+            rep = await llm(creator_models(), msgs, None, lambda ev: asyncio.sleep(0), zweck)
+        except ProviderError:
+            if out:
+                break  # lieber der Anfang als nichts – was fehlt, merken die Prüfungen danach
+            raise
+        out = anhaengen(out, rep.text)
+        if not rep.cut or not rep.text.strip():
+            break
+        msgs = [*anfang, {"role": "assistant", "content": out},
+                {"role": "user", "content": "Deine Antwort wurde mittendrin abgeschnitten. Schreib genau an der Stelle weiter, an der du aufgehört hast, wenn nötig mitten "
+                                            "in der Zeile – ohne Einleitung, ohne neuen Codeblock-Anfang und ohne etwas zu wiederholen."}]
+    return out
+
+
+def anhaengen(bisher: str, weiter: str) -> str:
+    """Fortsetzung an eine abgeschnittene Antwort hängen, auch wenn das Modell den Codeblock neu anfängt oder die letzten Zeilen wiederholt."""
+    if not bisher:
+        return weiter or ""
+    offen = len(re.findall(r"^[ \t]*```", bisher, re.M)) % 2
+    if offen:
+        weiter = re.sub(r"^\s*```[\w+-]*[ \t]*\n", "", weiter or "", count=1)
+    for n in range(min(len(bisher), len(weiter), 600), 11, -1):
+        if bisher.endswith(weiter[:n]):
+            return bisher + weiter[n:]
+    return bisher + (weiter or "")
 
 
 _WILL_SEITE = re.compile(r"dashboard|oberfläche|benutzeroberfl|\b(?:eigene|neue|kleine|extra)\w*\s+(?:\w+\s+)?(?:seite|ansicht|anzeige|übersicht)|"
@@ -188,7 +216,6 @@ EDITORS = [
     ("helix", "Helix (Terminal)", ["hx", "helix"], True), ("micro", "Micro (Terminal)", ["micro"], True), ("nano", "Nano (Terminal)", ["nano"], True),
     ("files", "Dateimanager", ["explorer" if sys.platform == "win32" else "open" if sys.platform == "darwin" else "xdg-open"], False),
 ]
-TERMINALS = [["gnome-terminal", "--"], ["konsole", "-e"], ["xfce4-terminal", "-x"], ["kitty"], ["alacritty", "-e"], ["xterm", "-e"]]
 FLATPAKS = {"com.visualstudio.code": "vscode", "com.vscodium.codium": "vscodium", "dev.zed.Zed": "zed", "com.jetbrains.PyCharm-Community": "pycharm",
             "com.jetbrains.PyCharm-Professional": "pycharm", "com.sublimetext.three": "sublime", "org.kde.kate": "kate", "org.geany.Geany": "geany"}
 
@@ -238,15 +265,13 @@ def open_folder(path: Path, editor: str | None = None) -> str:
     if not ed:
         return _t("Kein Editor gefunden – Ordner: {pfad}", pfad=path)
     cmd = ed["cmd"] + [str(path)]
-    if ed["terminal"] and sys.platform in ("win32", "darwin"):
-        osapi.open_terminal(cmd, cwd=str(path))
-        return _t("Geöffnet mit {editor}: {pfad}", editor=ed["label"], pfad=path)
     if ed["terminal"]:
-        term = next((t for t in TERMINALS if shutil.which(t[0])), None)
-        if not term:
+        try:
+            osapi.open_terminal(cmd, cwd=str(path))
+        except RuntimeError:
             return _t("Kein Terminal gefunden – Ordner: {pfad}", pfad=path)
-        cmd = term + cmd
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(path), **osapi.detach())
+    else:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(path), **osapi.detach())
     return _t("Geöffnet mit {editor}: {pfad}", editor=ed["label"], pfad=path)
 
 

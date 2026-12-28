@@ -14,7 +14,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
-import os
 import re
 import shutil
 import sys
@@ -22,7 +21,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import ablage, extensions, store
+from . import ablage, extensions, prozesse, store
 from .config import DATA, settings
 from .fehler import Eingabefehler, swallowed
 from .i18n import t as _t
@@ -339,8 +338,7 @@ def _probe_ordner(tmp: Path) -> dict:
         (tmp / o).mkdir(parents=True, exist_ok=True)
     for o in ("Downloads", "Dokumente", "Documents"):
         (tmp / o / "Beispiel.txt").write_text("Das ist eine Beispieldatei.\nZweite Zeile.\n", "utf-8")
-    env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSW|FLEXANO|PYTHON", k, re.I)}  # keine Schlüssel in den Testlauf
-    return {**env, "HOME": str(tmp), "USERPROFILE": str(tmp), "TMPDIR": str(tmp), "TEMP": str(tmp), "TMP": str(tmp)}
+    return prozesse.umgebung(HOME=str(tmp), USERPROFILE=str(tmp), TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))  # keine Schlüssel in den Testlauf
 
 
 async def selftest(files: dict) -> dict:
