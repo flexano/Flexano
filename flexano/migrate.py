@@ -15,8 +15,9 @@ import shutil
 import time
 from pathlib import Path
 
-from .config import SKILLS_DIR, settings
-from . import store
+from .config import DATA, SKILLS_DIR, settings
+from . import ablage, features, store
+from .abgleich import ohne_doppelte, zusammenfuehren
 from .i18n import t as _t
 
 ITEMS = {"memory": "Notizen (MEMORY.md)", "user": "Wissen über dich (USER.md)", "persona": "Persönlichkeit (SOUL.md)",
@@ -71,8 +72,8 @@ def _read_entries(path: Path | None, kind: str) -> list[str]:
     if not path or not path.exists():
         return []
     txt = path.read_text("utf-8", "replace")
-    if kind == "hermes":
-        return [e.strip() for e in txt.split("§") if e.strip()]
+    if kind == "hermes":  # nur eine Zeile allein mit „§“ trennt – „§ 573c BGB“ gehört zum Text
+        return [e.strip() for e in store._SEP_LINE.split(txt) if e.strip()]
     # OpenClaw: Markdown – Listenpunkte sind Einträge; Absätze ohne Liste als ganzer Eintrag
     entries, para = [], []
     for line in txt.splitlines():
@@ -96,40 +97,26 @@ def _read_entries(path: Path | None, kind: str) -> list[str]:
 
 
 def _backup(path: Path):
-    if path.exists():
-        b = path.with_name(f"{path.name}.flexano-sicherung-{time.strftime('%Y%m%d-%H%M%S')}")
-        if not any(path.parent.glob(f"{path.name}.flexano-sicherung-{time.strftime('%Y%m%d')}*")):  # eine Sicherung pro Tag reicht
-            shutil.copy2(path, b)
+    """Vor der ersten Änderung am Tag eine Sicherung danebenlegen; die zehn neuesten bleiben."""
+    if not path.exists():
+        return
+    alte = sorted(path.parent.glob(f"{path.name}.flexano-sicherung-*"))
+    if not any(time.strftime("%Y%m%d") in a.name for a in alte):
+        shutil.copy2(path, path.with_name(f"{path.name}.flexano-sicherung-{time.strftime('%Y%m%d-%H%M%S')}"))
+        for a in alte[:-9]:
+            a.unlink(missing_ok=True)
 
 
 def _write_entries(path: Path, entries: list[str], kind: str, title: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     _backup(path)
     if kind == "hermes":
-        path.write_text("\n§\n".join(entries), "utf-8")
-    else:
-        old = path.read_text("utf-8") if path.exists() else ""
-        head = old.split("\n- ")[0].strip() if old.strip().startswith("#") else f"# {title}"
-        head = "\n".join(l for l in head.splitlines() if not re.match(r"^[-*+]\s", l.strip()))
-        path.write_text(head.strip() + "\n\n" + "\n".join(f"- {e}" for e in entries) + "\n", "utf-8")
-
-
-def _norm(t: str) -> str:
-    return re.sub(r"\W+", " ", t.lower()).strip()
-
-
-def _merge(a: list[str], b: list[str]) -> list[str]:
-    """Vereinigung ohne Doppelte (fast gleiche Einträge zählen als gleich)."""
-    out, seen = [], []
-    for e in a + b:
-        n = set(_norm(e).split())
-        if not n:
-            continue
-        if any(len(n & s) / max(len(n), 1) >= 0.85 for s in seen):
-            continue
-        seen.append(n)
-        out.append(e.strip())
-    return out
+        ablage.write_text(path, "\n§\n".join(entries))
+        return
+    old = path.read_text("utf-8", "replace") if path.exists() else ""
+    head = old.split("\n- ")[0].strip() if old.strip().startswith("#") else f"# {title}"
+    head = "\n".join(z for z in head.splitlines() if not re.match(r"^[-*+]\s", z.strip()))
+    ablage.write_text(path, head.strip() + "\n\n" + "\n".join("- " + " ".join(e.split()) for e in entries) + "\n")
 
 
 def _skill_dirs(roots: list[Path], skip: str = "") -> dict[str, Path]:
@@ -167,15 +154,22 @@ def preview(kind: str) -> dict:
     have = {s["name"] for s in store.skills_all()}
     jobs = _read_jobs(p) if p["jobs"] else []
     diary = sorted(p["diary"].glob("*.md")) if p["diary"] and p["diary"].exists() else []
-    new_mem = len(_merge(flexano_mem, their_mem)) - len(_merge(flexano_mem, []))
-    new_user = len(_merge(flexano_user, their_user)) - len(_merge(flexano_user, []))
+    def neue(da: list[str], dazu: list[str]) -> int:
+        return len(ohne_doppelte(da, dazu)) - len(ohne_doppelte(da))
+    new_mem, new_user = neue(flexano_mem, _ohne_lektionen(their_mem)), neue(flexano_user, their_user)
     return {"counts": {
         "import": {"memory": max(0, new_mem), "user": max(0, new_user), "skills": len([n for n in theirs if n not in have]),
                    "persona": 1 if p["persona"].exists() else 0, "jobs": len(jobs), "diary": len(diary)},
-        "export": {"memory": max(0, len(_merge(their_mem, flexano_mem)) - len(_merge(their_mem, []))),
-                   "user": max(0, len(_merge(their_user, flexano_user)) - len(_merge(their_user, []))),
+        "export": {"memory": neue(their_mem, flexano_mem), "user": neue(their_user, flexano_user),
                    "skills": len([n for n in mine if n not in theirs]), "persona": 1},
         "theirs": {"memory": len(their_mem), "user": len(their_user), "skills": len(theirs)}}}
+
+
+LEKTION = "Lektion: "  # so stehen Flexanos Lektionen drüben zwischen den Notizen
+
+
+def _ohne_lektionen(entries: list[str]) -> list[str]:
+    return [e for e in entries if not e.startswith(LEKTION)]
 
 
 def _read_jobs(p) -> list[dict]:
@@ -191,21 +185,21 @@ def _read_jobs(p) -> list[dict]:
 
 # ------------------------------------------------------------------ Übertragen
 def import_from(kind: str, items: list[str]) -> list[str]:
-    from . import features
     p = paths(kind)
     label = "Hermes" if kind == "hermes" else "OpenClaw"
     log = []
     for tgt in ("memory", "user"):
         if tgt in items:
             mine = store.mem_entries(tgt)
-            merged = _merge(mine, _read_entries(p[tgt], kind))
+            merged = mine + ohne_doppelte(mine, _ohne_lektionen(_read_entries(p[tgt], kind)))[len(ohne_doppelte(mine)):]
             if len(merged) > len(mine):
                 features.checkpoint(store.MEM_FILES[tgt], f"Import von {label}")
                 store.mem_write(tgt, store.SEP.join(merged))
             log.append(_t("{name}: {n} neue Einträge", name=items_labels()[tgt], n=len(merged) - len(mine)))
     if "persona" in items and p["persona"].exists():
-        soul = p["persona"].read_text("utf-8").strip()
-        if soul:
+        soul = p["persona"].read_text("utf-8", "replace").strip()
+        if soul and soul != (settings.get("general.persona") or "").strip():
+            _backup_persona()
             settings.set("general.persona", soul[:6000])
             log.append(_t("Persönlichkeit übernommen (SOUL.md)"))
     if "skills" in items:
@@ -228,7 +222,7 @@ def import_from(kind: str, items: list[str]) -> list[str]:
                 n += 1
         log.append(_t("Tagebuch: {n} Tage in die Wissensbasis", n=n))
     if "jobs" in items and p["jobs"]:
-        from .scheduler import next_run
+        from .scheduler import verstehen
         n = 0
         names = {j["name"] for j in store.jobs_all()}
         for j in _read_jobs(p):
@@ -238,10 +232,10 @@ def import_from(kind: str, items: list[str]) -> list[str]:
                 mins = sch.get("minutes") or (sch.get("seconds") or 0) / 60 or sch.get("every")
                 expr = f"every {int(mins)}m" if mins else None
             name = f"{j.get('name') or j['id']} ({label})"
-            if not expr or name in names or next_run(expr, time.time()) is None:
+            plan, naechster = verstehen(str(expr or ""))
+            if not plan or name in names or naechster is None:
                 continue
-            store.job_save({"name": name, "schedule": expr, "prompt": j["prompt"], "deliver": "dashboard", "enabled": False,
-                            "next_run": next_run(expr, time.time())})
+            store.job_save({"name": name, "schedule": plan, "prompt": j["prompt"], "deliver": "dashboard", "enabled": False, "next_run": naechster})
             n += 1
         log.append(_t("Zeitpläne: {n} übernommen (ausgeschaltet, damit nichts doppelt läuft)", n=n))
     store.log(f"Import von {label}: " + "; ".join(log))
@@ -257,14 +251,14 @@ def export_to(kind: str, items: list[str]) -> list[str]:
             theirs = _read_entries(p[tgt], kind)
             mine = store.mem_entries(tgt)
             if tgt == "memory":
-                mine = mine + [f"Lektion: {l}" for l in store.mem_entries("lessons")]
-            merged = _merge(theirs, mine)
+                mine = mine + [LEKTION + z for z in store.mem_entries("lessons")]
+            merged = theirs + ohne_doppelte(theirs, mine)[len(ohne_doppelte(theirs)):]
             if len(merged) > len(theirs) or not p[tgt].exists():
                 _write_entries(p[tgt], merged, kind, "Erinnerungen" if tgt == "memory" else "Über den Nutzer")
             log.append(_t("{name}: {n} neue Einträge", name=items_labels()[tgt], n=len(merged) - len(theirs)))
     if "persona" in items:
         _backup(p["persona"]) if p["persona"].exists() else p["persona"].parent.mkdir(parents=True, exist_ok=True)
-        p["persona"].write_text(settings.get("general.persona", "") + "\n", "utf-8")
+        ablage.write_text(p["persona"], (settings.get("general.persona") or "") + "\n")
         log.append(_t("Persönlichkeit geschrieben (SOUL.md)"))
     if "skills" in items:
         n = 0
@@ -280,33 +274,85 @@ def export_to(kind: str, items: list[str]) -> list[str]:
     return log
 
 
+def _backup_persona():
+    """Die bisherige Persönlichkeit als Datei aufheben, bevor eine andere sie ersetzt."""
+    alt = (settings.get("general.persona") or "").strip()
+    if alt:
+        ablage.write_text(DATA / "memory" / f"persoenlichkeit-{time.strftime('%Y%m%d-%H%M%S')}.md", alt + "\n")
+
+
+STAND = DATA / "sync_stand.json"  # was beim letzten Abgleich auf beiden Seiten stand
+
+
 def sync(kind: str) -> list[str]:
-    """Abgleich in beide Richtungen: Notizen & Nutzerwissen zusammenführen, neue Skills auf beiden Seiten, bei gleichen
-    Skills gewinnt die neuere Fassung."""
-    items = (settings.get(f"sync.{kind}.items") or ["memory", "user", "skills"])
-    log = import_from(kind, [i for i in items if i in ("memory", "user", "skills")])
-    log += export_to(kind, [i for i in items if i in ("memory", "user", "skills")])
+    """Abgleich in beide Richtungen. Neues geht auf die andere Seite, Gelöschtes wird dort auch gelöscht (siehe abgleich.py),
+    bei gleichen Skills gewinnt die neuere Fassung."""
+    items = [i for i in (settings.get(f"sync.{kind}.items") or ["memory", "user", "skills"]) if i in ("memory", "user", "skills")]
+    p, log = paths(kind), []
+    label = "Hermes" if kind == "hermes" else "OpenClaw"
+    alles = ablage.read_json(STAND, {})
+    stand = alles.get(kind) if isinstance(alles.get(kind), dict) else {}
+    archiv = store.ARCHIVE.read_text("utf-8", "replace") if store.ARCHIVE.exists() else ""
+    for tgt in ("memory", "user"):
+        if tgt not in items:
+            continue
+        dort = _read_entries(p[tgt], kind)
+        lektionen = [e[len(LEKTION):] for e in dort if e.startswith(LEKTION)] if tgt == "memory" else []
+        dort = _ohne_lektionen(dort) if tgt == "memory" else dort
+        neu_dort, geaendert, zahlen = [], False, {"neu": 0, "weg": 0}
+        for ziel, fern in [(tgt, dort)] + ([("lessons", lektionen)] if tgt == "memory" else []):
+            with ablage.lock(store.MEM_FILES[ziel]):
+                hier = store.mem_entries(ziel)
+                e = zusammenfuehren(stand.get(ziel), hier, fern, archiv)
+                if e["hier"] != hier:
+                    features.checkpoint(store.MEM_FILES[ziel], f"Abgleich mit {label}")
+                    store.mem_write(ziel, store.SEP.join(e["hier"]))
+            if e["unsicher"]:
+                log.append(_t("{name}: Auf einer Seite fehlt auf einmal sehr viel – vorsichtshalber nichts gelöscht.", name=items_labels()[tgt]))
+            geaendert = geaendert or e["dort"] != fern
+            neu_dort += [LEKTION + z for z in e["dort"]] if ziel == "lessons" else e["dort"]
+            zahlen["neu"] += e["hier_neu"] + e["dort_neu"]
+            zahlen["weg"] += e["hier_weg"] + e["dort_weg"]
+            da = {" ".join(x.lower().split()) for x in e["dort"]}
+            stand[ziel] = [x for x in e["hier"] if " ".join(x.lower().split()) in da]
+        if geaendert:
+            _write_entries(p[tgt], neu_dort, kind, "Erinnerungen" if tgt == "memory" else "Über den Nutzer")
+        log.append(_t("{name}: {n} ergänzt, {w} entfernt", name=items_labels()[tgt], n=zahlen["neu"], w=zahlen["weg"]))
     if "skills" in items:
-        p = paths(kind)
-        updated = 0
-        theirs = _skill_dirs(p["skills"])
-        for s in store.skills_all():
-            mine = Path(s["path"])
-            other = theirs.get(s["name"])
-            if not other:
-                continue
-            o = other / "SKILL.md"
-            if not o.exists() or o.read_text("utf-8") == mine.read_text("utf-8"):
-                continue
-            if o.stat().st_mtime > mine.stat().st_mtime + 2:
-                shutil.copy2(o, mine)
-            else:
-                _backup(o)
-                shutil.copy2(mine, o)
-            updated += 1
-        log.append(_t("Skills abgeglichen: {n} aktualisiert", n=updated))
+        log.append(_sync_skills(kind, p, stand))
+    ablage.write_json(STAND, {**alles, kind: stand})
     settings.set(f"sync.{kind}.last", time.time())
     return log
+
+
+def _sync_skills(kind: str, p: dict, stand: dict) -> str:
+    """Fehlende Skills auf beide Seiten bringen, Geändertes nach Datum. Wurde einer gelöscht, kommt er nicht zurück – auf der anderen Seite bleibt er liegen."""
+    ignore = shutil.ignore_patterns(".disabled", "*.pyc", "__pycache__", "node_modules", ".git")
+    bekannt = set(stand.get("skills") or [])
+    dort, hier = _skill_dirs(p["skills"], skip="flexano" if kind == "hermes" else ""), {s["name"]: Path(s["path"]) for s in store.skills_all()}
+    neu = aktualisiert = 0
+    for name, d in dort.items():
+        if name not in hier and name not in bekannt:
+            shutil.copytree(d, SKILLS_DIR / f"von-{kind}" / (store._slug(name) or "skill"), dirs_exist_ok=True, ignore=ignore)
+            neu += 1
+    alle_dort = _skill_dirs(p["skills"])
+    for name, d in _flexano_skills(kind).items():
+        if name not in alle_dort and name not in bekannt:
+            shutil.copytree(d, p["skills_write"] / (store._slug(name) or "skill"), dirs_exist_ok=True, ignore=ignore)
+            neu += 1
+    for name, meins in hier.items():
+        o = alle_dort[name] / "SKILL.md" if name in alle_dort else None
+        if not o or not o.exists() or o.read_bytes() == meins.read_bytes():
+            continue
+        if o.stat().st_mtime > meins.stat().st_mtime + 2:
+            features.checkpoint(meins, f"Abgleich mit {kind}")
+            shutil.copy2(o, meins)
+        else:
+            _backup(o)
+            shutil.copy2(meins, o)
+        aktualisiert += 1
+    stand["skills"] = sorted(bekannt | (set(_skill_dirs(p["skills"])) & {s["name"] for s in store.skills_all()}))
+    return _t("Skills: {n} neu, {a} aktualisiert", n=neu, a=aktualisiert)
 
 
 async def loop():

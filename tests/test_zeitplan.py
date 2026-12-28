@@ -103,7 +103,7 @@ def test_pause_verliert_einmaliges_nicht(job):
 def test_derselbe_auftrag_laeuft_nicht_doppelt(monkeypatch):
     n = []
 
-    async def lang(job, emit=None):
+    async def lang(job, emit=None, versuch=None):
         n.append(1)
         await asyncio.sleep(0.05)
         return "ok"

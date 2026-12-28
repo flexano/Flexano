@@ -36,7 +36,7 @@ _ZU_GROSS = re.compile(r"request too large|reduce (?:your|the) (?:message|prompt
 _GUTHABEN = re.compile(r"insufficient[_ ](?:balance|credits?|funds|quota)|credit balance|(?:out of|no|not enough|more) credits|billing (?:hard )?limit|payment required", re.I)
 _TAG = re.compile(r"per[- ]day|\b[TR]PD\b|daily|pro tag|tageslimit|tageskontingent|monthly|per month", re.I)
 _LIMIT = re.compile(r"rate[- _]?limit|too many requests|quota|resource.?exhausted|per[- ]minute|\b[TR]PM\b|limit erreicht|am limit|concurren", re.I)
-_KEY = re.compile(r"invalid.{0,12}(?:api|auth|access)?.{0,3}(?:key|token|credential)|unauthori[sz]ed|authenticat|incorrect api key|key.{0,12}ungültig|permission denied", re.I)
+_KEY = re.compile(r"invalid.{0,12}(?:api|auth|access)?.{0,3}(?:key|token|credential)|(?:api|access)[ _-]?(?:key|token).{0,20}(?:not valid|invalid|expired|revoked|disabled|missing)|unauthori[sz]ed|authenticat|incorrect api key|key.{0,12}ungültig|permission denied", re.I)
 _STOERUNG = re.compile(r"overloaded|überlastet|unavailable|internal (?:server )?error|bad gateway|gestört|no healthy upstream|provider returned error", re.I)
 _NETZ = re.compile(r"verbindung fehlgeschlagen|nicht erreichbar|connection (?:error|refused|reset|closed)|disconnected|name or service|getaddrinfo|network is unreachable", re.I)
 
@@ -326,10 +326,10 @@ def sparen(ref: str) -> bool:
     return bool(_stand(mw.current(ref)).get("tag")) or ref.split(":", 1)[0] in ("groq", "openrouter", "gemini")
 
 
-def knapp(ref: str) -> bool:
-    """Gehen dem Modell heute bald die Anfragen aus? Dann lieber für Wichtiges aufheben."""
+def knapp(ref: str, teil: float = .35) -> bool:
+    """Gehen dem Modell heute bald die Anfragen aus (weniger als dieser Teil ist übrig)? Dann lieber für Wichtiges aufheben."""
     s = _stand(mw.current(ref))
-    return bool(s.get("tag")) and s.get("tag_bis", 0) > time.time() and s["tag_rest"] < max(10, 0.35 * s["tag"])
+    return bool(s.get("tag")) and s.get("tag_bis", 0) > time.time() and s["tag_rest"] < max(10, teil * s["tag"])
 
 
 def tagesstand(ref: str) -> dict | None:

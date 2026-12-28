@@ -73,7 +73,7 @@ function liveAnswer(el, ev) {
     if (unten) scroll();
   });
 }
-function copyMsg(b) { navigator.clipboard.writeText(b.closest(".msg").dataset.text || ""); toast(t("Kopiert")); }
+function copyMsg(b) { copyText(b.closest(".msg").dataset.text || ""); }
 function speakMsg(b) { speak(b.closest(".msg").dataset.text || ""); }
 function retry() { const last = [...CHATLOG].reverse().find((m) => m.role === "Du"); if (last) { $("input").value = last.text; send(); } }
 function finishTrace(el, meta) {

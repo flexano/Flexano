@@ -54,11 +54,12 @@ h2{font-size:15.5px;margin:24px 0 10px}
 .tvpad{display:grid;grid-template-columns:repeat(3,64px);gap:8px;justify-content:center}.tvpad .btn{height:52px;font-size:18px}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.between{justify-content:space-between}
+.between{justify-content:space-between}.between:has(>.switch){flex-wrap:nowrap}
 .muted{color:var(--muted)}.small{font-size:12px}.mono{font-family:var(--mono);font-size:12.5px}
 input:not([type]),input[type=text],input[type=password],input[type=number],input[type=time],select,textarea{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;width:100%;outline:none;transition:border-color .15s}
 input:focus,select:focus,textarea:focus{border-color:var(--accent)}
-textarea{resize:vertical;min-height:80px;font-family:var(--mono);font-size:13px}
+textarea{resize:vertical;min-height:80px;font-family:var(--font);font-size:14px;line-height:1.5}
+textarea.mono,#edCode,#mcpJson,#rawJson,#sText{font-family:var(--mono);font-size:13px}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 12px;cursor:pointer;white-space:nowrap;transition:.15s}
 .btn:hover{border-color:var(--accent)}
 .btn.pri{background:var(--grad);border-color:transparent;color:#fff}
@@ -139,13 +140,26 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .composer{padding:12px 18px 18px}
 .composer .box{position:relative}
 @media (max-width:700px){
-  main .row[style*="nowrap"]{flex-wrap:wrap!important}
+  main .row[style*="nowrap"]:not(.fest):not(:has(>.switch)){flex-wrap:wrap!important}
   main .row[style*="nowrap"]>input{min-width:0;flex-basis:100%}
   table.t{display:block;overflow-x:auto;max-width:100%}
   .treebox{flex:1 1 100%!important;max-width:100%;min-width:0!important}
   .treebox+*,.treebox~*{flex:1 1 100%!important;max-width:100%}
   .treebox{min-height:380px}
 }
+/* Automatik: Listen mit Schalter, Text und Knöpfen */
+.ahead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.card.alist{padding:6px 18px}
+.arow{padding:12px 0;border-bottom:1px solid var(--line)}
+.arow:last-child{border-bottom:0}
+.arow-h{display:flex;gap:12px;align-items:flex-start}
+.arow-h .switch{margin-top:2px}
+.arow-t{flex:1;min-width:0;overflow-wrap:anywhere}
+.arow-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.arow.off .arow-t{opacity:.6}
+.arow .res{margin-top:6px;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.arow code.url{display:block;overflow-wrap:anywhere;margin-top:4px;font-size:12px}
+@media (max-width:700px){.arow-h{flex-wrap:wrap}.arow-t{flex-basis:calc(100% - 60px)}.arow-b{width:100%;justify-content:flex-start;padding-left:52px}}
 /* Überschriften in zentrierten Bereichen immer mittig (h2 ist sonst eine Flex-Zeile und klebt links) */
 .empty h2,.callcard h2,.wiz [style*="text-align:center"] h1,.wiz [style*="text-align:center"] h2,[style*="text-align:center"]>h2,[style*="text-align: center"]>h2{justify-content:center;text-align:center}
 .cmdpop{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);max-height:340px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-lg,var(--shadow));padding:6px;z-index:40}
@@ -223,7 +237,7 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .menu-btn{display:none}
 @media (max-width:900px){
   .app{grid-template-columns:1fr}
-  nav{position:fixed;inset:0 30% 0 0;z-index:60;transform:translateX(-102%);transition:.2s;box-shadow:var(--shadow)}
+  nav{position:fixed;inset:0 30% 0 0;z-index:60;transform:translateX(-102%);transition:.2s}
   nav.open{transform:none}
   .menu-btn{display:inline-flex}
   #p-chat.on{grid-template-columns:1fr}.sessions{display:none}
@@ -626,8 +640,8 @@ nav .setbtn.on{border-color:var(--acc-line)}
 
 .navfoot{position:sticky;bottom:-16px;margin:0 -12px -16px;padding:8px 12px 14px;background:linear-gradient(to bottom,transparent,var(--bg2) 14px);z-index:2}
 .navfoot .setbtn{width:100%;box-sizing:border-box}
-.footrow{display:flex;gap:6px;align-items:center}.footrow .setbtn{flex:1;min-width:0;width:auto}
-.footrow .themebtn{flex:0 0 auto;width:auto;padding-left:8px;padding-right:8px}.footrow .themebtn .lbl{display:none}
+.footrow{display:flex;gap:4px;align-items:center}.footrow .setbtn{flex:1;min-width:0;width:auto;padding-left:8px;padding-right:8px;gap:8px}
+.footrow .themebtn{flex:0 0 auto;width:auto;padding-left:4px;padding-right:4px}.footrow .themebtn .lbl{display:none}
 .app.compact .footrow{flex-direction:column;align-items:stretch}
 .app.compact .navfoot .mini{display:none}
 
@@ -747,8 +761,8 @@ body.simple #chatModel{display:none}
 @media (min-width:2200px){:root{font-size:15px}.page:not(#p-chat):not(#p-show):not(#p-browser):not(#p-ext){max-width:1400px}}
 @media (max-width:900px){
   .app,.app.compact{grid-template-columns:1fr!important}
-  nav,.app.compact nav{position:fixed!important;top:0;bottom:0;left:0;width:min(300px,86vw)!important;z-index:80;transform:translateX(-105%);transition:transform .22s ease;box-shadow:0 20px 60px #0006;overflow-y:auto}
-  nav.open{transform:none}
+  nav,.app.compact nav{position:fixed!important;top:0;bottom:0;left:0;width:min(300px,86vw)!important;z-index:80;transform:translateX(-105%);transition:transform .22s ease;box-shadow:none;overflow-y:auto}
+  nav.open,.app.compact nav.open{transform:none;box-shadow:0 20px 60px #0006}
   .app.compact nav .lbl,.app.compact nav .grp span{display:revert!important}
   #navShade{display:block;position:fixed;inset:0;z-index:79;background:#0007;opacity:0;pointer-events:none;transition:opacity .2s}
   nav.open~#navShade,#navShade.on{opacity:1;pointer-events:auto}
@@ -759,7 +773,7 @@ body.simple #chatModel{display:none}
   .page{padding:16px 14px 90px!important;max-width:none!important}
   /* Chat: eine Spalte, Gesprächsliste als ausklappbare Seite */
   #p-chat.on{grid-template-columns:1fr!important;height:calc(100dvh - 54px)!important;padding:0!important}
-  #p-chat .sessions{display:block!important;position:fixed;top:0;bottom:0;left:0;width:min(320px,88vw);z-index:81;transform:translateX(-105%);transition:transform .22s ease;background:var(--bg2)!important;box-shadow:0 20px 60px #0006}
+  #p-chat .sessions{display:block!important;position:fixed;top:0;bottom:0;left:0;width:min(320px,88vw);z-index:81;transform:translateX(-105%);transition:transform .22s ease;background:var(--bg2)!important}
   #p-chat.showsess .sessions{transform:none}
   #p-chat .chat{height:calc(100dvh - 54px)!important}
   body.pg-chat #mtabs{display:none!important}
@@ -1282,7 +1296,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="card"><b>🔌 Einrichten für …</b>
     <div class="row" id="snipTabs" style="margin:10px 0"></div>
     <p class="small muted" id="snipHelp"></p>
-    <div style="position:relative"><pre class="mono" id="snipCode" style="white-space:pre-wrap;background:var(--bg2);padding:12px;border-radius:9px;margin:0"></pre><button class="btn sm" style="position:absolute;top:8px;right:8px" onclick="navigator.clipboard.writeText($('snipCode').textContent);toast(t('Kopiert'))">📋 Kopieren</button></div>
+    <div style="position:relative"><pre class="mono" id="snipCode" style="white-space:pre-wrap;background:var(--bg2);padding:12px;border-radius:9px;margin:0"></pre><button class="btn sm" style="position:absolute;top:8px;right:8px" onclick="copyText($('snipCode').textContent)">📋 Kopieren</button></div>
   </div>
 </section>
 
@@ -1348,16 +1362,19 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="row" style="margin-bottom:12px"><button class="btn pri" onclick="noteEdit()">+ Neue Notiz</button><input id="noteSearch" placeholder="Suchen …" oninput="renderNotes()" style="flex:1"></div>
   <div id="noteEditor" class="card hide"><input id="noteTitle" placeholder="Titel" style="width:100%;margin-bottom:8px">
     <textarea id="noteText" rows="10" style="width:100%" placeholder="Schreib einfach drauflos …"></textarea>
-    <div class="row" style="margin-top:8px;flex-wrap:wrap"><label class="f" style="margin:0"><span>Für die KI</span><select id="noteKi" onchange="noteKiChanged()">
+    <div class="row" style="margin-top:10px;gap:8px 18px"><label class="row" style="gap:8px;margin:0"><span class="small muted">Für die KI</span><select id="noteKi" onchange="noteKiChanged()">
       <option value="immer">Immer kennen</option><option value="bedarf">Bei Bedarf lesen</option><option value="privat">Privat (KI sieht sie nie)</option></select></label>
       <label class="row" style="gap:6px"><input type="checkbox" id="notePin"> Oben anheften</label>
-      <label class="row" style="gap:6px"><input type="checkbox" id="noteNotion"> Mit Notion abgleichen</label>
-      <button class="btn pri" onclick="noteSave()">Speichern</button><button class="btn" onclick="noteToTask()">🪄 Als Auftrag aufbereiten</button>
-      <button class="btn bad" id="noteDel" onclick="noteDelete()">Löschen</button><button class="btn" onclick="$('noteEditor').classList.add('hide')">Schließen</button></div></div>
+      <label class="row" style="gap:6px" id="noteNotionBox"><input type="checkbox" id="noteNotion"> Mit Notion abgleichen</label></div>
+    <div class="row" style="margin-top:12px"><button class="btn pri" onclick="noteSave()">Speichern</button><button class="btn" onclick="$('noteEditor').classList.add('hide')">Schließen</button>
+      <button class="btn" onclick="noteToTask()">🪄 Als Auftrag aufbereiten</button><button class="btn" id="noteVers" onclick="noteVersions()">Frühere Fassungen</button>
+      <button class="btn bad" id="noteDel" onclick="noteDelete()">Löschen</button></div>
+    <div id="noteOld" class="small hide" style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"></div></div>
   <div id="noteList" class="grid2"></div>
+  <div id="noteBin" style="margin:6px 0 10px"></div>
   <h2>🔄 Mit Notion abgleichen</h2>
   <div class="card">
-    <label class="row between"><b>Notizen mit Notion abgleichen (in beide Richtungen)</b><span class="switch"><input type="checkbox" id="nnOn" onchange="notionSave()"><i></i></span></label>
+    <label class="row between" style="flex-wrap:nowrap"><b>Notizen mit Notion abgleichen (in beide Richtungen)</b><span class="switch"><input type="checkbox" id="nnOn" onchange="notionSave()"><i></i></span></label>
     <p class="small muted">So geht's: 1) notion.so/my-integrations → „Neue Integration“ → Schlüssel kopieren. 2) In Notion eine Seite „Flexano-Notizen“ anlegen → oben „…“ → Verbindungen → deine Integration hinzufügen. 3) Hier Schlüssel und Link der Seite eintragen. <b>Private Notizen werden nie hochgeladen.</b></p>
     <div class="grid">
       <label class="f"><span>Notion-Schlüssel</span><input id="nnToken" type="password" autocomplete="off" placeholder="secret_… / ntn_…"></label>
@@ -1479,11 +1496,12 @@ input,textarea{min-width:0;text-overflow:ellipsis}
       <label class="f"><span>Auftrag (so arbeitet Flexano ihn ab – du kannst ihn ändern)</span><textarea id="taskFinal" rows="5" style="width:100%"></textarea></label>
       <div class="grid" style="margin-top:8px">
         <label class="f"><span>Wann?</span><select id="taskWhen" onchange="taskWhenUi()"><option value="jetzt">Jetzt sofort</option><option value="einmal">Einmal am …</option>
-          <option value="taeglich">Täglich</option><option value="wochentage">An bestimmten Wochentagen</option><option value="intervall">Immer wieder alle …</option></select></label>
+          <option value="taeglich">Täglich</option><option value="wochentage">An bestimmten Wochentagen</option><option value="intervall">Immer wieder alle …</option><option value="worte">In eigenen Worten …</option></select></label>
+        <label class="f tw tw-worte"><span>In eigenen Worten</span><input id="taskWords" placeholder="jeden zweiten Dienstag um 19:30" oninput="planPreview('taskWords','taskWordsOk')"><small id="taskWordsOk"></small></label>
         <label class="f tw tw-einmal"><span>Datum</span><input type="date" id="taskDate"></label>
         <label class="f tw tw-einmal tw-taeglich tw-wochentage"><span>Uhrzeit</span><input type="time" id="taskTime" value="08:00"></label>
         <label class="f tw tw-intervall"><span>Minuten</span><input type="number" id="taskEvery" min="5" value="60"></label>
-        <label class="f"><span>Ergebnis schicken an</span><select id="taskDeliver"><option value="dashboard">Dashboard</option><option value="telegram">Telegram</option><option value="ntfy">ntfy (Handy)</option><option value="alle">Überall</option></select></label>
+        <label class="f"><span>Ergebnis schicken an</span><select id="taskDeliver" class="deliverSel"></select></label>
       </div>
       <div class="tw tw-wochentage row" id="taskDays" style="flex-wrap:wrap;gap:8px;margin-top:6px"></div>
       <label class="row" style="gap:6px;margin-top:8px"><input type="checkbox" id="taskOnly"> Nur melden, wenn sich etwas geändert hat</label>
@@ -1539,50 +1557,63 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 
 <!-- AUTOMATIK -->
 <section class="page" id="p-auto">
-  <h1>Zeitplan & Auslöser</h1>
-  <p class="sub">Flexano arbeitet auch, wenn du nicht fragst. Du kannst Flexano das alles auch einfach im Chat sagen – „Erinnere mich jeden Morgen um 8 …“, „Sag Bescheid, wenn auf dieser Seite ‚auf Lager‘ steht“, „Wenn in Downloads eine PDF landet, fass sie zusammen“.</p>
+  <h1>Automatik & Mithilfe</h1>
+  <p class="sub">Flexano arbeitet auch, wenn du nicht fragst. Du kannst das alles auch einfach im Chat sagen: „Erinnere mich jeden Morgen um 8 …“, „Sag Bescheid, wenn auf dieser Seite ‚auf Lager‘ steht“, „Wenn in Downloads eine PDF landet, fass sie zusammen“.</p>
+
+  <h2 class="ahead"><span>⏰ Zeitplan & Erinnerungen</span><button class="btn sm" id="jobNew" onclick="jobForm()">＋ Neu</button></h2>
+  <div class="card hide" id="jobForm">
+    <b id="jobFormTitle">Neue Aufgabe</b>
+    <label class="row small" style="gap:8px;margin:10px 0"><span class="switch"><input type="checkbox" id="jRemind" onchange="jobUi()"><i></i></span> Nur erinnern: Der Text kommt genau so an, ganz ohne KI und auch ohne Internet</label>
+    <label class="f"><span id="jPromptLabel">Was soll Flexano tun?</span><textarea id="jPrompt" rows="2" placeholder="Wetter für heute, meine offenen Aufgaben und die 3 wichtigsten Nachrichten – kurz zusammengefasst."></textarea></label>
+    <div class="grid">
+      <label class="f"><span>Wann?</span><input type="text" id="jSched" placeholder="täglich um 8" oninput="jobPreview()" autocomplete="off"><small id="jPlan">Zum Beispiel: „jeden Montag 18:30“, „werktags um 7“, „alle 30 Minuten“, „morgen um 9“</small></label>
+      <label class="f"><span>Name</span><input type="text" id="jName" placeholder="Morgen-Briefing"></label>
+      <label class="f"><span>Ergebnis an</span><select id="jDeliver" class="deliverSel"></select></label>
+      <label class="f jki"><span>Agent</span><select id="jAgent"><option value="">Allgemein</option></select></label>
+    </div>
+    <label class="row small jki" style="gap:8px;margin:4px 0 12px"><input type="checkbox" id="jOnly"> Nur melden, wenn sich etwas geändert hat (z. B. Preis gefallen, neue Nachricht)</label>
+    <div class="row"><button class="btn pri" id="jobSave" onclick="saveJob()">Anlegen</button><button class="btn" onclick="jobForm(null)">Abbrechen</button><button class="btn jki" id="jobPresetBtn" onclick="jobPreset()">✨ Vorlage: Morgen-Briefing</button></div>
+  </div>
+  <div class="card alist" id="jobList"></div>
+
+  <h2 class="ahead"><span>⚡ Auslöser</span><button class="btn sm" id="trigNew" onclick="trigForm()">＋ Neu</button></h2>
+  <div class="card hide" id="trigForm">
+    <b id="trigFormTitle">Neuer Auslöser</b>
+    <div class="grid" style="margin-top:10px">
+      <label class="f"><span>Wenn …</span><select id="tType" onchange="tFields()"><option value="folder">📁 eine neue Datei im Ordner liegt</option><option value="web">🌐 eine Webseite sich ändert</option><option value="webhook">🔗 jemand eine Adresse aufruft (Webhook)</option></select></label>
+      <label class="f tf tf-folder"><span>Ordner</span><input type="text" id="tPath" value="~/Downloads"></label>
+      <label class="f tf tf-folder"><span>Nur diese Dateien (optional)</span><input type="text" id="tPattern" placeholder="*.pdf, *.docx"></label>
+      <label class="f tf tf-web hide"><span>Adresse</span><input type="text" id="tUrl" placeholder="https://…"></label>
+      <label class="f tf tf-web hide"><span>Warten auf Text (optional)</span><input type="text" id="tContains" placeholder="z. B. auf Lager"></label>
+      <label class="f tf tf-web hide"><span>Prüfen alle … Minuten</span><input type="number" id="tInterval" min="1" value="30"></label>
+    </div>
+    <p class="small muted tf tf-webhook hide" style="margin:0 0 10px">Für Home Assistant, iPhone-Kurzbefehle, IFTTT oder n8n. Die fertige Adresse mit Geheimwort steht nach dem Anlegen in der Liste. Was der Aufruf mitschickt, bekommt Flexano zu lesen.</p>
+    <label class="f"><span>… dann soll Flexano</span><textarea id="tPrompt" rows="2" placeholder="Fasse die neue Datei in 5 Punkten zusammen und nimm sie in die Wissensbasis auf."></textarea></label>
+    <div class="grid">
+      <label class="f"><span>Name</span><input type="text" id="tName" placeholder="Neue PDFs zusammenfassen"></label>
+      <label class="f"><span>Ergebnis an</span><select id="tDeliver" class="deliverSel"></select></label>
+    </div>
+    <div class="row"><button class="btn pri" id="trigSave" onclick="saveTrigger()">Anlegen</button><button class="btn" onclick="trigForm(null)">Abbrechen</button></div>
+  </div>
+  <div class="card alist" id="trigList"></div>
+  <div class="card hide small" id="whOld"></div>
+
   <h2>🤝 Mithilfe</h2>
   <div class="card">
-    <p class="small muted" style="margin-top:0">Wie ein Kollege, der ab und zu über die Schulter schaut: Flexano geht regelmäßig deine Aufpass-Liste durch und meldet sich <b>nur</b>, wenn etwas wichtig ist. Läuft im Hintergrund mit den Standard-Modellen.</p>
-    <label class="row" style="gap:8px;margin-bottom:10px;font-weight:600"><input type="checkbox" id="hpOn"> Mithilfe eingeschaltet</label>
+    <p class="small muted" style="margin-top:0">Wie ein Kollege, der ab und zu über die Schulter schaut: Flexano geht regelmäßig deine Aufpass-Liste durch und meldet sich <b>nur</b>, wenn etwas wichtig ist, und nicht zweimal mit derselben Sache.</p>
+    <label class="row" style="gap:8px;margin-bottom:10px;font-weight:600"><span class="switch"><input type="checkbox" id="hpOn"><i></i></span> Mithilfe eingeschaltet</label>
     <div class="row" style="align-items:flex-end">
       <label class="f" style="width:120px"><span>alle … Minuten</span><input type="number" id="hpIv" min="10"></label>
       <label class="f" style="width:110px"><span>Ruhe ab</span><input type="number" id="hpQf" min="0" max="23"></label>
       <label class="f" style="width:110px"><span>Ruhe bis</span><input type="number" id="hpQt" min="0" max="23"></label>
-      <label class="f" style="width:180px"><span>Meldet sich über</span><select id="hpTarget" class="deliverSel"></select></label>
+      <label class="f" style="width:210px"><span>Meldet sich über</span><select id="hpTarget" class="deliverSel"></select></label>
     </div>
     <label class="f"><span>Worauf soll Flexano aufpassen? (eine Sache pro Zeile)</span><textarea id="hpList" rows="6" style="font-family:var(--mono);font-size:13px"></textarea></label>
     <div class="row"><button class="btn pri" onclick="helperSave()">Speichern</button><button class="btn" id="hpRun" onclick="helperRun()">▶ Jetzt durchgehen</button><span class="small muted" id="hpLast"></span></div>
   </div>
-  <h2>⏰ Zeitplan</h2>
-  <div class="card"><div class="grid">
-    <label class="f"><span>Name</span><input type="text" id="jName" placeholder="Morgen-Briefing"></label>
-    <label class="f"><span>Zeitplan</span><input type="text" id="jSched" placeholder="0 8 * * *"><small><code>0 8 * * *</code> täglich 8 Uhr · <code>30 7 * * 1-5</code> werktags · <code>every 30m</code> · <code>at 2026-11-04 09:00</code></small></label>
-    <label class="f"><span>Ergebnis an</span><select id="jDeliver" class="deliverSel"></select></label>
-    <label class="f"><span>Agent</span><select id="jAgent"><option value="">Allgemein</option></select></label>
-  </div>
-  <label class="f"><span>Was soll Flexano tun?</span><textarea id="jPrompt" rows="2" placeholder="Wetter für heute, meine offenen Aufgaben und die 3 wichtigsten Nachrichten – kurz zusammengefasst."></textarea></label>
-  <label class="row small" style="gap:6px;margin:4px 0 10px"><input type="checkbox" id="jOnly"> Nur melden, wenn sich etwas geändert hat (z. B. Preis gefallen, neue Nachricht)</label>
-  <div class="row"><button class="btn pri" onclick="saveJob()">Aufgabe anlegen</button><button class="btn" onclick="jobPreset()">✨ Vorlage: Morgen-Briefing</button></div></div>
-  <div class="card" style="padding:4px 8px"><table class="t" id="jobTable"></table></div>
-  <h2>⚡ Auslöser</h2>
-  <div class="card"><div class="grid">
-    <label class="f"><span>Art</span><select id="tType" onchange="tFields()"><option value="folder">📁 Neue Datei in Ordner</option><option value="web">🌐 Webseite ändert sich</option><option value="webhook">🔗 Webhook (von außen)</option></select></label>
-    <label class="f"><span>Name</span><input type="text" id="tName" placeholder="Neue PDFs zusammenfassen"></label>
-    <label class="f tf tf-folder"><span>Ordner</span><input type="text" id="tPath" value="~/Downloads"></label>
-    <label class="f tf tf-folder"><span>Dateimuster</span><input type="text" id="tPattern" placeholder="*.pdf (leer = alle)"></label>
-    <label class="f tf tf-web hide"><span>Adresse</span><input type="text" id="tUrl" placeholder="https://…"></label>
-    <label class="f tf tf-web hide"><span>Warten auf Text (optional)</span><input type="text" id="tContains" placeholder="z. B. auf Lager"></label>
-    <label class="f tf tf-web hide"><span>Prüfen alle … Minuten</span><input type="number" id="tInterval" value="30"></label>
-    <label class="f"><span>Ergebnis an</span><select id="tDeliver" class="deliverSel"></select></label>
-  </div>
-  <label class="f"><span>Was soll Flexano dann tun?</span><textarea id="tPrompt" rows="2" placeholder="Fasse die neue Datei in 5 Punkten zusammen und nimm sie in die Wissensbasis auf."></textarea></label>
-  <button class="btn pri" onclick="saveTrigger()">Auslöser anlegen</button></div>
-  <div class="card" style="padding:4px 8px"><table class="t" id="trigTable"></table></div>
-  <div class="card"><b>🔗 Webhook-Geheimwort</b><p class="muted small">Damit nur du Webhooks auslösen kannst (z. B. aus Home Assistant, iPhone-Kurzbefehlen, IFTTT, n8n).</p>
-    <div class="row"><input type="password" id="whSecret" placeholder="" style="max-width:320px"><button class="btn" onclick="saveWh()">Speichern</button><button class="btn" onclick="genWh()">Zufällig erzeugen</button></div></div>
+
   <h2>🌙 Schlafen</h2>
-  <div class="card"><p class="muted small" style="margin-top:0">Wie Schlaf beim Menschen: Flexano geht die Gespräche seit dem letzten Mal durch, merkt sich Wichtiges, räumt das Gedächtnis auf (Doppeltes zusammen, Veraltetes raus), verbessert seine Skills und prüft deine Modelle. Was genau sich geändert hat, steht im Traum-Tagebuch – und lässt sich rückgängig machen.</p>
+  <div class="card"><p class="muted small" style="margin-top:0">Wie Schlaf beim Menschen: Flexano geht die Gespräche seit dem letzten Mal durch, merkt sich Wichtiges, legt Doppeltes im Gedächtnis zusammen, streicht Überholtes und prüft sich selbst. Was genau sich geändert hat, steht im Traum-Tagebuch und lässt sich rückgängig machen.</p>
     <div id="nightForm"></div>
     <div class="row"><button class="btn pri" onclick="runNight()">Jetzt schlafen</button><button class="btn" id="sleepUndoBtn" onclick="undoSleep()">Letzten Schlaf rückgängig</button></div></div>
   <div class="card"><b>📖 Traum-Tagebuch</b><div id="sleepDiary" class="small" style="max-height:420px;overflow:auto;margin-top:6px"></div></div>

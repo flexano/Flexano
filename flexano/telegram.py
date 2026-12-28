@@ -567,6 +567,10 @@ async def _safe(coro):
         store.log(f"Telegram-Nachricht: {str(e) or type(e).__name__}", "error")
 
 
+def laeuft() -> bool:
+    return bool(_task and not _task.done())
+
+
 def restart():
     global _task
     if _task and not _task.done():

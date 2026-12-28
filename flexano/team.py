@@ -5,8 +5,9 @@ import asyncio
 import json
 import re
 
-from .config import settings
 from . import store
+from .config import settings
+from .i18n import t as _t
 
 # ------------------------------------------------------------------ Vorlagen
 TEMPLATES = {
@@ -18,7 +19,7 @@ TEMPLATES = {
         {"name": "web-sucher", "icon": "🌐", "role": "Quellen finden", "parent": "recherche-leitung",
          "description": "Findet und liest passende Quellen im Internet.",
          "prompt": "Suche gründlich mit mehreren Suchbegriffen, lies die besten Seiten und berichte Fakten mit Links.",
-         "tools": ["web_search", "web_fetch", "wikipedia", "now"]},
+         "tools": ["web_search", "web_fetch", "wikipedia", "knowledge_search", "now"]},
         {"name": "faktenpruefer", "icon": "✅", "role": "Fakten prüfen", "parent": "recherche-leitung",
          "description": "Prüft Behauptungen gegen unabhängige Quellen.",
          "prompt": "Prüfe jede Behauptung mit mindestens einer unabhängigen Quelle. Markiere klar: bestätigt, widerlegt, unklar.",
@@ -31,15 +32,15 @@ TEMPLATES = {
         {"name": "tech-lead", "icon": "🧑‍💼", "role": "Teamleitung Software", "parent": "",
          "description": "Plant Software-Projekte und verteilt Aufgaben an Entwickler, Tester und Doku.",
          "prompt": "Du leitest ein Software-Team. Plane die Umsetzung, gib Teilaufgaben mit delegate ab, prüfe Ergebnisse und berichte, was fertig ist.",
-         "tools": ["delegate", "agent_list", "read_file", "list_dir", "shell"]},
+         "tools": ["delegate", "agent_list", "read_file", "list_dir", "search_files", "shell"]},
         {"name": "entwickler", "icon": "💻", "role": "Programmieren", "parent": "tech-lead",
          "description": "Schreibt Code in Dateien und führt ihn aus.",
          "prompt": "Schreibe sauberen, kommentierten Code in Dateien, führe ihn aus und behebe Fehler, bevor du fertig meldest.",
-         "tools": ["shell", "python", "read_file", "write_file", "edit_file", "list_dir", "web_search", "web_fetch"]},
+         "tools": ["shell", "python", "read_file", "write_file", "edit_file", "list_dir", "search_files", "web_search", "web_fetch"]},
         {"name": "tester", "icon": "🧪", "role": "Testen", "parent": "tech-lead",
          "description": "Testet Programme gründlich und meldet Fehler genau.",
          "prompt": "Teste das Programm mit normalen und kniffligen Eingaben. Melde jeden Fehler mit Schritten zum Nachstellen.",
-         "tools": ["shell", "python", "read_file", "list_dir"]},
+         "tools": ["shell", "python", "read_file", "list_dir", "search_files"]},
         {"name": "dokumentierer", "icon": "📖", "role": "Dokumentation", "parent": "tech-lead",
          "description": "Schreibt verständliche Anleitungen und README-Dateien.",
          "prompt": "Schreibe kurze, verständliche Anleitungen für Laien: Was macht es, wie startet man es, typische Fehler.",
@@ -62,9 +63,9 @@ TEMPLATES = {
         {"name": "alltags-chef", "icon": "🏠", "role": "Teamleitung Alltag", "parent": "",
          "description": "Kümmert sich um Termine, Aufgaben, Einkäufe und Erinnerungen.",
          "prompt": "Du organisierst den Alltag des Nutzers. Verteile Planung, Recherche und Erinnerungen an dein Team.",
-         "tools": ["delegate", "agent_list", "todo", "schedule", "notify", "weather", "now"]},
+         "tools": ["delegate", "agent_list", "todo", "schedule_create", "schedule_list", "schedule_delete", "calendar", "notify_user", "weather", "now"]},
         {"name": "planer", "icon": "🗓", "role": "Planung", "parent": "alltags-chef",
-         "description": "Pflegt Aufgabenliste und Zeitpläne.", "prompt": "Halte Aufgabenliste und Erinnerungen aktuell und realistisch.", "tools": ["todo", "schedule", "now"]},
+         "description": "Pflegt Aufgabenliste und Zeitpläne.", "prompt": "Halte Aufgabenliste und Erinnerungen aktuell und realistisch.", "tools": ["todo", "schedule_create", "schedule_list", "schedule_delete", "calendar", "now"]},
         {"name": "alltags-rechercheur", "icon": "🔍", "role": "Infos besorgen", "parent": "alltags-chef",
          "description": "Findet Öffnungszeiten, Preise, Wetter und Verbindungen.", "prompt": "Finde schnell verlässliche Alltagsinfos mit Quelle.", "tools": ["web_search", "web_fetch", "weather"]},
     ]},
@@ -74,12 +75,12 @@ TEMPLATES = {
 def apply_template(key: str) -> list[str]:
     tpl = TEMPLATES.get(key)
     if not tpl:
-        return ["Vorlage unbekannt"]
+        return [_t("Vorlage unbekannt")]
     have = {a["name"] for a in store.agents_all()}
     out = []
     for a in tpl["agents"]:
         if a["name"] in have:
-            out.append(f"{a['name']}: gibt es schon – übersprungen")
+            out.append(_t("{name}: gibt es schon – übersprungen", name=a["name"]))
             continue
         out.append(store.agent_save({**a, "model": "", "regler": None}))
     return out
@@ -152,6 +153,8 @@ def auto_models(keep_set: bool = False) -> list[dict]:
             if prov not in seen:
                 out_.append(c); seen.add(prov)
         return out_[:3] or pool[:1]
+    def note(c):
+        return _t(" (Scout-Note {n}/4)", n=c["score"]) if c["score"] is not None else ""
     q_top, s_top, turn = top(by_quality), top(by_speed), {"q": 0, "s": 0}
     def pick(kind):
         pool = q_top if kind == "q" else s_top
@@ -164,22 +167,22 @@ def auto_models(keep_set: bool = False) -> list[dict]:
         leads = any(x.get("parent") == a["name"] for x in agents)
         route = _usable(routes.get(cat) or [])
         if leads and prem and level >= 2:
-            new, why = prem[0]["ref"], "Teamleitung plant und prüft – Premium-Modell (Regler ≥ 2)"
+            new, why = prem[0]["ref"], _t("Teamleitung plant und prüft – Premium-Modell (Regler ≥ 2)")
         elif route:
-            new, why = route[0], f"eigenes Modell für „{cat}“ unter Regler & Booster eingestellt"
+            new, why = route[0], _t("eigenes Modell für „{cat}“ unter Regler & Booster eingestellt", cat=cat)
         elif leads and by_quality:
             c = by_quality[0]
-            new, why = c["ref"], "Teamleitung – das gründlichste Modell" + (f" (Scout-Note {c['score']}/4)" if c["score"] is not None else "")
+            new, why = c["ref"], _t("Teamleitung – das gründlichste Modell") + note(c)
         elif cat in ("code", "research") and q_top:
             c = pick("q")
-            new, why = c["ref"], "eines der gründlichsten Modelle" + (f" (Scout-Note {c['score']}/4)" if c["score"] is not None else "") + (" – verteilt, damit Limits nicht gleichzeitig greifen" if len(q_top) > 1 else "")
+            new, why = c["ref"], _t("eines der gründlichsten Modelle") + note(c) + (_t(" – verteilt, damit Limits nicht gleichzeitig greifen") if len(q_top) > 1 else "")
         elif cat in ("pc", "chat") and s_top:
-            new, why = pick("s")["ref"], "schnelles, zuverlässiges Modell"
+            new, why = pick("s")["ref"], _t("schnelles, zuverlässiges Modell")
         else:
             vis = [c for c in free if "vision" in c["roles"]]
-            new, why = (pick("q")["ref"], "gutes Allround-Modell") if q_top else ("", "")
+            new, why = (pick("q")["ref"], _t("gutes Allround-Modell")) if q_top else ("", "")
             if "bild" in f"{a.get('role', '')} {a.get('description', '')}".lower() and vis:
-                new, why = vis[0]["ref"], "kann Bilder verstehen"
+                new, why = vis[0]["ref"], _t("kann Bilder verstehen")
         if new and new != a.get("model"):
             out.append({"name": a["name"], "icon": a.get("icon", "🤖"), "old": a.get("model", ""), "new": new, "why": why, "category": cat})
     return out
@@ -198,7 +201,7 @@ async def design(goal: str) -> dict:
     sys = ("Du bist ein Team-Architekt für den KI-Assistenten Flexano. Flexano ist der Chef; darunter kann es Agenten geben, "
            "die wiederum eigene Untergebene haben (Stammbaum). Ein Agent mit Untergebenen ist Teamleitung und braucht das Werkzeug "
            "'delegate'. Plane ein sinnvolles, schlankes Team (meist 3–10 Agenten) für das Ziel des Nutzers. Behalte gute bestehende "
-           "Agenten, verbessere schwache, Das neue Ziel kommt zum bestehenden Team DAZU – lösche Agenten nur, wenn sie das neue Team direkt stören oder der Nutzer es ausdrücklich will (im Zweifel behalten). Gib jedem Agenten genau die Werkzeuge, die er braucht, "
+           "Agenten, verbessere schwache. Das neue Ziel kommt zum bestehenden Team DAZU – lösche Agenten nur, wenn sie das neue Team direkt stören oder der Nutzer es ausdrücklich will (im Zweifel behalten). Gib jedem Agenten genau die Werkzeuge, die er braucht, "
            "und ein passendes Modell aus der Liste (oder leer = Standard). Namen: klein-mit-bindestrichen. Texte auf Deutsch.\n"
            'Format: {"summary": "1–3 Sätze als Vorschlag formuliert („Ich schlage vor …“)", "agents": [{"action": "neu|ändern|behalten", "name": "", '
            '"icon": "Emoji", "role": "1–3 Wörter", "parent": "Name oder leer", "description": "1 Satz", "prompt": "Anweisung", '
@@ -212,10 +215,11 @@ async def design(goal: str) -> dict:
 
 
 def _clean_plan(j: dict, agents: list, tools: list, models: list) -> dict:
+    from .tools import namen
     have = {a["name"]: a for a in agents}
     plan = []
     names = set()
-    for a in j.get("agents") or []:
+    for a in j.get("agents") if isinstance(j.get("agents"), list) else []:
         if not isinstance(a, dict) or not a.get("name"):
             continue
         n = store._slug(a["name"])
@@ -230,15 +234,15 @@ def _clean_plan(j: dict, agents: list, tools: list, models: list) -> dict:
         plan.append({"action": "behalten" if action.startswith("behalt") else action, "name": n, "icon": (a.get("icon") or "🤖")[:4],
                      "role": str(a.get("role") or "")[:40], "parent": store._slug(a.get("parent") or "") if a.get("parent") else "",
                      "description": str(a.get("description") or "")[:300], "prompt": str(a.get("prompt") or "")[:3000],
-                     "tools": [t for t in (a.get("tools") or []) if t in tools], "model": model,
+                     "tools": namen(a.get("tools") if isinstance(a.get("tools"), list) else [])[0], "model": model,
                      "old": {k: have[n].get(k) for k in ("icon", "role", "parent", "description", "model", "tools")} if n in have else None})
-    final = names | {n for n in have if n not in {store._slug(r) for r in (j.get("remove") or [])}}
+    final = names | {n for n in have if n not in {store._slug(str(r)) for r in (j.get("remove") if isinstance(j.get("remove"), list) else [])}}
     for p in plan:  # Vorgesetzte müssen existieren
         if p["parent"] and p["parent"] not in final:
             p["parent"] = ""
         if any(q["parent"] == p["name"] for q in plan) and "delegate" not in p["tools"] and p["tools"]:
             p["tools"].append("delegate")
-    remove = [store._slug(r) for r in (j.get("remove") or []) if store._slug(r) in have and store._slug(r) not in names]
+    remove = [store._slug(str(r)) for r in (j.get("remove") if isinstance(j.get("remove"), list) else []) if store._slug(r) in have and store._slug(r) not in names]
     return {"summary": str(j.get("summary") or ""), "agents": plan, "remove": remove}
 
 
@@ -258,7 +262,7 @@ def apply_plan(plan: dict, only: list[str] | None = None) -> list[str]:
     for r in plan.get("remove") or []:
         if only is None or r in only:
             store.agent_delete(r)
-            log.append(f"Agent '{r}' entfernt")
+            log.append(_t("Agent „{name}“ entfernt", name=r))
     return log
 
 

@@ -1,5 +1,8 @@
 """Notizen (mit Sichtbarkeit für die KI) und „Auftrag aufbereiten“: frei drauflosschreiben → Flexano fasst zusammen, fragt nach,
-verbessert – und plant den Auftrag zur gewünschten Zeit (jetzt, einmal, täglich, an Wochentagen, alle X Minuten)."""
+verbessert – und plant den Auftrag zur gewünschten Zeit.
+
+Damit kein Text verloren geht: Jede Notiz behält ihre letzten Fassungen, und Gelöschtes liegt 30 Tage im Papierkorb.
+Der Abgleich mit Notion steht in notion.py."""
 from __future__ import annotations
 
 import json
@@ -8,59 +11,153 @@ import time
 import uuid
 from datetime import datetime
 
-from .fehler import nebenbei
-from . import store
+from . import ablage, store
 from .config import DATA
+from .fehler import Eingabefehler, nebenbei
+from .i18n import t as _t
 from .tools import S, tool
 
 FILE = DATA / "memory" / "notizen.json"
 SICHT = {"immer": "KI kennt sie immer", "bedarf": "KI liest sie bei Bedarf", "privat": "Privat – KI sieht sie nie"}
 PROMPT_MAX = 4000
+TEXT_MAX = 50_000
+FASSUNGEN = 6          # so viele frühere Fassungen bleiben je Notiz
+PAPIERKORB = 30 * 86400
 
 
 # ------------------------------------------------------------------ Notizen
+def _alles() -> list[dict]:
+    """Alles aus der Datei, auch der Papierkorb."""
+    return [n for n in ablage.read_json(FILE, []) if isinstance(n, dict) and n.get("id")]
+
+
 def _load() -> list[dict]:
-    try:
-        data = json.loads(FILE.read_text("utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    return [n for n in _alles() if not n.get("weg")]
 
 
 def _store(items: list[dict]):
-    FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), "utf-8")
-    tmp.replace(FILE)
+    """Speichern. Was länger als 30 Tage im Papierkorb liegt, verschwindet; von Notion-Seiten bleibt nur die Kennung –
+    sonst käme die gelöschte Notiz beim nächsten Abgleich als „neue Seite“ zurück."""
+    out, grenze = [], time.time() - PAPIERKORB
+    for n in items:
+        if n.get("weg") and float(n["weg"]) < grenze:
+            if n.get("notion_id"):
+                out.append({"id": n["id"], "notion_id": n["notion_id"], "weg": n["weg"], "leer": True})
+            continue
+        out.append(n)
+    ablage.write_json(FILE, out, private=True, backup=True)
 
 
 def all_notes() -> list[dict]:
     return sorted(_load(), key=lambda n: (not n.get("pinned"), -float(n.get("updated") or 0)))
 
 
-def save(note: dict) -> dict:
-    items = _load()
-    nid = str(note.get("id") or "") or uuid.uuid4().hex[:8]
-    old = next((n for n in items if n["id"] == nid), {})
-    ki = note.get("ki", old.get("ki", "bedarf"))
-    n = {"id": nid, "title": str(note.get("title", old.get("title", "")) or "").strip()[:120] or "Notiz",
-         "text": str(note.get("text", old.get("text", "")) or "")[:50000], "ki": ki if ki in SICHT else "bedarf",
-         "pinned": bool(note.get("pinned", old.get("pinned", False))), "created": old.get("created") or time.time(),
-         "updated": note.get("_ts") or time.time(), "notion_id": note.get("notion_id", old.get("notion_id", "")),
-         "notion_synced": note.get("notion_synced", old.get("notion_synced", 0)),
-         "notion": bool(note.get("notion", old.get("notion", ki != "privat"))),
-         # „dirty“ = vom Nutzer/der KI geändert, noch nicht in Notion. Abgleich-interne Speicherungen (_ts) setzen es gezielt.
-         "dirty": (bool(note.get("_dirty", False)) or float(old.get("updated") or 0) > float(note["_ts"]) + 0.001) if "_ts" in note else True}
-    items = [x for x in items if x["id"] != nid] + [n]
-    _store(items)
-    return n
+def fuer_liste() -> list[dict]:
+    """Für die Oberfläche: ohne die Texte der früheren Fassungen, nur deren Anzahl."""
+    return [{**{k: v for k, v in n.items() if k != "alt"}, "fassungen": len(n.get("alt") or [])} for n in all_notes()]
 
 
-def delete(nid: str) -> bool:
-    items = _load()
-    rest = [n for n in items if n["id"] != nid]
-    _store(rest)
-    return len(rest) != len(items)
+def _mit_fassung(alt: dict, neu_text: str, von: str) -> list[dict]:
+    """Bisherigen Text aufheben, wenn er sich ändert. Schnell hintereinander gespeichert zählt als eine Änderung."""
+    fassungen = list(alt.get("alt") or [])
+    text = str(alt.get("text") or "")
+    if not text.strip() or text == neu_text:
+        return fassungen
+    if fassungen and von == "du" and alt.get("von", "du") == "du" and time.time() - float(alt.get("updated") or 0) < 120:
+        return fassungen
+    return (fassungen + [{"ts": float(alt.get("updated") or time.time()), "von": alt.get("von") or "du", "text": text}])[-FASSUNGEN:]
+
+
+def save(note: dict, von: str = "du") -> dict:
+    """Notiz anlegen oder ändern. von: „du“, „ki“ oder „notion“ (steht dann bei den früheren Fassungen)."""
+    with ablage.lock(FILE):
+        items = _alles()
+        nid = str(note.get("id") or "") or uuid.uuid4().hex[:8]
+        old = next((n for n in items if n["id"] == nid and not n.get("leer")), {})  # auch aus dem Papierkorb: Speichern holt sie zurück
+        ki = note.get("ki", old.get("ki", "bedarf"))
+        text = str(note.get("text", old.get("text", "")) or "")
+        if len(text) > TEXT_MAX:
+            raise Eingabefehler(_t("Die Notiz ist zu lang (höchstens {n} Zeichen). Teile sie auf oder nimm sie als Datei in die Wissensbasis auf.", n=f"{TEXT_MAX:,}".replace(",", ".")))
+        notion = note.get("notion", False if ki == "privat" and old.get("ki") != "privat" else old.get("notion", ki != "privat"))  # privat gemacht → nicht mehr abgleichen
+        gleich = bool(old) and text == old.get("text") and str(note.get("title", old.get("title"))) == old.get("title")
+        n = {"id": nid, "title": str(note.get("title", old.get("title", "")) or "").strip()[:120] or _t("Notiz"),
+             "text": text, "ki": ki if ki in SICHT else "bedarf",
+             "pinned": bool(note.get("pinned", old.get("pinned", False))), "created": old.get("created") or time.time(),
+             "updated": old["updated"] if gleich and old.get("updated") else time.time(), "von": old.get("von", von) if gleich else von,
+             "alt": _mit_fassung(old, text, von), "notion_id": note.get("notion_id", old.get("notion_id", "")),
+             "notion_synced": note.get("notion_synced", old.get("notion_synced", 0)), "notion_stand": note.get("notion_stand", old.get("notion_stand", "")),
+             "notion": bool(notion),
+             "dirty": bool(old.get("dirty")) if gleich else von != "notion"}  # dirty = hier geändert, noch nicht in Notion
+        _store([x for x in items if x["id"] != nid] + [n])
+        return n
+
+
+def merken(nid: str, stand: float, **felder) -> None:
+    """Angaben des Abgleichs eintragen. stand = „updated“ der Fassung, die abgeglichen wurde: Hat sich die Notiz inzwischen
+    wieder geändert, bleibt sie als geändert vorgemerkt."""
+    with ablage.lock(FILE):
+        items = _alles()
+        for n in items:
+            if n["id"] == nid:
+                n.update(felder)
+                if "dirty" not in felder:
+                    n["dirty"] = float(n.get("updated") or 0) > stand + 0.001
+        _store(items)
+
+
+def delete(nid: str, endgueltig: bool = False) -> bool:
+    """In den Papierkorb legen (30 Tage) – oder mit endgueltig sofort ganz weg."""
+    with ablage.lock(FILE):
+        items = _alles()
+        n = next((x for x in items if x["id"] == nid and not x.get("leer")), None)
+        if not n:
+            return False
+        if endgueltig:
+            items = [x for x in items if x["id"] != nid]
+            if n.get("notion_id"):
+                items.append({"id": nid, "notion_id": n["notion_id"], "weg": time.time(), "leer": True})
+        else:
+            n["weg"] = time.time()
+        _store(items)
+        return True
+
+
+def papierkorb() -> list[dict]:
+    return sorted(({"id": n["id"], "title": n.get("title") or _t("Notiz"), "weg": n["weg"], "bis": float(n["weg"]) + PAPIERKORB}
+                   for n in _alles() if n.get("weg") and not n.get("leer")), key=lambda n: -n["weg"])
+
+
+def zurueckholen(nid: str) -> bool:
+    """Aus dem Papierkorb zurück."""
+    with ablage.lock(FILE):
+        items = _alles()
+        n = next((x for x in items if x["id"] == nid and x.get("weg") and not x.get("leer")), None)
+        if not n:
+            return False
+        n.pop("weg")
+        _store(items)
+        return True
+
+
+def fassungen(nid: str) -> list[dict]:
+    n = next((x for x in _load() if x["id"] == nid), None)
+    return list(reversed((n or {}).get("alt") or []))
+
+
+def fassung_zurueck(nid: str, ts: float) -> dict:
+    """Eine frühere Fassung wieder zur aktuellen machen (die jetzige bleibt als Fassung erhalten)."""
+    f = next((x for x in fassungen(nid) if abs(float(x["ts"]) - float(ts)) < 0.01), None)
+    if not f:
+        raise Eingabefehler(_t("Diese Fassung gibt es nicht mehr."))
+    with ablage.lock(FILE):
+        items = _alles()
+        n = next(x for x in items if x["id"] == nid)
+        n["alt"] = [x for x in n.get("alt") or [] if x is not f and abs(float(x["ts"]) - float(ts)) >= 0.01]
+        if str(n.get("text") or "").strip():
+            n["alt"] = (n["alt"] + [{"ts": float(n.get("updated") or time.time()), "von": n.get("von") or "du", "text": n["text"]}])[-FASSUNGEN:]
+        n.update(text=f["text"], updated=time.time(), von="du", dirty=True)
+        _store(items)
+        return n
 
 
 def visible() -> list[dict]:
@@ -70,8 +167,8 @@ def visible() -> list[dict]:
 
 def for_prompt() -> str:
     """Für die System-Anweisung: „immer“-Notizen ganz, „bei Bedarf“ nur als Titel."""
-    out, size = [], 0
-    for n in visible():
+    out, size, notizen = [], 0, visible()
+    for n in notizen:
         if n["ki"] == "immer":
             block = f"### {n['title']}\n{n['text'].strip()}"
             if size + len(block) > PROMPT_MAX:
@@ -80,24 +177,65 @@ def for_prompt() -> str:
             size += len(block)
             if size >= PROMPT_MAX:
                 break
-    more = [n["title"] for n in visible() if n["ki"] == "bedarf"]
+    more = [n["title"] for n in notizen if n["ki"] == "bedarf"]
     txt = ("## Notizen des Nutzers (beachten)\n" + "\n\n".join(out)) if out else ""
     if more:
         txt += ("\n\n" if txt else "") + "Weitere Notizen (bei Bedarf mit `notes` lesen): " + ", ".join(f"„{t}“" for t in more[:40])
+        if len(more) > 40:
+            txt += f" und {len(more) - 40} weitere (mit list ansehen)"
     return txt
 
 
 def _find(ref: str) -> dict | None:
-    ref = (ref or "").strip().lower()
+    ref = (ref or "").strip().strip("„“\"'").lower()
     vs = visible()
     return next((n for n in vs if n["id"] == ref), None) or next((n for n in vs if n["title"].lower() == ref), None) \
         or next((n for n in vs if ref and ref in n["title"].lower()), None)
 
 
+def _stellen(text: str, worte: list[str], breite: int = 350, hoechstens: int = 3) -> str:
+    """Die Stellen rund um die Treffer – bei langen Notizen steht das Gesuchte selten am Anfang."""
+    if len(text) <= breite * 3:
+        return text
+    klein, orte = text.lower(), []
+    for w in worte:
+        start = klein.find(w)
+        while start >= 0 and len(orte) < 40:
+            orte.append(start)
+            start = klein.find(w, start + breite)
+    teile, ende = [], -1
+    for o in sorted(orte):
+        a, b = max(0, o - breite // 2), min(len(text), o + breite // 2)
+        if a <= ende:
+            continue
+        a = text.rfind("\n", max(0, a - 120), a) + 1 or a
+        teile.append(("… " if a else "") + text[a:b].strip() + (" …" if b < len(text) else ""))
+        ende = b
+        if len(teile) >= hoechstens:
+            break
+    return "\n".join(teile) or text[:breite * 3] + " …"
+
+
+def suchen(query: str) -> list[tuple[dict, str]]:
+    """Notizen, in denen alle Suchwörter vorkommen; gibt es keine, dann die mit den meisten Treffern."""
+    worte = [w for w in re.findall(r"\w+", str(query or "").lower()) if len(w) > 1]
+    if not worte:
+        return []
+    treffer = []
+    for n in visible():
+        titel, text = n["title"].lower(), n["text"].lower()
+        da = sum(1 for w in worte if w in titel or w in text)
+        if da:
+            treffer.append((da, sum(w in titel for w in worte), n))
+    voll = [x for x in treffer if x[0] == len(worte)] or [x for x in treffer if x[0] >= max(1, len(worte) // 2)]
+    voll.sort(key=lambda x: (-x[0], -x[1]))
+    return [(n, _stellen(n["text"], worte)) for _, _, n in voll[:8]]
+
+
 @tool("notes", "memory",
-      "Notizen des Nutzers: list, read (note=Titel/ID), search (query), add (title, text), append (note, text), update (note, text). "
-      "Neue Notizen sind „bei Bedarf“ sichtbar. Private Notizen des Nutzers siehst du nicht – das ist Absicht.",
-      {"action": S("list | read | search | add | append | update"), "note": S("Titel oder ID"), "title": S("Titel für add"),
+      "Notizen des Nutzers: list, read (note=Titel/ID), search (query), add (title, text), append (note, text), update (note, text = der "
+      "KOMPLETTE neue Inhalt). Neue Notizen sind „bei Bedarf“ sichtbar. Private Notizen des Nutzers siehst du nicht – das ist Absicht.",
+      {"action": S("list | read | search | add | append | update", enum=["list", "read", "search", "add", "append", "update"]), "note": S("Titel oder ID"), "title": S("Titel für add"),
        "text": S("Inhalt"), "query": S("Suchwort")}, ["action"])
 async def t_notes(a, ctx):
     act = str(a.get("action") or "list").lower()
@@ -105,23 +243,27 @@ async def t_notes(a, ctx):
         vs = visible()
         return "\n".join(f"- {n['title']} (ID {n['id']}, {SICHT[n['ki']]})" for n in vs) or "Keine (für dich sichtbaren) Notizen."
     if act == "search":
-        q = str(a.get("query") or "").lower()
-        hits = [n for n in visible() if q and (q in n["title"].lower() or q in n["text"].lower())]
-        return "\n\n".join(f"### {n['title']} (ID {n['id']})\n{n['text'][:1500]}" for n in hits[:8]) or "Nichts gefunden."
+        return "\n\n".join(f"### {n['title']} (ID {n['id']})\n{stelle}" for n, stelle in suchen(a.get("query") or a.get("text") or a.get("note") or "")) or "Nichts gefunden."
     if act == "add":
-        n = save({"title": a.get("title") or (str(a.get("text") or "")[:40]), "text": a.get("text") or "", "ki": "bedarf"})
+        if not str(a.get("text") or a.get("title") or "").strip():
+            return "Nicht angelegt: title oder text fehlt."
+        n = save({"title": a.get("title") or (str(a.get("text") or "").strip().split("\n")[0][:60]), "text": a.get("text") or "", "ki": "bedarf"}, "ki")
         return f"Notiz „{n['title']}“ angelegt (ID {n['id']})."
-    n = _find(str(a.get("note") or ""))
+    n = _find(str(a.get("note") or a.get("title") or ""))
     if not n:
-        return "Diese Notiz gibt es nicht (oder sie ist privat)."
+        namen = ", ".join(f"„{x['title']}“" for x in visible()[:15])
+        return "Diese Notiz gibt es nicht (oder sie ist privat)." + (f" Vorhanden: {namen}" if namen else "")
     if act == "read":
         return f"### {n['title']}\n{n['text']}"
+    text = str(a.get("text") or "")
+    if act in ("append", "update") and not text.strip():
+        return "Nichts geändert: text fehlt."
     if act == "append":
-        save({"id": n["id"], "text": (n["text"].rstrip() + "\n" + str(a.get("text") or "")).strip()})
+        save({"id": n["id"], "text": (n["text"].rstrip() + "\n" + text).strip()}, "ki")
         return f"An „{n['title']}“ angehängt."
     if act == "update":
-        save({"id": n["id"], "text": str(a.get("text") or "")})
-        return f"„{n['title']}“ aktualisiert."
+        save({"id": n["id"], "text": text}, "ki")
+        return f"„{n['title']}“ aktualisiert. Die vorige Fassung bleibt auf der Seite „Notizen“ unter „Frühere Fassungen“."
     return "Unbekannte Aktion."
 
 
@@ -130,21 +272,25 @@ REFINE = """Der Nutzer hat dir frei aufgeschrieben, was du (ein KI-Assistent mit
 tun sollst. Mach daraus einen klaren Auftrag.
 - "titel": kurzer Name (max. 6 Wörter)
 - "verstanden": 2–4 einfache Sätze in Du-Form: So habe ich es verstanden (damit der Nutzer prüfen kann, ob es stimmt)
-- "auftrag": der vollständige, präzise Auftrag an die KI (alle Details, Ziel, Ergebnis, wohin melden) – so, dass sie ihn später
-  OHNE Rückfrage richtig erledigen kann
+- "auftrag": der vollständige, präzise Auftrag an die KI (alle Details, Ziel, Ergebnis) – so, dass sie ihn später OHNE Rückfrage
+  richtig erledigen kann. Den Zeitpunkt NICHT hineinschreiben, der steht in "zeit"
 - "fragen": höchstens 3 kurze Rückfragen zu Dingen, die wirklich unklar sind und das Ergebnis ändern (jeweils {"frage": "...",
   "optionen": ["...", "..."]}); ist alles klar, leere Liste
-- "zeit": Vorschlag, wann es laufen soll: {"art": "jetzt"|"einmal"|"taeglich"|"wochentage"|"intervall", "uhrzeit": "HH:MM",
-  "datum": "YYYY-MM-DD", "tage": [1..7 = Mo..So], "minuten": Zahl} – nur was im Text steht oder sich klar ergibt, sonst "jetzt"
+- "zeit": Vorschlag, wann es laufen soll: {"art": "jetzt"|"einmal"|"taeglich"|"wochentage"|"intervall"|"worte", "uhrzeit": "HH:MM",
+  "datum": "YYYY-MM-DD", "tage": [1..7 = Mo..So], "minuten": Zahl, "text": "…"} – nur was im Text steht oder sich klar ergibt, sonst
+  "jetzt". "worte" mit "text" für alles, was nicht in die anderen Arten passt, z. B. "jeden zweiten Dienstag um 19:30",
+  "am letzten Freitag im Monat um 16 Uhr", "alle 2 Stunden von 8 bis 20 Uhr"
 - "nur_aenderungen": true, wenn sich der Nutzer nur melden lassen will, wenn sich etwas ändert
-Schreib auf Deutsch, wenn der Nutzer Deutsch schreibt."""
+Schreib in der Sprache des Nutzers."""
 
 
 async def refine(text: str, answers: list | None = None, previous: dict | None = None) -> dict:
     from .agent import ask_json, roles
     from .config import settings
     R = roles(int(settings.get("regler.level", 0)))
-    user = f"Jetzt: {datetime.now().strftime('%A, %d.%m.%Y %H:%M')}\n\nTEXT DES NUTZERS:\n{text.strip()[:8000]}"
+    tage = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+    jetzt = datetime.now()
+    user = f"Jetzt: {tage[jetzt.weekday()]}, {jetzt.strftime('%d.%m.%Y %H:%M')}\n\nTEXT DES NUTZERS:\n{text.strip()[:8000]}"
     if previous:
         user += f"\n\nDEIN BISHERIGES VERSTÄNDNIS:\n{json.dumps({k: previous.get(k) for k in ('titel', 'auftrag')}, ensure_ascii=False)}"
     qa = [x for x in (answers or []) if isinstance(x, dict) and str(x.get("a") or "").strip()]
@@ -154,56 +300,71 @@ async def refine(text: str, answers: list | None = None, previous: dict | None =
 
     async def quiet(ev):
         pass
-    j = await ask_json(R["worker"], REFINE, user, quiet, "auftrag", {"titel": "Auftrag", "verstanden": "", "auftrag": text, "fragen": [], "zeit": {"art": "jetzt"}})
+    j = await ask_json(R["worker"], REFINE, user, quiet, "auftrag", {"titel": _t("Auftrag"), "verstanden": "", "auftrag": text, "fragen": [], "zeit": {"art": "jetzt"}})
     fr = []
-    for f in (j.get("fragen") or [])[:3]:
+    for f in (j.get("fragen") if isinstance(j.get("fragen"), list) else [])[:3]:
         if isinstance(f, dict) and str(f.get("frage") or "").strip():
-            fr.append({"frage": str(f["frage"])[:200], "optionen": [str(o)[:80] for o in (f.get("optionen") or []) if str(o).strip()][:5]})
+            opt = f.get("optionen") if isinstance(f.get("optionen"), list) else []
+            fr.append({"frage": str(f["frage"])[:200], "optionen": [str(o)[:80] for o in opt if str(o).strip()][:5]})
         elif isinstance(f, str) and f.strip():
             fr.append({"frage": f[:200], "optionen": []})
     z = j.get("zeit") if isinstance(j.get("zeit"), dict) else {"art": "jetzt"}
-    return {"titel": str(j.get("titel") or "Auftrag")[:80], "verstanden": str(j.get("verstanden") or "")[:1500],
+    try:
+        schedule_of(z)
+    except ValueError:  # erfundene oder unmögliche Zeit → lieber gar keine vorschlagen
+        z = {"art": "jetzt"}
+    return {"titel": str(j.get("titel") or _t("Auftrag"))[:80], "verstanden": str(j.get("verstanden") or "")[:1500],
             "auftrag": str(j.get("auftrag") or text)[:6000], "fragen": fr, "zeit": z, "nur_aenderungen": bool(j.get("nur_aenderungen"))}
 
 
 def schedule_of(z: dict) -> str:
     """Zeit-Auswahl → Zeitplan für den Zeitplaner ('' = sofort)."""
+    from . import scheduler
     art = str(z.get("art") or "jetzt").lower()
-    hm = re.fullmatch(r"(\d{1,2}):(\d{2})", str(z.get("uhrzeit") or "").strip())
-    h, m = (int(hm.group(1)), int(hm.group(2))) if hm else (8, 0)
-    if not (0 <= h <= 23 and 0 <= m <= 59):
-        raise ValueError("Uhrzeit ungültig")
     if art == "jetzt":
         return ""
+    if art in ("worte", "cron"):
+        plan, naechster = scheduler.verstehen(str(z.get("text") or z.get("cron") or "").strip())
+        if not plan:
+            raise Eingabefehler(_t("Das verstehe ich noch nicht. Zum Beispiel: „täglich um 8“ oder „morgen um 9“"))
+        return plan
+    hm = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", str(z.get("uhrzeit") or "").strip())
+    h, m = (int(hm.group(1)), int(hm.group(2))) if hm else (8, 0)
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise Eingabefehler(_t("Uhrzeit ungültig"))
     if art == "einmal":
         d = str(z.get("datum") or "").strip() or datetime.now().strftime("%Y-%m-%d")
-        datetime.strptime(d, "%Y-%m-%d")
+        try:
+            datetime.strptime(d, "%Y-%m-%d")
+        except ValueError:
+            raise Eingabefehler(_t("Datum ungültig")) from None
         return f"at {d} {h:02d}:{m:02d}"
     if art == "taeglich":
         return f"{m} {h} * * *"
     if art == "wochentage":
         days = sorted({int(x) % 7 for x in (z.get("tage") or []) if str(x).isdigit() and 1 <= int(x) <= 7})  # 7 = So → 0
         if not days:
-            raise ValueError("Bitte mindestens einen Wochentag wählen")
+            raise Eingabefehler(_t("Bitte mindestens einen Wochentag wählen"))
         return f"{m} {h} * * {','.join(map(str, days))}"
     if art == "intervall":
-        n = int(z.get("minuten") or 0)
+        try:
+            n = int(z.get("minuten") or 0)
+        except (TypeError, ValueError):
+            n = 0
         if n < 5:
-            raise ValueError("Mindestens alle 5 Minuten")
+            raise Eingabefehler(_t("Mindestens alle 5 Minuten"))
         return f"every {n}m" if n % 60 else f"every {n // 60}h"
-    if art == "cron":
-        return str(z.get("cron") or "").strip()
-    raise ValueError("Unbekannte Zeit-Art")
+    raise Eingabefehler(_t("Unbekannte Zeit-Art"))
 
 
 async def plan_job(data: dict, broadcast=None) -> dict:
     """Aufbereiteten Auftrag speichern (Zeitplan) oder sofort starten."""
     from . import scheduler
     sched = schedule_of(data.get("zeit") or {})
-    job = {"name": str(data.get("titel") or "Auftrag")[:80], "prompt": str(data.get("auftrag") or "").strip(),
+    job = {"name": str(data.get("titel") or _t("Auftrag"))[:80], "prompt": str(data.get("auftrag") or "").strip(),
            "deliver": data.get("deliver") or "dashboard", "only_changes": bool(data.get("nur_aenderungen")), "agent": data.get("agent") or ""}
     if not job["prompt"]:
-        raise ValueError("Der Auftrag ist leer")
+        raise Eingabefehler(_t("Der Auftrag ist leer"))
     if not sched:
         job["id"] = "sofort-" + uuid.uuid4().hex[:6]
         nebenbei(scheduler.run_job(job, broadcast))
@@ -211,191 +372,7 @@ async def plan_job(data: dict, broadcast=None) -> dict:
         return {"ok": True, "when": "jetzt"}
     nr = scheduler.next_run(sched, time.time())
     if nr is None:
-        raise ValueError("Dieser Zeitpunkt liegt in der Vergangenheit oder ist ungültig")
+        raise Eingabefehler(_t("Dieser Zeitpunkt liegt in der Vergangenheit oder ist ungültig"))
     jid = store.job_save({**job, "schedule": sched, "next_run": nr})
     store.log(f"Auftrag „{job['name']}“ geplant: {sched}")
     return {"ok": True, "id": jid, "schedule": sched, "next_run": nr}
-
-
-
-# ------------------------------------------------------------------ Abgleich mit Notion (in beide Richtungen)
-NOTION_API = "https://api.notion.com/v1"
-HTTP_TRANSPORT = None  # nur für Tests
-SYNC = {"running": False, "last": 0.0, "msg": ""}
-
-
-def notion_conf() -> dict:
-    from .config import settings
-    return settings.get("notizen.notion") or {}
-
-
-def notion_token() -> str:
-    from . import vault
-    from .config import settings
-    return vault._value("Notion") or settings.secret("notion_token") or ""
-
-
-def page_id(ref: str) -> str:
-    """Notion-Link oder ID → ID mit Bindestrichen."""
-    m = re.findall(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", ref or "")
-    if not m:
-        return ""
-    h = m[-1].replace("-", "").lower()
-    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
-
-
-def _rt(text: str) -> list:
-    return [{"type": "text", "text": {"content": text[i:i + 1900]}} for i in range(0, len(text), 1900)] or [{"type": "text", "text": {"content": ""}}]
-
-
-def to_blocks(text: str) -> list:
-    out = []
-    for line in (text or "").splitlines():
-        if not line.strip():
-            continue
-        m = re.match(r"^(#{1,3})\s+(.*)", line)
-        if m:
-            kind = f"heading_{len(m.group(1))}"
-            out.append({"object": "block", "type": kind, kind: {"rich_text": _rt(m.group(2))}})
-        elif re.match(r"^\s*[-*•]\s+", line):
-            out.append({"object": "block", "type": "bulleted_list_item", "bulleted_list_item": {"rich_text": _rt(re.sub(r"^\s*[-*•]\s+", "", line))}})
-        elif re.match(r"^\s*\[( |x)\]\s+", line, re.I):
-            out.append({"object": "block", "type": "to_do", "to_do": {"rich_text": _rt(re.sub(r"^\s*\[( |x)\]\s+", "", line, flags=re.I)),
-                                                                       "checked": "[x]" in line.lower()[:6]}})
-        else:
-            out.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": _rt(line)}})
-    return out
-
-
-def from_blocks(blocks: list) -> str:
-    lines = []
-    for b in blocks:
-        t = b.get("type", "")
-        rt = (b.get(t) or {}).get("rich_text") or []
-        txt = "".join(x.get("plain_text") or (x.get("text") or {}).get("content", "") for x in rt)
-        if t.startswith("heading_"):
-            lines.append("#" * int(t[-1]) + " " + txt)
-        elif t in ("bulleted_list_item", "numbered_list_item"):
-            lines.append("- " + txt)
-        elif t == "to_do":
-            lines.append(("[x] " if (b.get("to_do") or {}).get("checked") else "[ ] ") + txt)
-        elif t in ("paragraph", "quote", "callout", "code"):
-            lines.append(txt)
-    return "\n".join(lines)
-
-
-def _iso(ts: str) -> float:
-    try:
-        return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-    except Exception:
-        return 0.0
-
-
-class _Notion:
-    def __init__(self, token: str):
-        import httpx
-        kw = {"transport": HTTP_TRANSPORT} if HTTP_TRANSPORT else {}
-        self.c = httpx.AsyncClient(timeout=30, headers={"Authorization": f"Bearer {token}", "Notion-Version": "2022-06-28",
-                                                        "User-Agent": "Flexano"}, **kw)
-
-    async def req(self, method: str, path: str, **kw) -> dict:
-        r = await self.c.request(method, NOTION_API + path, **kw)
-        if r.status_code == 401:
-            raise RuntimeError("Der Notion-Schlüssel ist ungültig.")
-        if r.status_code == 404 and path.startswith("/blocks/") and "children" in path:
-            raise RuntimeError("Notion findet die Seite nicht – hast du die Seite mit deiner Integration geteilt („…“ → Verbindungen)?")
-        if r.status_code >= 400:
-            raise RuntimeError(f"Notion meldet {r.status_code}: {r.text[:200]}")
-        return r.json() if r.content else {}
-
-    async def children(self, bid: str) -> list:
-        out, cur = [], None
-        for _ in range(20):
-            j = await self.req("GET", f"/blocks/{bid}/children", params={"page_size": 100, **({"start_cursor": cur} if cur else {})})
-            out += j.get("results") or []
-            cur = j.get("next_cursor")
-            if not j.get("has_more") or not cur:
-                break
-        return out
-
-    async def put_text(self, pid: str, text: str):
-        for b in await self.children(pid):  # Inhalt ersetzen (Unterseiten nie anfassen)
-            if b.get("type") != "child_page":
-                await self.req("DELETE", f"/blocks/{b['id']}")
-        blocks = to_blocks(text)
-        for i in range(0, len(blocks), 100):
-            await self.req("PATCH", f"/blocks/{pid}/children", json={"children": blocks[i:i + 100]})
-
-    async def close(self):
-        await self.c.aclose()
-
-
-async def notion_sync() -> dict:
-    """Notizen ↔ Notion: Neues hoch, Geändertes in beide Richtungen, neue Notion-Seiten unter der Startseite werden Notizen.
-    Private Notizen werden NIE hochgeladen (außer der Nutzer schaltet es pro Notiz ausdrücklich ein)."""
-    conf = notion_conf()
-    parent = page_id(conf.get("parent", ""))
-    token = notion_token()
-    if not conf.get("enabled") or not parent or not token:
-        return {"ok": False, "msg": "Notion-Abgleich ist nicht eingerichtet (Schlüssel + Startseite)."}
-    if SYNC["running"]:
-        return {"ok": False, "msg": "Läuft schon."}
-    SYNC["running"] = True
-    up = down = new = 0
-    n = _Notion(token)
-    try:
-        known = {x.get("notion_id") for x in all_notes() if x.get("notion_id")}
-        for note in all_notes():
-            if not note.get("notion"):
-                continue
-            nid = note.get("notion_id")
-            if not nid:  # neu → hochladen
-                j = await n.req("POST", "/pages", json={"parent": {"page_id": parent},
-                                                         "properties": {"title": {"title": _rt(note["title"])}}, "children": to_blocks(note["text"])[:100]})
-                save({"id": note["id"], "notion_id": j["id"], "notion_synced": time.time(), "_ts": note["updated"]})
-                known.add(j["id"])
-                up += 1
-                continue
-            pg = await n.req("GET", f"/pages/{nid}")
-            if pg.get("archived") or pg.get("in_trash"):
-                save({"id": note["id"], "notion": False, "notion_id": "", "_ts": note["updated"]})  # in Notion gelöscht → nicht mehr abgleichen
-                continue
-            remote_ts = _iso(pg.get("last_edited_time", ""))
-            synced = float(note.get("notion_synced") or 0)
-            local_changed = bool(note.get("dirty"))
-            remote_changed = remote_ts > synced + 60  # Notion rundet auf die Minute
-            del synced
-            if local_changed:  # bei beidseitiger Änderung gewinnt die eigene Notiz (Notion-Stand bleibt im Verlauf von Notion)
-                await n.req("PATCH", f"/pages/{nid}", json={"properties": {"title": {"title": _rt(note["title"])}}})
-                await n.put_text(nid, note["text"])
-                save({"id": note["id"], "notion_synced": time.time(), "_ts": note["updated"]})
-                up += 1
-            elif remote_changed:
-                title = "".join(x.get("plain_text", "") for x in (((pg.get("properties") or {}).get("title") or {}).get("title") or [])) or note["title"]
-                text = from_blocks(await n.children(nid))
-                save({"id": note["id"], "title": title, "text": text, "notion_synced": time.time() + 1, "_ts": time.time()})
-                down += 1
-        for b in await n.children(parent):  # neue Seiten in Notion → neue Notizen
-            if b.get("type") == "child_page" and b["id"] not in known:
-                text = from_blocks(await n.children(b["id"]))
-                save({"title": (b.get("child_page") or {}).get("title") or "Notion", "text": text, "ki": "bedarf", "notion": True,
-                      "notion_id": b["id"], "notion_synced": time.time() + 1, "_ts": time.time()})
-                new += 1
-        msg = f"Notion: {up} hochgeladen, {down} aus Notion übernommen, {new} neu"
-        store.log(msg)
-        SYNC.update(last=time.time(), msg=msg)
-        return {"ok": True, "up": up, "down": down, "new": new, "msg": msg}
-    except Exception as e:
-        SYNC.update(last=time.time(), msg=f"Fehler: {e}")
-        store.log(f"Notion-Abgleich: {e}", "warn")
-        return {"ok": False, "msg": str(e)}
-    finally:
-        SYNC["running"] = False
-        await n.close()
-
-
-def sync_due(now: float | None = None) -> bool:
-    c = notion_conf()
-    if not c.get("enabled") or SYNC["running"]:
-        return False
-    return (now or time.time()) - SYNC["last"] >= max(5, int(c.get("interval") or 15)) * 60

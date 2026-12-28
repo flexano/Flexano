@@ -322,6 +322,30 @@ def _facts(e: str) -> tuple[frozenset, bool]:
     return frozenset(re.findall(r"\d+(?:[.,:]\d+)*", low)), bool(_NOT.search(low))
 
 
+# Wörter, die an der Aussage nichts ändern – fehlt nur so eins, ist es derselbe Merksatz
+_FUELL = set("""der die das den dem des ein eine einen einem einer und oder auch sehr gern gerne immer meist meistens oft ist sind war hat haben wird
+nutzer nutzers user benutzer the and his her their very also always usually mostly often has have was are is ihm ihn ihr sein seine seinen seiner
+mit von vom für auf aus bei beim zum zur als wie dass name heißt lebt wohnt derzeit aktuell momentan zurzeit currently""".split())
+
+
+def sagt_dasselbe(neu: str, alt: str) -> bool:
+    """Steht alles, was `neu` sagt, schon in `alt`? Andere Zahlen, eine Verneinung oder ein neues Wort („Berlin“/„Hamburg“)
+    machen eine neue Aussage daraus; Füllwörter und Beugungen („Wohnung“/„Wohnungen“) nicht."""
+    a, b = set(_tok(neu)), set(_tok(alt))
+    if not a or not b:
+        return " ".join(neu.lower().split()) == " ".join(alt.lower().split())
+    (nn, nno), (an, ano) = _facts(neu), _facts(alt)
+    if nno != ano or not nn <= an:
+        return False
+    return all(any(_gebeugt(w, x) for x in b) for w in a - b - _FUELL)
+
+
+def _gebeugt(a: str, b: str) -> bool:
+    """Dasselbe Wort mit anderer Endung? „Wohnung/Wohnungen“ ja – „Paul/Paula“ und „Maria/Marie“ nein."""
+    kurz, lang = sorted((a, b), key=len)
+    return len(kurz) >= 4 and lang.startswith(kurz) and lang[len(kurz):] in ("e", "n", "en", "er", "es", "s", "em", "ern", "t", "st", "ed", "ing")
+
+
 def mem_limit(target):
     """Wie viel ins Gedächtnis passt – wächst mit dem Gedächtnis-Regler."""
     base = settings.get("learning.user_char_limit" if target == "user" else "learning.memory_char_limit", 4000)
@@ -341,14 +365,10 @@ def mem_add(target: str, content: str) -> str:
         entries = mem_entries(target)
         new_words, close = set(_tok(content)), ""
         for e in entries:
-            if content.lower() == e.lower():
+            if content.lower() == e.lower() or sagt_dasselbe(content, e):
                 return "Steht schon drin."
-            # fast gleicher Inhalt (oder schon in einem Eintrag enthalten) → nicht doppelt speichern
-            if new_words and len(new_words & set(_tok(e))) / len(new_words) >= 0.8:
-                (new_nums, new_no), (old_nums, old_no) = _facts(content), _facts(e)
-                if new_nums <= old_nums and new_no == old_no:
-                    return "Steht schon drin."
-                close = e
+            if new_words and len(new_words & set(_tok(e))) / len(new_words) >= 0.7:
+                close = e  # fast gleich, aber mit neuer Angabe: merken und auf die alte hinweisen
         entries.append(content)
         dropped = []
         while len(SEP.join(entries)) > mem_limit(target) and len(entries) > 1:  # zu groß → die ältesten wandern ins Archiv
@@ -665,27 +685,43 @@ def agent_delete(name: str):
 
 
 # ------------------------------------------------------------------ Zeitplan-Aufgaben
-# Zeitpläne mit Gedächtnis: „nur melden, wenn sich etwas geändert hat“
-try:
-    q("ALTER TABLE jobs ADD COLUMN only_changes INTEGER DEFAULT 0")
-except Exception:
-    pass
+for _col, _def in (("only_changes", "INTEGER DEFAULT 0"),  # nur melden, wenn sich etwas geändert hat
+                   ("remind", "INTEGER DEFAULT 0"),        # reine Erinnerung: der Text kommt genau so, ganz ohne KI
+                   ("last_error", "TEXT DEFAULT ''"),      # warum es beim letzten Mal nicht ging ("" = ging)
+                   ("last_sid", "TEXT DEFAULT ''"),        # das Gespräch dazu, zum Nachlesen
+                   ("fremd", "TEXT DEFAULT ''")):          # angelegt, nachdem fremder Text gelesen wurde (woher)
+    try:
+        q(f"ALTER TABLE jobs ADD COLUMN {_col} {_def}")
+    except Exception:
+        pass
+
+
+# Automatische Aufträge, die gerade nicht gingen und noch einmal drankommen (siehe automatisch.py)
+q("CREATE TABLE IF NOT EXISTS nachholen(id TEXT PRIMARY KEY, art TEXT, ref TEXT, daten TEXT, seit REAL, ab REAL, versuche INTEGER)")
 
 
 def jobs_all():
     return q("SELECT * FROM jobs ORDER BY name")
 
 
+def job_get(jid: str) -> dict | None:
+    return q("SELECT * FROM jobs WHERE id=?", (str(jid),), one=True)
+
+
 def job_save(job: dict) -> str:
+    """Neu anlegen oder (mit id) ändern. Beim Ändern bleibt stehen, was nicht angegeben ist."""
     jid = job.get("id") or uuid.uuid4().hex[:8]
-    q("""INSERT INTO jobs(id,name,schedule,prompt,deliver,enabled,last_run,next_run,last_result,agent,only_changes)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, schedule=excluded.schedule,
+    job = {"name": "Aufgabe", "deliver": "dashboard", "enabled": True, "agent": "", "only_changes": 0, "remind": 0, "fremd": "", "next_run": None, **(job_get(jid) or {}),
+           **{k: v for k, v in job.items() if v is not None or k == "next_run"}}
+    q("""INSERT INTO jobs(id,name,schedule,prompt,deliver,enabled,last_run,next_run,last_result,agent,only_changes,remind,fremd)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, schedule=excluded.schedule,
          prompt=excluded.prompt, deliver=excluded.deliver, enabled=excluded.enabled, next_run=excluded.next_run, agent=excluded.agent,
-         only_changes=excluded.only_changes""",
-      (jid, job.get("name", "Aufgabe"), job["schedule"], job["prompt"], job.get("deliver", "dashboard"),
-       1 if job.get("enabled", True) else 0, None, job.get("next_run"), "", job.get("agent", ""), 1 if job.get("only_changes") else 0))
+         only_changes=excluded.only_changes, remind=excluded.remind, fremd=excluded.fremd""",
+      (jid, job["name"], job["schedule"], job["prompt"], job["deliver"] or "dashboard", 1 if job["enabled"] else 0, None, job["next_run"], "", job["agent"] or "",
+       1 if job["only_changes"] else 0, 1 if job["remind"] else 0, job["fremd"] or ""))
     return jid
 
 
 def job_delete(jid: str):
     q("DELETE FROM jobs WHERE id=?", (jid,))
+    q("DELETE FROM nachholen WHERE art='job' AND ref=?", (jid,))

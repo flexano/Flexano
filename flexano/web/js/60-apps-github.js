@@ -146,7 +146,7 @@ async function appHaNotify(btn) {
   const r = await api("POST", "/api/apps/homeassistant/melden"), box = btn.parentElement.querySelector(".haNotify");
   box.innerHTML = `<p class="small" style="margin:8px 0 4px">${t("Diese Zeilen in Home Assistant einfügen. Danach kann jede Automatik Flexano etwas melden – Flexano sagt dir dann Bescheid.")}</p>
     ${r.local_only ? `<p class="small" style="color:var(--warn)">${t("Läuft Home Assistant auf einem anderen Gerät? Dann unter Einstellungen → Fernzugriff „Im Heimnetz erreichbar“ einschalten und diesen Knopf noch einmal drücken.")}</p>` : ""}
-    <pre style="white-space:pre-wrap;font-size:12px">${esc(r.yaml)}</pre><button class="btn sm" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(r.yaml))});toast(t('Kopiert'))">${t("Kopieren")}</button>`;
+    <pre style="white-space:pre-wrap;font-size:12px">${esc(r.yaml)}</pre><button class="btn sm" onclick="copyText(${js(r.yaml)})">${t("Kopieren")}</button>`;
 }
 async function appsInstallNode(btn) { btn.disabled = true; btn.textContent = t("Lade Node.js …"); try { const r = await api("POST", "/api/apps/node"); toast("✅ " + r.text, 6000); } catch (e) { toast("⚠️ " + e.message, 9000); } loadApps(); }
 async function appsInstallUv(btn) { btn.disabled = true; btn.textContent = t("Installiere …"); try { const r = await api("POST", "/api/apps/uv"); toast("✅ " + r.text); } catch (e) { toast("⚠️ " + e.message, 8000); } loadApps(); }
@@ -217,13 +217,14 @@ async function projAct(name, action) {
 }
 async function projLan(name) {
   const r = await api("POST", `/api/projekte/${encodeURIComponent(name)}/link`);
-  try { await navigator.clipboard.writeText(r.lan); toast(t("Link kopiert – im WLAN auf dem Handy öffnen")); } catch { await fxPrompt(t("Link fürs Handy (im selben WLAN):"), r.lan, { cancel: null }); }
+  copyText(r.lan, t("Link kopiert – im WLAN auf dem Handy öffnen"));
 }
 // ---------------- Notizen
-let NOTES = [], NOTE_ID = "";
-async function loadNotes() { NOTES = (await api("GET", "/api/notizen")).items || []; renderNotes(); loadNotion(); }
+let NOTES = [], NOTE_ID = "", NOTE_BIN = [];
+async function loadNotes() { const r = await api("GET", "/api/notizen"); NOTES = r.items || []; NOTE_BIN = r.papierkorb || []; renderNotes(); loadNotion(); }
 async function loadNotion() {
   const r = await api("GET", "/api/notizen/notion");
+  $("noteNotionBox").classList.toggle("hide", !r.enabled);
   $("nnOn").checked = r.enabled; $("nnParent").value = r.parent || ""; $("nnEvery").value = r.interval || 15;
   $("nnToken").placeholder = r.token ? t("gespeichert") : "secret_… / ntn_…";
   $("nnMsg").textContent = r.running ? t("Gleicht gerade ab …") : (r.msg ? fmtTime(r.last) + " · " + r.msg : "");
@@ -237,7 +238,10 @@ async function notionNow() { $("nnMsg").textContent = t("Gleicht gerade ab …")
 function renderNotes() {
   const q = ($("noteSearch").value || "").toLowerCase();
   const ic = { immer: "🧠 " + t("KI kennt sie immer"), bedarf: "🔎 " + t("KI liest sie bei Bedarf"), privat: "🔒 " + t("Privat") };
-  $("noteList").innerHTML = NOTES.filter((n) => !q || (n.title + " " + n.text).toLowerCase().includes(q)).map((n) => `<div class="card" style="cursor:pointer" onclick="noteEdit('${n.id}')">
+  const words = q.split(/\s+/).filter(Boolean);
+  $("noteBin").innerHTML = NOTE_BIN.length ? `<details><summary class="small muted" style="cursor:pointer">${t("Papierkorb")} (${NOTE_BIN.length})</summary><div class="card" style="margin-top:8px">${NOTE_BIN.map((n) => `<div class="row between" style="padding:5px 0"><span><b>${esc(n.title)}</b> <span class="small muted">${t("bis {d}", { d: new Date(n.bis * 1000).toLocaleDateString(LANG) })}</span></span>
+    <span class="row"><button class="btn sm" onclick="noteBack(${js(n.id)})">${t("Zurückholen")}</button><button class="btn sm bad" onclick="noteGone(${js(n.id)})">${t("Endgültig löschen")}</button></span></div>`).join("")}</div></details>` : "";
+  $("noteList").innerHTML = NOTES.filter((n) => words.every((w) => (n.title + " " + n.text).toLowerCase().includes(w))).map((n) => `<div class="card" style="cursor:pointer" onclick="noteEdit(${js(n.id)})">
     <div class="row between"><b>${n.pinned ? "📌 " : ""}${esc(n.title)}</b><span class="small muted">${fmtTime(n.updated)}</span></div>
     <div class="small muted" style="margin:4px 0">${ic[n.ki] || ""}${n.notion_id ? " · 🔄 Notion" : ""}</div><div class="small" style="white-space:pre-wrap;max-height:7.5em;overflow:hidden">${esc(n.text.slice(0, 400))}</div></div>`).join("")
     || `<p class="small muted">${t("Noch keine Notizen.")}</p>`;
@@ -246,15 +250,31 @@ function noteKiChanged() { if ($("noteKi").value === "privat") $("noteNotion").c
 function noteEdit(id) {
   const n = NOTES.find((x) => x.id === id) || { id: "", title: "", text: "", ki: "bedarf", pinned: false };
   NOTE_ID = n.id; $("noteTitle").value = n.title; $("noteText").value = n.text; $("noteKi").value = n.ki; $("notePin").checked = !!n.pinned; $("noteNotion").checked = n.id ? n.notion !== false : true;
-  $("noteDel").classList.toggle("hide", !n.id); $("noteEditor").classList.remove("hide"); $("noteText").focus();
+  $("noteDel").classList.toggle("hide", !n.id); $("noteVers").classList.toggle("hide", !n.fassungen); $("noteOld").classList.add("hide");
+  $("noteEditor").classList.remove("hide"); $("noteText").focus();
 }
+// Frühere Fassungen: ansehen und wieder herstellen
+async function noteVersions() {
+  const box = $("noteOld"); if (!box.classList.contains("hide")) { box.classList.add("hide"); return; }
+  const who = { du: t("von dir"), ki: t("von Flexano geändert"), notion: t("aus Notion") }, r = await api("GET", `/api/notizen/${NOTE_ID}/fassungen`);
+  box.innerHTML = r.items.map((f) => `<details><summary style="cursor:pointer;padding:5px 0">${fmtTime(f.ts)} <span class="muted">· ${who[f.von] || ""} · ${esc(f.text.trim().split("\n")[0].slice(0, 70))}</span></summary>
+    <pre style="white-space:pre-wrap;font-family:var(--font);max-height:260px;overflow:auto;margin:6px 0">${esc(f.text)}</pre><button class="btn sm" onclick="noteRestore(${f.ts})">${t("Diese Fassung wiederherstellen")}</button></details>`).join("") || `<p class="small muted">${t("Noch keine früheren Fassungen.")}</p>`;
+  box.classList.remove("hide");
+}
+async function noteRestore(ts) {
+  const id = NOTE_ID; await api("POST", `/api/notizen/${id}/fassungen`, { ts });
+  await loadNotes(); noteEdit(id); toast("↩ " + t("Wiederhergestellt. Die andere Fassung ist auch noch da."));
+}
+async function noteBack(id) { await api("POST", `/api/notizen/${id}/zurueckholen`); loadNotes(); }
+async function noteGone(id) { if (await fxConfirm(t("Diese Notiz für immer löschen? Das lässt sich nicht rückgängig machen."), { danger: true, ok: t("Endgültig löschen") })) { await api("DELETE", `/api/notizen/${id}?endgueltig=true`); loadNotes(); } }
 async function noteSave() {
   const n = await api("POST", "/api/notizen", { id: NOTE_ID, title: $("noteTitle").value, text: $("noteText").value, ki: $("noteKi").value, pinned: $("notePin").checked, notion: $("noteNotion").checked });
-  NOTE_ID = n.id; toast(t("Gespeichert")); loadNotes();
+  NOTE_ID = n.id; toast(t("Gespeichert")); $("noteDel").classList.remove("hide"); $("noteVers").classList.toggle("hide", !(n.alt || []).length); $("noteOld").classList.add("hide"); loadNotes();
 }
 async function noteDelete() {
-  if (!NOTE_ID || !await fxConfirm(t("Diese Notiz wirklich löschen?"), { danger: true, ok: t("Ja") })) return;
-  await api("DELETE", "/api/notizen/" + NOTE_ID); $("noteEditor").classList.add("hide"); NOTE_ID = ""; loadNotes();
+  if (!NOTE_ID) return;
+  const id = NOTE_ID; await api("DELETE", "/api/notizen/" + id); $("noteEditor").classList.add("hide"); NOTE_ID = ""; loadNotes();
+  toast(t("In den Papierkorb gelegt. Antippen holt die Notiz zurück."), 8000, () => noteBack(id));
 }
 function noteToTask() { const txt = $("noteText").value.trim(); if (!txt) return; show("plan"); setTimeout(() => { $("taskRaw").value = txt; taskRefine(); }, 300); }
 
@@ -280,13 +300,14 @@ async function taskRefine(improve) {
     : `<input class="taskA" data-q="${esc(f.frage)}" placeholder="${t("Deine Antwort")}">`}</label>`).join("");
   $("taskImprove").classList.toggle("hide", !(TASK.fragen || []).length);
   const z = TASK.zeit || {};
-  if (["jetzt", "einmal", "taeglich", "wochentage", "intervall"].includes(z.art)) $("taskWhen").value = z.art;
+  $("taskWhen").value = ["jetzt", "einmal", "taeglich", "wochentage", "intervall", "worte"].includes(z.art) ? z.art : "jetzt";
+  if (z.text) { $("taskWords").value = z.text; planPreview("taskWords", "taskWordsOk"); }
   if (z.uhrzeit) $("taskTime").value = z.uhrzeit; if (z.datum) $("taskDate").value = z.datum; if (z.minuten) $("taskEvery").value = z.minuten;
   if (Array.isArray(z.tage) && z.tage.length) document.querySelectorAll(".taskDay").forEach((c) => { c.checked = z.tage.map(Number).includes(Number(c.value)); });
   taskWhenUi();
 }
 async function taskPlan() {
-  const zeit = { art: $("taskWhen").value, uhrzeit: $("taskTime").value, datum: $("taskDate").value, minuten: Number($("taskEvery").value),
+  const zeit = { art: $("taskWhen").value, text: $("taskWords").value.trim(), uhrzeit: $("taskTime").value, datum: $("taskDate").value, minuten: Number($("taskEvery").value),
     tage: [...document.querySelectorAll(".taskDay:checked")].map((c) => Number(c.value)) };
   const r = await api("POST", "/api/auftrag/planen", { titel: $("taskTitle").value, auftrag: $("taskFinal").value, zeit, deliver: $("taskDeliver").value, nur_aenderungen: $("taskOnly").checked });
   toast(r.when === "jetzt" ? t("Gestartet – das Ergebnis kommt als Nachricht") : t("Geplant – nächster Lauf: {t}", { t: fmtTime(r.next_run) }));
@@ -295,9 +316,9 @@ async function taskPlan() {
 async function taskJobDel(id) { if (await fxConfirm(t("Löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/jobs/" + id); loadTaskJobs(); } }
 async function loadTaskJobs() {
   const jobs = await api("GET", "/api/jobs");
-  $("taskJobs").innerHTML = jobs.map((j) => `<div class="row between" style="border-bottom:1px solid var(--line);padding:6px 0"><div><b>${esc(j.name)}</b>
-    <div class="small muted">${esc(j.schedule)} · ${t("nächster Lauf")}: ${j.enabled ? fmtTime(j.next_run) : t("aus")}</div></div>
-    <div style="white-space:nowrap"><button class="btn sm" onclick="runJob('${j.id}')">▶</button> <button class="btn sm bad" onclick="taskJobDel('${j.id}')">✕</button></div></div>`).join("")
+  $("taskJobs").innerHTML = jobs.map((j) => `<div class="row between fest" style="border-bottom:1px solid var(--line);padding:6px 0;flex-wrap:nowrap"><div style="min-width:0"><b>${esc(j.name)}</b>
+    <div class="small muted">${esc(j.plan || j.schedule)} · ${j.enabled ? `${t("nächster Lauf")}: ${fmtTime(j.next_run)}` : t("aus")}</div></div>
+    <div style="white-space:nowrap"><button class="btn sm" onclick="runJob(${js(j.id)})" title="${t("Jetzt ausführen")}">▶</button> <button class="btn sm bad" onclick="taskJobDel(${js(j.id)})" title="${t("Löschen")}">✕</button></div></div>`).join("")
     || `<p class="small muted">${t("Noch nichts geplant.")}</p>`;
 }
 // ---------------- Fernseher

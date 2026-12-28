@@ -6,6 +6,7 @@ from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
 from .. import github_hub
+from .. import notion
 from .. import notizen
 from .. import studio
 from ..server import (  # noqa: E402
@@ -114,7 +115,7 @@ async def studio_save(body: dict):
 # ------------------------------------------------------------------ Notizen & Aufträge aufbereiten
 @app.get("/api/notizen")
 async def notizen_liste():
-    return {"items": notizen.all_notes(), "sicht": notizen.SICHT}
+    return {"items": notizen.fuer_liste(), "sicht": {k: _t(v) for k, v in notizen.SICHT.items()}, "papierkorb": notizen.papierkorb()}
 
 
 @app.post("/api/notizen")
@@ -123,28 +124,47 @@ async def notiz_speichern(body: dict):
 
 
 @app.delete("/api/notizen/{nid}")
-async def notiz_loeschen(nid: str):
-    return {"ok": notizen.delete(nid)}
+async def notiz_loeschen(nid: str, endgueltig: bool = False):
+    return {"ok": notizen.delete(nid, endgueltig)}
+
+
+@app.post("/api/notizen/{nid}/zurueckholen")
+async def notiz_zurueckholen(nid: str):
+    return {"ok": notizen.zurueckholen(nid)}
+
+
+@app.get("/api/notizen/{nid}/fassungen")
+async def notiz_fassungen(nid: str):
+    return {"items": notizen.fassungen(nid)}
+
+
+@app.post("/api/notizen/{nid}/fassungen")
+async def notiz_fassung_zurueck(nid: str, body: dict):
+    try:
+        ts = float(body.get("ts") or 0)
+    except (TypeError, ValueError):
+        ts = 0.0
+    return notizen.fassung_zurueck(nid, ts)
 
 
 @app.get("/api/notizen/notion")
 async def notion_status():
-    c = notizen.notion_conf()
+    c = notion.conf()
     return {"enabled": bool(c.get("enabled")), "parent": c.get("parent", ""), "interval": c.get("interval", 15),
-            "token": bool(notizen.notion_token()), "last": notizen.SYNC["last"], "msg": notizen.SYNC["msg"], "running": notizen.SYNC["running"]}
+            "token": bool(notion.token()), "last": notion.SYNC["last"], "msg": notion.SYNC["msg"], "running": notion.SYNC["running"]}
 
 
 @app.post("/api/notizen/notion")
 async def notion_setup(body: dict):
     if body.get("token"):
         settings.set_secret("notion_token", str(body["token"]).strip())
-    if "parent" in body and body["parent"] and not notizen.page_id(str(body["parent"])):
+    if "parent" in body and body["parent"] and not notion.page_id(str(body["parent"])):
         raise HTTPException(400, _t("Das ist kein Notion-Link (bitte den Link der Seite kopieren)."))
-    c = {**notizen.notion_conf(), **{k: body[k] for k in ("enabled", "parent", "interval") if k in body}}
+    c = {**notion.conf(), **{k: body[k] for k in ("enabled", "parent", "interval") if k in body}}
     settings.set("notizen.notion", c)
     return await notion_status()
 
 
 @app.post("/api/notizen/notion/jetzt")
 async def notion_jetzt():
-    return await notizen.notion_sync()
+    return await notion.abgleich()

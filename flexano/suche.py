@@ -384,9 +384,9 @@ async def _service(mode: str, url: str) -> str:
         return ""
 
 
-async def lies(url: str) -> Page:
-    """Seite oder Dokument → lesbarer Text. Wirft, wenn die Adresse gesperrt oder nicht erreichbar ist."""
-    hit = _PAGES.get(url)
+async def lies(url: str, frisch: bool = False) -> Page:
+    """Seite oder Dokument → lesbarer Text. Wirft, wenn die Adresse gesperrt oder nicht erreichbar ist. frisch: nichts Zwischengespeichertes nehmen."""
+    hit = None if frisch else _PAGES.get(url)
     if hit and time.time() - hit[0] < 600:
         return hit[1]
     mode = settings.get("tools.web_reader") or "direkt"

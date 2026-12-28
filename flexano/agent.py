@@ -25,6 +25,7 @@ import uuid
 
 from . import anweisung, i18n, providers, store, werkzeugwahl
 from .anweisung import build_system, jetzt as _jetzt, whole_job_tool  # noqa: F401
+from .automatisch import QUELLEN
 from .channels import LABELS
 from .config import settings
 from .fehler import nebenbei, swallowed
@@ -127,6 +128,8 @@ class Agent:
         self.regler = regler
         self.eltern = eltern          # der Agent, der diesen hier beauftragt hat
         self.extra_context = ""       # „Situation“: was der Nutzer gerade vor sich hat
+        self.fremd = ""               # steht im Auftrag selbst schon fremder Text (z. B. von einer Webseite)? Dann von wo
+        self.fehler: Exception | None = None  # warum es keine richtige Antwort gab
         self.run_id = uuid.uuid4().hex[:10]
         self.session_id = ""
         self.ctx: Ctx | None = None
@@ -142,6 +145,13 @@ class Agent:
             ev["depth"] = self.depth
         # Live-Anzeige: was macht Flexano gerade?
         run = ACTIVE_RUNS.get(self.run_id)
+        if run is not None:
+            run["im_werkzeug"] = ev["type"] == "tool_call" or run.get("im_werkzeug", False) and ev["type"] != "tool_result"
+        wer = self
+        while wer is not None:  # Lebenszeichen, auch für den, der diesen Agenten losgeschickt hat und auf ihn wartet
+            if r := ACTIVE_RUNS.get(wer.run_id):
+                r["zuletzt"] = time.time()
+            wer = wer.eltern
         if run is not None and ev["type"] in ("status", "plan", "step", "tool_call", "check", "model", "warn", "subagent"):
             desc = {"tool_call": lambda: f"🔧 {ev.get('name')} {json.dumps(ev.get('args'), ensure_ascii=False, default=str)[:80]}",
                     "step": lambda: f"Schritt {ev.get('index', 0) + 1}: {ev.get('goal', '')[:80]}",
@@ -219,7 +229,11 @@ class Agent:
         sub = Agent(self.emit_cb, source="subagent", profile=prof, depth=self.depth + 1, incognito=self.incognito, strength=self.strength, eltern=self,
                     regler=(prof or {}).get("regler") if (prof or {}).get("regler") is not None else self.regler)
         sid = store.new_session(title=f"Sub-Agent: {task[:50]}", source="subagent", agent=agent_name)
-        return await sub.run(task, sid)
+        try:
+            return await sub.run(task, sid)
+        finally:
+            if sub.ctx and self.ctx and sub.ctx.stats.get("veraendert"):
+                self.ctx.stats["veraendert"] = True
 
     # ---------------- Eine Nachricht bearbeiten
     async def run(self, user_text: str, session_id: str, images: list | None = None, files: list | None = None) -> str:
@@ -237,12 +251,15 @@ class Agent:
         try:
             R = roles(level, self.profile)
         except ProviderError as e:  # noch kein Modell eingerichtet: Frage und Grund bleiben im Gespräch stehen
+            self.fehler = e
             self._frage_merken(session_id, user_text, not store.get_messages(session_id))
             await self.emit({"type": "error", "text": str(e)})
             return await self._fertig(f"⚠️ {e}", session_id, {"level": level, "tools": [], "steps": [], "model": "", "helpers": []})
         if R["note"]:
             await self.emit({"type": "warn", "text": R["note"]})
         level = R["level"]
+        if self.source in QUELLEN and level < 3 and not (self.profile or {}).get("model"):
+            R["worker"] = sorted(R["worker"], key=lambda ref: providers.knapp(ref, .5))  # was heute schon halb verbraucht ist, gehört dem Nutzer
         weak = level < 3 and settings.get("boost.enabled", True)
         allowed = (self.profile or {}).get("tools") or None
         tools = active_tools(allowed)
@@ -253,6 +270,8 @@ class Agent:
         ctx = self.ctx = Ctx(emit=self.emit, approve=self.approve, ask=self.ask if self.depth == 0 and self.source != "subagent" else None,
                              session_id=session_id, depth=self.depth, spawn=self.spawn, allowed=allowed, source=self.source, agent=(self.profile or {}).get("name", ""))
         ctx.stats["strength"] = self.strength
+        if self.fremd:
+            ctx.stats.update(tainted=self.fremd, taint_sources=[self.fremd])
         ctx.stats["live"] = self.source == "dashboard" and not self.depth  # die Antwort schon beim Schreiben zeigen
         minutes = float(boost_for(self.strength).get("max_task_minutes", 8) or 0)
         if self.eltern and self.eltern.ctx and self.eltern.ctx.stats.get("deadline"):
@@ -282,9 +301,11 @@ class Agent:
                     from .tools_extra import intents_fired
                     intents_fired([h["id"] for h in anlass])
             except ProviderError as e:
+                self.fehler = e
                 answer = f"⚠️ {e}"
                 await self.emit({"type": "error", "text": str(e)})
             except Exception as e:
+                self.fehler = e
                 store.log(f"Agent-Fehler: {e!r}", "error")
                 swallowed()
                 answer = f"⚠️ Interner Fehler: {e}"

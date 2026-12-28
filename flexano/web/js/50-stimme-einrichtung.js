@@ -457,7 +457,7 @@ function loadHelp() {
 }
 function helpCard(h) {
   const cmd = (arr, kind) => arr.map(([c, d]) => `<div class="helpcmd"><code>${esc(c)}</code><span class="small muted">${esc(d)}</span>
-    ${kind === "chat" ? `<button class="btn sm ghost" onclick="helpTry(${js(c.split(" ")[0])})">${t("Ausprobieren")}</button>` : `<button class="btn sm ghost" onclick="navigator.clipboard.writeText(${js(c)});toast(${esc(JSON.stringify(t("Kopiert – im Terminal einfügen")))})">${ic("copy", "ic sm")}</button>`}</div>`).join("");
+    ${kind === "chat" ? `<button class="btn sm ghost" onclick="helpTry(${js(c.split(" ")[0])})">${t("Ausprobieren")}</button>` : `<button class="btn sm ghost" onclick="copyText(${js(c)},${js(t("Kopiert – im Terminal einfügen"))})">${ic("copy", "ic sm")}</button>`}</div>`).join("");
   return `<div class="card helpdetail"><div class="row between" style="gap:10px"><h2 style="margin:0">${ic(h.ic)} ${esc(h.t)}</h2><button class="btn sm ghost" onclick="HELP_OPEN='';loadHelp()">${ic("x", "ic sm")}</button></div>
     <div class="md" style="margin-top:10px">${md(h.x)}</div>
     ${h.chat.length ? `<h3 class="helph">${ic("message-square", "ic sm")} ${t("Im Chat (Dashboard, Telegram …)")}</h3>${cmd(h.chat, "chat")}` : ""}

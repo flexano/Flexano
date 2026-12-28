@@ -95,9 +95,9 @@ async def voice_hear(file: UploadFile = File(...), mode: str = "wake"):
 async def setup_state():
     from .. import einrichtung
     provs = settings.providers()
-    has = [p for p in provs if settings.api_keys(p)]
+    has = [p for p, c in provs.items() if settings.api_keys(p) or c.get("custom") and c.get("no_key")] + list(settings.get("models.local") or [])
     if has and not settings.get("setup.done"):
-        settings.set("setup.done", True)  # wer schon Keys hat, braucht den Willkommens-Assistenten nicht
+        settings.set("setup.done", True)  # wer schon Keys, ein eigenes oder ein lokales Modell hat, braucht den Willkommens-Assistenten nicht
     return {"done": bool(settings.get("setup.done")), "has_ai": bool(has), "user_name": settings.get("general.user_name") or "",
             "providers": [{"id": p, "why": why, "label": provs[p]["label"], "url": provs[p].get("key_url", ""), "set": p in has}
                           for p, why in einrichtung.start_providers() if p in provs],

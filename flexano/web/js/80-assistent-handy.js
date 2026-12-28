@@ -95,7 +95,7 @@ async function asStatus(id, status, text = "") { asReplace(await api("POST", `/a
 async function asDelete(id) { if (!(await fxConfirm(t("Diese Nachricht aus dem Assistenten löschen?"), { danger: true, ok: t("Ja") }))) return; await api("DELETE", "/api/assistent/" + id); $("as-" + id)?.remove(); }
 async function asCopy(id, k) {
   const text = $(`asD-${id}-${k}`).value;
-  try { await navigator.clipboard.writeText(text); toast("📋 " + t("Kopiert – füg sie in deiner App ein.")); } catch { await fxPrompt(t("Zum Kopieren markieren:"), text, { cancel: null }); }
+  await copyText(text, t("Kopiert – füg sie in deiner App ein."));
   if (await fxConfirm(t("Hast du sie so (oder ähnlich) abgeschickt? Dann merkt sich Flexano, wie du schreibst."), { ok: t("Ja, abgeschickt"), cancel: t("Noch nicht") })) asStatus(id, "beantwortet", text);
 }
 async function asAnswered(id, k) { await asStatus(id, "beantwortet", $(`asD-${id}-${k}`).value); toast("✔ " + t("Gemerkt")); }
@@ -177,9 +177,7 @@ async function handyPair(btn) {
   tick(); HANDY_TIMER = setInterval(tick, 1000);
 }
 async function handyCopy() {
-  if (!HANDY_PAIR) return;
-  try { await navigator.clipboard.writeText(HANDY_PAIR.payload); toast("📋 " + t("Link kopiert – schick ihn dir aufs Handy und füg ihn in der App ein.")); }
-  catch { await fxPrompt(t("Zum Kopieren markieren:"), HANDY_PAIR.payload, { cancel: null }); }
+  if (HANDY_PAIR) await copyText(HANDY_PAIR.payload, t("Link kopiert – schick ihn dir aufs Handy und füg ihn in der App ein."));
 }
 async function handyRemove(id, name) {
   if (!(await fxConfirm(t("„{name}“ abmelden? Die App muss danach neu gekoppelt werden.", { name }), { danger: true, ok: t("Ja") }))) return;

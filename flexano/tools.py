@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import dateien, osapi, prozesse, rechner, zeit
+from . import dateien, osapi, prozesse, rechner, takt, zeit
 from .config import settings
 from . import schutz, store
 from .fehler import swallowed
@@ -362,14 +362,21 @@ async def t_fetch(a, ctx):
 # ------------------------------------------------------------------ Gedächtnis
 @tool("memory", "memory",
       "Dein Langzeitgedächtnis. target='user' für Fakten über den Nutzer (Name, Vorlieben, Projekte), "
+      "'rules' für seine dauerhaften Vorgaben, wie du arbeiten sollst („ab jetzt immer …“, „nie …“), "
       "'memory' für deine eigenen Notizen (Umgebung, Tricks, was funktioniert). action: add / replace / remove.",
-      {"action": S("add|replace|remove", enum=["add", "replace", "remove"]), "target": S("memory|user", enum=["memory", "user"]),
+      {"action": S("add|replace|remove", enum=["add", "replace", "remove"]), "target": S("user|rules|memory", enum=["user", "rules", "memory"]),
        "content": S("neuer Eintrag"), "old": S("Teil des alten Eintrags (für replace/remove)")}, ["action", "target"])
 async def t_memory(a, ctx):
     tgt = a.get("target", "memory")
+    act, content, old = a.get("action"), str(a.get("content") or ""), str(a.get("old") or "")
+    if tgt == "rules":
+        from . import plan
+        if ctx.stats.get("tainted") and act != "remove" and not (ctx.approve and await ctx.approve(  # Regeln gehen allem vor – eine Webseite darf keine unterschieben
+                "memory", f"Als dauerhafte Regel speichern: „{content[:600]}“\nVorher wurden fremde Inhalte gelesen ({ctx.stats['tainted']}).", a)):
+            return "Der Nutzer hat diese Regel NICHT erlaubt."
+        return plan.regel(act, content, old)
     if tgt not in ("memory", "user"):
         tgt = "memory"
-    act, content, old = a.get("action"), str(a.get("content") or ""), str(a.get("old") or "")
     if act == "add":
         return store.mem_add(tgt, content)
     if act == "replace":
@@ -495,48 +502,82 @@ async def t_agent_create(a, ctx):
     if old and not _yes(a.get("replace")):
         return (f"Einen Agenten „{old['name']}“ gibt es schon ({old.get('description', '')}). Nimm ihn mit delegate, wähle einen anderen Namen, "
                 "oder setze replace=true, wenn der Nutzer ihn ändern will.")
-    r = store.agent_save({**(old or {}), **{k: v for k, v in a.items() if k != "replace"}})
+    gut, unbekannt = namen(a.get("tools"))
+    if unbekannt and not gut:
+        return f"Nicht angelegt: Diese Werkzeuge gibt es nicht: {', '.join(unbekannt)}. Nimm Namen aus deiner Werkzeugliste oder lass tools leer (= alle)."
+    r = store.agent_save({**(old or {}), **{k: v for k, v in a.items() if k != "replace"}, **({"tools": gut} if "tools" in a else {})})
     await ctx.emit({"type": "learned", "what": "agent", "text": r})
-    return r
+    return r + (f" Unbekannte Werkzeuge weggelassen: {', '.join(unbekannt)}." if unbekannt else "")
 
 
 # ------------------------------------------------------------------ Zeitplan
+def melde_ziel(wunsch, ctx, alt: dict | None = None) -> tuple[str, str]:
+    """Wohin geht das Ergebnis? → (Ziel, Hinweis für die KI). Ohne Wunsch: dorthin, von wo der Nutzer gerade schreibt."""
+    from .channels import LABELS
+    w = str(wunsch or "").strip().lower()
+    w = {"": "", "alles": "alle", "all": "alle", "chat": "dashboard", "pc": "dashboard", "mail": "email", "e-mail": "email"}.get(w, w)
+    if not w:
+        return (alt["deliver"] if alt else ctx.source if ctx and ctx.source in LABELS else "dashboard"), ""
+    if w in ("dashboard", "alle"):
+        return w, ""
+    an = settings.get("telegram.enabled") if w == "telegram" else (settings.get(f"channels.{w}") or {}).get("enabled")
+    if w in LABELS and an:
+        return w, ""
+    return "dashboard", f" Hinweis: {LABELS.get(w, w)} ist nicht eingerichtet (Dashboard → Kanäle), die Meldung kommt deshalb am PC. Sag das dem Nutzer."
+
+
 @tool("schedule_create", "schedule",
-      "Plant eine wiederkehrende oder spätere Aufgabe (auch Erinnerungen). schedule in Worten oder als Cron: 'täglich um 8', 'jeden Montag 18:30', 'werktags 7 Uhr', "
-      "'alle 30 Minuten', '0 8 * * *' – oder einmalig: 'morgen um 9', 'in 20 Minuten', '24.12.2026 09:00'. deliver: wohin das Ergebnis geht.",
-      {"name": S("Name"), "schedule": S("Zeitplan"), "prompt": S("Was soll dann gemacht werden"), "deliver": S("dashboard, telegram, ntfy, discord, slack, matrix, email, signal oder alle")},
+      "Plant eine wiederkehrende oder spätere Aufgabe oder Erinnerung. schedule in Worten oder als Cron: 'täglich um 8', 'jeden Montag 18:30', 'werktags 7 Uhr', "
+      "'alle 30 Minuten', '0 8 * * *' – oder einmalig: 'morgen um 9', 'in 20 Minuten', '24.12.2026 09:00'. Für reine Erinnerungen und Wecker remind=true: Dann ist prompt der fertige "
+      "Satz an den Nutzer und kommt genau so an. Mit id wird eine vorhandene Aufgabe geändert.",
+      {"name": S("Name"), "schedule": S("Zeitplan"), "prompt": S("Was soll dann gemacht werden – bei remind=true der fertige Erinnerungs-Satz"),
+       "remind": {"type": "boolean", "description": "true = nur erinnern, nichts erledigen"},
+       "deliver": S("wohin damit (nur wenn der Nutzer es sagt): dashboard, telegram, ntfy, discord, slack, matrix, email, signal oder alle"),
+       "id": S("vorhandene Aufgabe ändern (optional)")},
       ["name", "schedule", "prompt"])
 async def t_sched_create(a, ctx):
-    from . import scheduler
+    from . import automatisch, scheduler
+    alt = _aufgabe(a["id"]) if a.get("id") else None
+    if a.get("id") and not isinstance(alt, dict):
+        return alt
     sched, nr = scheduler.verstehen(a["schedule"])
     if not sched:
         return "Zeitplan nicht verstanden. Beispiele: 'täglich um 8', 'jeden Montag 18:30', 'alle 30 Minuten', 'morgen um 9', '0 8 * * *'."
     if nr is None:
-        return f"Dieser Zeitpunkt ist schon vorbei ({zeit.plan_text(sched)}). Es ist jetzt {time.strftime('%d.%m.%Y %H:%M')}."
-    same = next((j for j in store.jobs_all() if j["name"].strip().lower() == str(a["name"]).strip().lower() and j["schedule"] == sched and j["enabled"]), None)
+        return f"Dieser Zeitpunkt ist schon vorbei ({takt.in_worten(sched)}). Es ist jetzt {time.strftime('%d.%m.%Y %H:%M')}."
+    same = None if alt else next((j for j in store.jobs_all() if j["name"].strip().lower() == str(a["name"]).strip().lower() and j["schedule"] == sched and j["enabled"]), None)
     if same:
-        return f"Das ist schon geplant (ID {same['id']}, {zeit.plan_text(sched)}) – nicht noch einmal angelegt."
-    jid = store.job_save({"name": str(a["name"])[:120], "schedule": sched, "prompt": str(a["prompt"]), "next_run": nr,
-                          "deliver": a.get("deliver") or ("telegram" if ctx.source == "telegram" else "dashboard")})
-    return f"Geplant (ID {jid}): {zeit.plan_text(sched)}. Nächster Lauf: {zeit.wann(nr)}"
+        return f"Das ist schon geplant (ID {same['id']}, {takt.in_worten(sched)}) – nicht noch einmal angelegt."
+    ziel, hinweis = melde_ziel(a.get("deliver"), ctx, alt)
+    jid = store.job_save({"id": (alt or {}).get("id"), "name": str(a["name"])[:120], "schedule": sched, "prompt": str(a["prompt"]), "next_run": nr, "deliver": ziel, "enabled": True,
+                          "remind": a.get("remind"), "fremd": str(ctx.stats.get("tainted") or "")})
+    if alt:
+        automatisch.vergessen("job", jid)
+    return f"{'Geändert' if alt else 'Geplant'} (ID {jid}): {takt.in_worten(sched)}. Nächster Lauf: {zeit.wann(nr)}.{hinweis}"
+
+
+def _aufgabe(was: str) -> dict | str:
+    want, jobs = str(was).strip(), store.jobs_all()
+    hit = [j for j in jobs if j["id"] == want] or [j for j in jobs if j["name"].strip().lower() == want.lower()]
+    if len(hit) == 1:
+        return hit[0]
+    return ("Mehrere Aufgaben heißen so – nimm die ID:\n" if hit else "Diese Aufgabe gibt es nicht. Vorhanden:\n") + ("\n".join(f"- {j['id']}: {j['name']}" for j in (hit or jobs)) or "keine")
 
 
 @tool("schedule_list", "schedule", "Zeigt geplante Aufgaben.", {})
 async def t_sched_list(a, ctx):
-    return "\n".join(f"- {j['id']}: {j['name']} – {zeit.plan_text(j['schedule'])}" + (f", nächster Lauf {zeit.wann(j['next_run'])}" if j["enabled"] and j["next_run"] else "")
-                     + ("" if j["enabled"] else " (aus)") for j in store.jobs_all()) or "Nichts geplant."
+    return "\n".join(f"- {j['id']}: {j['name']} – {takt.in_worten(j['schedule'])}" + (f", nächster Lauf {zeit.wann(j['next_run'])}" if j["enabled"] and j["next_run"] else "")
+                     + (" (Erinnerung)" if j["remind"] else "") + ("" if j["enabled"] else " (aus)") + (f", Problem: {j['last_error'][:150]}" if j["last_error"] else "")
+                     for j in store.jobs_all()) or "Nichts geplant."
 
 
 @tool("schedule_delete", "schedule", "Löscht eine geplante Aufgabe.", {"id": S("ID oder Name")}, ["id"])
 async def t_sched_del(a, ctx):
-    want = str(a["id"]).strip()
-    jobs = store.jobs_all()
-    hit = [j for j in jobs if j["id"] == want] or [j for j in jobs if j["name"].strip().lower() == want.lower()]
-    if len(hit) != 1:
-        return ("Mehrere Aufgaben heißen so – nimm die ID:\n" if hit else "Diese Aufgabe gibt es nicht. Vorhanden:\n") + \
-            ("\n".join(f"- {j['id']}: {j['name']}" for j in (hit or jobs)) or "keine")
-    store.job_delete(hit[0]["id"])
-    return f"Gelöscht: {hit[0]['name']}"
+    job = _aufgabe(a["id"])
+    if not isinstance(job, dict):
+        return job
+    store.job_delete(job["id"])
+    return f"Gelöscht: {job['name']}"
 
 
 # ------------------------------------------------------------------ Telegram
@@ -720,6 +761,23 @@ def active_tools(allowed: list | None = None) -> list[Tool]:
         al = set(allowed)
         out = [t for t in out if t.name in al or t.group in al]
     return out
+
+
+def namen(liste) -> tuple[list[str], list[str]]:
+    """Werkzeuge und ganze Gruppen („schedule“, „notify“) → (einzelne Werkzeuge, unbekannte Namen). Für Agenten-Profile."""
+    gruppen: dict[str, list[str]] = {}
+    for t in TOOLS.values():
+        gruppen.setdefault(t.group, []).append(t.name)
+    gut, unbekannt = [], []
+    for n in ([liste] if isinstance(liste, str) else liste or []):
+        n = str(n).strip()
+        if n in gruppen and n not in TOOLS:
+            gut += gruppen[n]
+        elif n and (n in TOOLS or n.startswith(("mcp__", "plugin_")) or finde(n)):
+            gut.append(n)
+        elif n:
+            unbekannt.append(n)
+    return list(dict.fromkeys(gut)), unbekannt
 
 
 def finde(name: str) -> Tool | None:
@@ -925,6 +983,8 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         vault.mark_used(used)
     ctx.stats["tool_calls"] += 1
     ctx.stats["tools"].append(name)
+    if not sieht_nur_nach(name, args, t):
+        ctx.stats["veraendert"] = True
     if name in UNTRUSTED_TOOLS or name.startswith("mcp__"):
         ctx.stats["tainted"] = name  # ab jetzt liegt fremder Text im Gespräch
         src = ctx.stats.setdefault("taint_sources", [])

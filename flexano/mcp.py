@@ -375,6 +375,18 @@ async def start_all():
     await asyncio.gather(*(one(c) for c in confs))  # eine langsame App hält die anderen nicht auf
 
 
+async def neu_starten(name: str) -> str:
+    """Nur diese eine App neu starten → "" oder warum es nicht ging."""
+    conf = next((c for c in settings.get("mcp.servers", []) or [] if c.get("name") == name and c.get("enabled", True)), None)
+    if not conf:
+        return ""
+    s = await start_one(conf)
+    if old := _servers.pop(name, None):
+        await old.stop()
+    _servers[name] = s
+    return s.error
+
+
 async def stop_all():
     old = list(_servers.values())
     _servers.clear()

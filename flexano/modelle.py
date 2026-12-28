@@ -373,7 +373,8 @@ def _zusammen(fehler: dict[str, ProviderError]) -> ProviderError:
             wann = " " + (_t("Das erste geht wieder um {time} Uhr.", time=time.strftime("%H:%M", time.localtime(t + 30))) if t - time.time() < 20 * 3600
                           else _t("Das erste geht morgen wieder."))
         return ProviderError(_t("Alle eingestellten Modelle sind gerade am Limit.") + wann + " "
-                             + _t("Mit weiteren Anbietern unter „Modelle & Keys“ (z. B. Cerebras, SambaNova oder Mistral) hat Flexano mehr Ausweichmöglichkeiten."), kind="limit")
+                             + _t("Mit weiteren Anbietern unter „Modelle & Keys“ (z. B. Cerebras, SambaNova oder Mistral) hat Flexano mehr Ausweichmöglichkeiten."), kind="limit",
+                             retry_in=max(0.0, min(zeiten) - time.time()) if zeiten else None)
     if len(fehler) == 1:
         ref, e = next(iter(fehler.items()))
         return ProviderError(f"{kurzname(ref)}: {str(e)[:300]}", kind=e.kind)

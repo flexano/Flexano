@@ -1,6 +1,6 @@
 """Lokaler Server: Dashboard + API."""
 from __future__ import annotations
-from .fehler import nebenbei, swallowed
+from .fehler import Eingabefehler, gemerkt, nebenbei, swallowed
 
 import asyncio
 import hashlib
@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from .config import PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS_DIR, DATA
 from . import i18n, push as push_mod
 from .i18n import t as _t
-from . import agent as agent_mod, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, scheduler, store, telegram
+from . import agent as agent_mod, ausloeser, automatisch, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, schlafen, scheduler, store, takt, telegram
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
 from . import extras, live
@@ -62,7 +62,7 @@ async def lifespan(app):
         rep = await doctor.run(fix=True, live=True, test_models=False)
         fixed = [f for f in rep["findings"] if f["fixed"]]
         if fixed:
-            await broadcast({"type": "job_done", "name": "🩺 Doktor", "text": f"{len(fixed)} Problem(e) beim Start selbst repariert."})
+            await broadcast({"type": "job_done", "name": "🩺 " + _t("Doktor"), "text": _t("Selbst repariert:") + " " + "; ".join(f["name"] for f in fixed)})
     nebenbei(first_check())
     nebenbei(mcp.start_all())
     store.log("Flexano gestartet")
@@ -226,6 +226,19 @@ def _cross_site(request: Request) -> bool:
         o = urlparse(origin)
         return origin == "null" or (o.netloc or "").lower() != (request.headers.get("host") or "").lower()
     return False
+
+
+@app.exception_handler(Eingabefehler)
+async def eingabefehler(request: Request, exc: Eingabefehler):
+    return JSONResponse({"detail": str(exc)}, 400)
+
+
+@app.exception_handler(Exception)
+async def unerwartet(request: Request, exc: Exception):
+    """Ein Fehler in Flexano selbst: im Protokoll steht wo, im Dashboard was – statt nur „Internal Server Error“."""
+    where = gemerkt(exc, "Server")
+    store.log(f"Fehler bei {request.method} {request.url.path} in {where}: {type(exc).__name__}: {exc}", "error")
+    return JSONResponse({"detail": _t("Da ist in Flexano etwas schiefgegangen ({was}). Es steht im Protokoll.", was=f"{type(exc).__name__}, {where}")}, 500)
 
 
 @app.middleware("http")
@@ -768,18 +781,44 @@ async def del_agent(name: str):
 
 
 # ------------------------------------------------------------------ Zeitplan
+def _job_plan(text: str) -> tuple[str, float]:
+    plan, nr = scheduler.verstehen(text)
+    if not plan:
+        raise HTTPException(400, _t("Zeitplan nicht verstanden. Beispiele: „täglich um 8“, „jeden Montag 18:30“, „alle 30 Minuten“, „morgen um 9“, „0 8 * * *“"))
+    if nr is None:
+        raise HTTPException(400, _t("Dieser Zeitpunkt ist schon vorbei: {wann}", wann=takt.in_worten(plan, i18n.current())))
+    return plan, nr
+
+
 @app.get("/api/jobs")
 async def jobs():
-    return store.jobs_all()
+    spaeter = automatisch.offen()
+    return [{**j, "plan": takt.in_worten(j["schedule"], i18n.current()), "laeuft": j["id"] in scheduler.RUNNING, "nachholen": spaeter.get(("job", j["id"]))} for j in store.jobs_all()]
+
+
+@app.get("/api/jobs/plan")
+async def job_plan(text: str = ""):
+    """Vorschau beim Tippen: Was versteht Flexano unter „jeden zweiten Dienstag um 8“?"""
+    plan, nr = scheduler.verstehen(text)
+    return {"ok": nr is not None, "plan": takt.in_worten(plan, i18n.current()) if plan else "", "next_run": nr}
 
 
 @app.post("/api/jobs")
 async def save_job(body: dict):
-    nr = scheduler.next_run(body.get("schedule", ""), time.time())
-    if nr is None:
-        raise HTTPException(400, _t("Zeitplan nicht verstanden. Beispiele: '0 8 * * *', 'every 30m', 'at 2026-11-04 09:00'"))
-    body["next_run"] = nr
-    return {"ok": True, "id": store.job_save(body)}
+    """Neu anlegen oder (mit id) ändern. Beim Ändern bleibt stehen, was nicht angegeben ist."""
+    alt = store.job_get(body["id"]) if body.get("id") else None
+    if body.get("id") and not alt:
+        raise HTTPException(404, _t("Diese Aufgabe gibt es nicht mehr."))
+    neu = {k: body[k] for k in ("name", "prompt", "deliver", "agent", "only_changes", "remind", "enabled") if k in body}
+    if not alt and not str(neu.get("prompt") or "").strip():
+        raise HTTPException(400, _t("Schreib noch dazu, was Flexano dann tun soll."))
+    if "schedule" in body or not alt or neu.get("enabled") and not alt["enabled"]:
+        neu["schedule"], neu["next_run"] = _job_plan(str(body.get("schedule") or (alt or {}).get("schedule") or ""))
+    else:
+        neu["next_run"] = alt["next_run"]
+    if alt:
+        automatisch.vergessen("job", alt["id"])
+    return {"ok": True, "id": store.job_save({**neu, **({"id": alt["id"]} if alt else {})})}
 
 
 @app.delete("/api/jobs/{jid}")
@@ -790,11 +829,23 @@ async def del_job(jid: str):
 
 @app.post("/api/jobs/{jid}/run")
 async def run_job(jid: str):
-    job = store.q("SELECT * FROM jobs WHERE id=?", (jid,), one=True)
+    job = store.job_get(jid)
     if not job:
-        raise HTTPException(404)
+        raise HTTPException(404, _t("Diese Aufgabe gibt es nicht mehr."))
+    if jid in scheduler.RUNNING:
+        raise HTTPException(409, _t("Läuft schon"))
     nebenbei(scheduler.run_job(job, broadcast))
     return {"ok": True}
+
+
+@app.post("/api/jobs/{jid}/spaeter")
+async def job_spaeter(jid: str, body: dict | None = None):
+    """Erinnerung: „In 10 Minuten noch einmal“."""
+    try:
+        ts = await scheduler.spaeter(jid, float((body or {}).get("minuten") or 10))
+    except LookupError:
+        raise HTTPException(404, _t("Diese Aufgabe gibt es nicht mehr."))
+    return {"ok": True, "ts": ts}
 
 
 # ------------------------------------------------------------------ Telegram / MCP / Statistik
@@ -967,10 +1018,7 @@ async def apps_ha_install_status():
 @app.post("/api/apps/homeassistant/melden")
 async def apps_ha_notify():
     """Home Assistant → Flexano: Webhook anlegen und die passenden Zeilen für Home Assistant liefern."""
-    import secrets as _s
-    if not settings.secret("webhook_secret"):
-        settings.set_secret("webhook_secret", _s.token_urlsafe(24))
-    automation.trigger_save({"id": "homeassistant", "name": "Home Assistant meldet sich", "type": "webhook", "config": {},
+    ausloeser.speichern({"id": "homeassistant", "name": "Home Assistant meldet sich", "type": "webhook", "config": {},
                              "prompt": "Sag dem Nutzer kurz und freundlich Bescheid, was Home Assistant meldet. "
                                        "Klingt es wichtig oder dringend (Alarm, Rauch, Wasser, Tür offen in der Nacht), sag das deutlich.",
                              "deliver": "dashboard", "enabled": True})
@@ -978,7 +1026,7 @@ async def apps_ha_notify():
     if host == "0.0.0.0":
         from .remote import lan_ip
         host = lan_ip()
-    url = f"http://{host}:{settings.get('server.port') or 8765}/api/hook/homeassistant?secret={settings.secret('webhook_secret')}"
+    url = f"http://{host}:{settings.get('server.port') or 8765}/api/hook/homeassistant?secret={ausloeser.holen('homeassistant')['config']['token']}"
     yaml = ("# 1) In configuration.yaml einfügen, dann Home Assistant neu starten\n"
             "rest_command:\n  flexano:\n"
             f"    url: \"{url}\"\n    method: POST\n    content_type: \"text/plain; charset=utf-8\"\n    payload: \"{{{{ message }}}}\"\n\n"
@@ -1238,30 +1286,54 @@ async def plugin_test(body: dict):
 # ---- Auslöser & Webhooks
 @app.get("/api/triggers")
 async def triggers():
-    return automation.triggers_all()
+    from . import remote
+    spaeter, (basis, nur_hier) = automatisch.offen(), remote.adresse()
+    return [{**{k: v for k, v in t.items() if k != "state"}, "laeuft": t["id"] in ausloeser._ARBEITET, "nachholen": spaeter.get(("trigger", t["id"])),
+             **({"hook": f"{basis}/api/hook/{t['id']}?secret={t['config'].get('token', '')}", "nur_hier": nur_hier} if t["type"] == "webhook" else {})} for t in ausloeser.alle()]
 
 
 @app.post("/api/triggers")
 async def trigger_save(body: dict):
-    return {"id": automation.trigger_save(body)}
+    if not body.get("id") and not str(body.get("prompt") or "").strip():
+        raise HTTPException(400, _t("Schreib noch dazu, was Flexano dann tun soll."))
+    neu = {k: body[k] for k in ("id", "name", "type", "prompt", "deliver", "enabled", "config") if k in body}
+    if isinstance(neu.get("config"), dict):
+        neu["config"].pop("token", None)  # das Geheimwort vergibt Flexano selbst
+        if body.get("neues_geheimwort"):
+            neu["config"]["token"] = ""
+    return {"id": await asyncio.to_thread(ausloeser.speichern, neu)}
+
+
+@app.post("/api/triggers/{tid}/pruefen")
+async def trigger_check(tid: str):
+    t = ausloeser.holen(tid)
+    if not t:
+        raise HTTPException(404, _t("Diesen Auslöser gibt es nicht mehr."))
+    return {"msg": await ausloeser.jetzt(t, broadcast)}
 
 
 @app.delete("/api/triggers/{tid}")
 async def trigger_del(tid: str):
-    automation.trigger_delete(tid)
+    ausloeser.loeschen(tid)
     return {"ok": True}
 
 
-@app.api_route("/api/hook/{tid}", methods=["GET", "POST"])
+@app.api_route("/api/hook/{tid}", methods=["GET", "POST", "PUT"])
 async def webhook(tid: str, request: Request, secret: str = ""):
-    want = settings.secret("webhook_secret")
-    if not want or secret != want:
+    """Aufruf von außen. Das Geheimwort steht in der Adresse oder in einer Kopfzeile (X-Flexano-Secret oder Authorization: Bearer …)."""
+    geheim = secret or request.headers.get("x-flexano-secret") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    t = ausloeser.holen(tid)
+    if not t or t["type"] != "webhook" or not ausloeser.darf(t, geheim):  # dieselbe Antwort, ob es den Auslöser gibt oder nicht
         raise HTTPException(403, _t("Falsches oder fehlendes Webhook-Geheimwort"))
-    t = next((x for x in automation.triggers_all() if x["id"] == tid and x["type"] == "webhook" and x["enabled"]), None)
-    if not t:
-        raise HTTPException(404, _t("Webhook nicht gefunden"))
-    payload = (await request.body()).decode("utf-8", "replace")[:8000] if request.method == "POST" else str(dict(request.query_params))
-    nebenbei(automation.fire(t, f"Webhook-Aufruf mit Daten:\n{features.untrusted(payload, 'Webhook')}", broadcast))
+    if not t["enabled"]:
+        return {"ok": False, "msg": _t("Dieser Auslöser ist ausgeschaltet.")}
+    raw = b""
+    async for teil in request.stream():
+        raw += teil
+        if len(raw) > 64_000:
+            break
+    werte = {k: v for k, v in request.query_params.items() if k != "secret"}
+    ausloeser.aufruf(t, "\n".join(x for x in (json.dumps(werte, ensure_ascii=False) if werte else "", raw.decode("utf-8", "replace")) if x), broadcast)
     return {"ok": True, "msg": _t("Auftrag gestartet")}
 
 
@@ -1322,16 +1394,16 @@ async def scout_bench(body: dict):
 # ---- Nachtschicht, Budget, Backup, Übersicht
 @app.post("/api/nightshift")
 async def nightshift_now():
-    if automation.SLEEP["running"]:
+    if schlafen.SLEEP["running"]:
         raise HTTPException(409, _t("Flexano schläft gerade schon."))
-    nebenbei(automation.nightshift(broadcast))
+    nebenbei(schlafen.nightshift(broadcast))
     return {"ok": True}
 
 
 @app.get("/api/nightshift/diary")
 async def nightshift_diary():
-    return {"text": automation.diary_read(), "running": automation.SLEEP["running"],
-            "can_undo": bool(settings.get("nightshift.last_checkpoints")), "last_activity": automation.last_activity()}
+    return {"text": schlafen.diary_read(), "running": schlafen.SLEEP["running"],
+            "can_undo": schlafen.can_undo(), "last_activity": schlafen.last_activity()}
 
 
 # ---- Plan & Regeln
@@ -1369,13 +1441,13 @@ async def plan_now():
 
 @app.get("/api/nightshift/ideas")
 async def nightshift_ideas():
-    return {"open": automation.ideas_load()["open"]}
+    return {"open": [{**i, "plan": takt.in_worten(i.get("schedule") or "", i18n.current())} for i in schlafen.ideas_load()["open"]]}
 
 
 @app.post("/api/nightshift/ideas/{iid}")
 async def nightshift_idea(iid: str, body: dict):
     try:
-        i = automation.idea_answer(iid, bool(body.get("accept")))
+        i = schlafen.idea_answer(iid, bool(body.get("accept")))
     except KeyError:
         raise HTTPException(404, _t("Diesen Vorschlag gibt es nicht mehr."))
     return {"ok": True, "job": i.get("job", "")}
@@ -1383,7 +1455,7 @@ async def nightshift_idea(iid: str, body: dict):
 
 @app.post("/api/nightshift/undo")
 async def nightshift_undo():
-    return {"text": _t(automation.sleep_undo())}
+    return {"text": schlafen.sleep_undo()}
 
 
 @app.get("/api/budget")
@@ -1415,7 +1487,7 @@ async def overview():
         "learned": store.q("SELECT msg, ts FROM logs WHERE msg LIKE 'Skill%' OR msg LIKE 'Immer erlaubt%' OR msg LIKE 'Nachtschicht%' OR msg LIKE 'Schlafen%' ORDER BY id DESC LIMIT 6"),
         "calls_today": store.q("SELECT COUNT(*) n FROM usage WHERE ok = 1 AND ts > ?", (today,), one=True)["n"],
         "counts": {"skills": len(store.skills_all()), "plugins": len(features.plugins_all()), "knowledge": len(features.knowledge_list()),
-                   "triggers": len(automation.triggers_all()), "jobs": len(store.jobs_all()), "memory": len(store.mem_entries("user")) + len(store.mem_entries("memory"))},
+                   "triggers": len(ausloeser.alle()), "jobs": len(store.jobs_all()), "memory": len(store.mem_entries("user")) + len(store.mem_entries("memory"))},
         "pending_plugins": [p["name"] for p in features.plugins_all() if not p["approved"]],
         "pending_users": (settings.get("channels.pending") or []) + [{"channel": "telegram", **p} for p in settings.get("telegram.pending", [])],
         "runs": [{"id": k, "task": v["task"], "started": v["started"], "activity": v.get("activity", ""), "log": v.get("log", [])}

@@ -1,6 +1,6 @@
-"""Zeitangaben verstehen und ausgeben, wie man sie sagt: „morgen um halb neun“, „24.12.“, „in 20 Minuten“, „jeden Montag 7 Uhr“.
+"""Zeitangaben verstehen und ausgeben, wie man sie sagt: „morgen um halb neun“, „24.12.“, „in 20 Minuten“.
 
-tag() → Datum · uhrzeit() → Uhrzeit · zeitpunkt() → beides · dauer() → Zeitspanne · wiederholung() → Cron-Zeitplan.
+tag() → Datum · uhrzeit() → Uhrzeit · zeitpunkt() → beides · dauer() → Zeitspanne. Was sich wiederholt („jeden Montag“), versteht takt.py.
 Alles ohne KI, rein aus dem Text. Was nicht eindeutig zu verstehen ist, ergibt None – geraten wird nicht.
 """
 from __future__ import annotations
@@ -24,13 +24,14 @@ _REL = {"vorgestern": -2, "gestern": -1, "yesterday": -1, "heute": 0, "today": 0
 _NUM = {"ein": 1, "eine": 1, "einen": 1, "einer": 1, "einem": 1, "eins": 1, "zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8,
         "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12, "fünfzehn": 15, "zwanzig": 20, "dreißig": 30, "vierzig": 40, "fünfundvierzig": 45, "sechzig": 60,
         "neunzig": 90, "halbe": .5, "halben": .5, "anderthalb": 1.5, "eineinhalb": 1.5, "zweieinhalb": 2.5, "a": 1, "an": 1, "one": 1, "two": 2, "three": 3}
-_N = r"(\d+(?:[.,]\d+)?|" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")"
+_N = r"(\d+(?:[.,]\d+)?|(?:" + "|".join(sorted(_NUM, key=len, reverse=True)) + r")(?=\s))"  # Wörter nur mit Abstand danach – sonst wäre „am“ eine Minute (a m)
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 _UNIT_RX = r"(sekunden?|sek|seconds?|minuten?|minutes?|mins?|stunden?|std|hours?|tage?n?|days?|wochen?|weeks?|monate?n?|months?|jahre?n?|years?|[smhdw])\b\.?"
 
 
 def _norm(text) -> str:
     t = re.sub(r",(?!\d)|(?<!\d),", ", ", str(text or "").lower().replace("uebermorgen", "übermorgen"))
+    t = re.sub(rf"\b({_WD_RX})\s*(morgen|vormittag|mittag|nachmittag|abend|nacht)(s?)\b", lambda m: f"{m.group(1)} {'früh' if m.group(2) == 'morgen' else m.group(2)}", t)  # „Dienstagabend“
     return " ".join(t.split())
 
 
@@ -220,57 +221,6 @@ def zeitpunkt(text, jetzt: datetime | None = None, stunde: int | None = 9) -> da
     return datetime.combine(d, u)
 
 
-def wiederholung(text) -> str | None:
-    """„täglich um 8“, „jeden Montag und Freitag 18 Uhr“, „werktags 7:30“, „alle 2 Stunden“, „am 1. jedes Monats“ → Zeitplan."""
-    t = _norm(text)
-    if m := re.search(rf"\b(?:alle|every)\s+(?:{_N}\s*)?{_UNIT_RX}", t):
-        n, key = _zahl(m.group(1)) if m.group(1) else 1, _unit(m.group(2))
-        if key not in _UNIT:
-            return None
-        mins = int(n * _UNIT[key] / 60)
-        if key == "d" and n == 1 and uhrzeit(t):
-            return _cron(uhrzeit(t))
-        if mins < 1:
-            return None
-        return f"every {mins}m" if mins % 60 else f"every {mins // 60}h" if mins % 1440 else f"every {mins // 1440}d"
-    if re.search(r"\b(?:stündlich|jede\s+(?:volle\s+)?stunde|hourly|every hour)\b", t):
-        return "0 * * * *"
-    if re.search(r"\b(?:jede\s+minute|every minute)\b", t):
-        return "every 1m"
-    if re.search(r"\b(?:jede\s+halbe\s+stunde|halbstündlich)\b", t):
-        return "every 30m"
-    u = uhrzeit(t) or time(8, 0)
-    if re.search(r"\b(?:werktags|wochentags|werktäglich|weekdays?|mo\w*\s*(?:-|–|bis)\s*fr\w*|jeden\s+werktag)\b", t):
-        return _cron(u, days="1-5")
-    if re.search(r"\b(?:jedes|am|every)\s+wochenende\b|\bwochenends\b|\bweekends?\b", t):
-        return _cron(u, days="0,6")
-    days = sorted({_WD[w] for w in re.findall(rf"\b({_WD_RX})s?\b", t)} |
-                  ({_WD_SHORT[w] for w in re.findall(r"\b(mo|di|mi|do|fr|sa|so)\b\.?", t)} if re.search(r"\b(?:mo|di|mi|do|fr|sa|so)\b\.?\s*(?:,|/|\+|&|und\b)", t) else set()))
-    if days and re.search(rf"\b(?:jede[nrms]?|immer|every|wöchentlich|weekly)\b|\b{_WD_RX}s\b|,|/|\bund\b|&|\+", t):
-        return _cron(u, days=",".join(str((d + 1) % 7) for d in days))
-    if re.search(r"\b(?:monatlich|monthly|jede[nrsm]?\s+monats?|every month)\b", t) or re.search(r"\bjede[nrm]\s+\d{1,2}\.(?:\s|$)", t):
-        m = re.search(r"(?<![\d:])(\d{1,2})\.(?!\d)", t)
-        dom = int(m.group(1)) if m else 1
-        return _cron(u, dom=dom) if 1 <= dom <= 31 else None
-    if re.search(r"\b(?:jährlich|jedes\s+jahr|yearly|every year)\b", t):
-        d = tag(t)
-        return f"{u.minute} {u.hour} {d.day} {d.month} *" if d else None
-    if re.search(r"\b(?:täglich|jeden\s+tag|jeden\s+(?:morgen|abend|mittag|vormittag|nachmittag)|daily|every day|every morning|every evening)\b", t):
-        if m := re.search(r"\bjeden\s+(morgen|abend|mittag|vormittag|nachmittag)\b", t):
-            has = re.search(r"\d|\bhalb\b|\bviertel\b", t)
-            u = u if has else time({"morgen": 8, "abend": 19, "mittag": 12, "vormittag": 10, "nachmittag": 15}[m.group(1)], 0)
-        return _cron(u)
-    if days and re.search(r"\b(?:wöchentlich|weekly)\b", t):
-        return _cron(u, days=str((days[0] + 1) % 7))
-    if re.search(r"\b(?:wöchentlich|jede\s+woche|weekly|every week)\b", t):
-        return _cron(u, days="1")
-    return None
-
-
-def _cron(u: time, days: str = "*", dom="*") -> str:
-    return f"{u.minute} {u.hour} {dom} * {days}"
-
-
 # ------------------------------------------------------------------ Ausgeben
 def lang(d: date) -> str:
     """„Donnerstag, 24. Dezember 2026“"""
@@ -292,44 +242,3 @@ def wann(ts: float, jetzt: float | None = None) -> str:
     n = (d.date() - now.date()).days
     day = {0: "heute", 1: "morgen", -1: "gestern"}.get(n) or f"{TAGE[d.weekday()][:2]}, {d.day:02d}.{d.month:02d}." + (str(d.year) if d.year != now.year else "")
     return f"{day} {d:%H:%M}"
-
-
-def _hm(h: str, m: str) -> str:
-    return f"{int(h):02d}:{int(m):02d}"
-
-
-def plan_text(schedule: str) -> str:
-    """Zeitplan in Worten: „täglich um 08:00“, „montags und freitags um 18:00“, „alle 30 Minuten“, „einmal am 24.12.2026 um 09:00“."""
-    s = " ".join(str(schedule or "").split())
-    if m := re.fullmatch(r"(?:every|alle)\s+(\d+)\s*(\w*)", s, re.I):
-        n, u = int(m.group(1)), (m.group(2) or "m")[0].lower()
-        one, many = {"m": ("Minute", "Minuten"), "h": ("Stunde", "Stunden"), "s": ("Stunde", "Stunden"), "d": ("Tag", "Tage"), "t": ("Tag", "Tage")}.get(u, ("", ""))
-        return s if not one else f"jede{'n' if one == 'Tag' else ''} {one}" if n == 1 else f"alle {n} {many}"
-    if re.match(r"(?:at|am|um)\s", s, re.I):
-        d = zeitpunkt(s.split(None, 1)[1])
-        return f"einmal am {d:%d.%m.%Y} um {d:%H:%M}" if d else s
-    p = s.split()
-    if len(p) != 5:
-        return s
-    mi, h, dom, mon, wd = p
-    if mi.isdigit() and h == "*" and (dom, mon, wd) == ("*", "*", "*"):
-        return "jede volle Stunde" if mi == "0" else f"stündlich um Minute {mi}"
-    if not (mi.isdigit() and re.fullmatch(r"\d+(?:,\d+)*", h)):
-        return s
-    at = " und ".join(_hm(x, mi) for x in h.split(","))
-    if (dom, mon, wd) == ("*", "*", "*"):
-        return f"täglich um {at}"
-    if (dom, mon) == ("*", "*"):
-        if wd in ("1-5", "1,2,3,4,5"):
-            return f"werktags um {at}"
-        if wd in ("0,6", "6,0", "6,7", "6-7"):
-            return f"am Wochenende um {at}"
-        if re.fullmatch(r"\d(?:,\d)*", wd):
-            names = [TAGE[(int(x) - 1) % 7].lower() + "s" for x in wd.split(",")]
-            return (", ".join(names[:-1]) + " und " if len(names) > 1 else "") + names[-1] + f" um {at}"
-    if dom.isdigit() and wd == "*":
-        if mon == "*":
-            return f"jeden Monat am {dom}. um {at}"
-        if mon.isdigit() and 1 <= int(mon) <= 12:
-            return f"jedes Jahr am {dom}. {MONATE[int(mon) - 1]} um {at}"
-    return s

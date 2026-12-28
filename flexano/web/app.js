@@ -41,11 +41,21 @@ async function api(method, path, body, raw = false) {
   return data;
 }
 async function doLogin() { try { await api("POST", "/api/login", { password: $("pw").value }); $("login").style.display = "none"; boot(); } catch (e) {} }
-function toast(text, ms = 4500) {
+function toast(text, ms = 4500, tap = null) {
   const box = $("toast"), d = document.createElement("div");
-  d.textContent = text; d.title = text; d.onclick = () => d.remove();
+  d.textContent = text; d.title = text; d.onclick = () => { d.remove(); if (tap) tap(); };
   box.appendChild(d); while (box.children.length > 3) box.firstElementChild.remove();
   setTimeout(() => d.remove(), Math.min(ms, 8000));
+}
+// Kopieren. Übers WLAN (http) hat der Browser keine Zwischenablage-Schnittstelle, dann geht es über ein unsichtbares Textfeld
+async function copyText(text, msg = t("Kopiert")) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const a = document.createElement("textarea"); a.value = text; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select();
+    const ok = document.execCommand("copy"); a.remove();
+    if (!ok) { await fxPrompt(t("Zum Kopieren markieren:"), text); return; }
+  }
+  toast("📋 " + msg);
 }
 function get(path) { return path.split(".").reduce((o, k) => (o || {})[k], S.settings); }
 async function setSetting(path, value) {
@@ -134,11 +144,13 @@ const EMO = { "🏠": "house", "💬": "message-square", "⚖️": "gauge", "�
   "💻": "laptop", "🖥": "monitor", "🎨": "palette", "📷": "camera", "⏻": "power", "🔈": "volume-2", "🎬": "film", "🎵": "music", "📕": "book", "🧊": "box", "📃": "scroll-text",
   "📥": "inbox", "🌍": "earth", "📅": "calendar", "✉️": "mail", "🛑": "octagon-x", "💭": "message-circle-more", "👁": "eye", "🏆": "trophy", "🏁": "flag", "🔬": "microscope",
   "💲": "dollar-sign", "🎓": "graduation-cap", "👤": "user", "🩹": "bandage", "⌨️": "keyboard", "🎮": "gamepad-2", "💼": "briefcase", "✈️": "plane", "🕘": "clock", "📈": "trending-up",
-  "⚠️": "triangle-alert", "📱": "smartphone", "🔧": "wrench", "🗑": "trash-2", "💎": "gem", "🚀": "rocket", "🔥": "flame" };
+  "⚠️": "triangle-alert", "📱": "smartphone", "🔧": "wrench", "🗑": "trash-2", "💎": "gem", "🚀": "rocket", "🔥": "flame",
+  "🪄": "wand-sparkles", "📜": "scroll-text", "☀️": "sun", "✍️": "pencil", "↗": "arrow-up-right", "📬": "inbox", "🔊": "volume-2", "🔉": "volume-2", "🔇": "volume-x", "🗒": "notebook-pen",
+  "📖": "book-open", "🔒": "lock-keyhole", "📌": "pin" };
 const EMO_RX = new RegExp("^\\s*(" + Object.keys(EMO).map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\uFE0F?\\s*");
 function iconize(root) {
   if ((LOOK.icons || "lines") !== "lines" || !root) return;
-  const els = root.querySelectorAll ? root.querySelectorAll("h2,h3,.btn,button:not(.nb),summary,.card b,.panelhead b,.kh,.qa button,label.f>span,.lv div,.pop b") : [];
+  const els = root.querySelectorAll ? root.querySelectorAll("h2,h2>span,h3,.btn,button:not(.nb),summary,.card b,.panelhead b,.kh,.qa button,label.f>span,.lv div,.pop b") : [];
   for (const el of [root, ...els]) {
     const t = el.firstChild;
     if (!t || t.nodeType !== 3) continue;
@@ -317,7 +329,7 @@ async function boot() {
   try { if (localStorage.getItem("flexano-wake") === "1") { $("wakeOn").checked = true; wakeToggle(true); } } catch (e) {}
   show(location.hash.slice(1) || "home");
   setInterval(updateNav, 30000);
-  try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js"); } catch (e) {}  // macht Flexano auf dem Handy installierbar
+  try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); } catch (e) {}  // macht Flexano auf dem Handy installierbar
   const shared = new URLSearchParams(location.search).get("share");
   if (shared) { history.replaceState(null, "", "/#chat"); receiveShare(shared); }
 }
@@ -422,7 +434,7 @@ function listenEvents() {
       else if (!ev.quiet) { $("cntShow").textContent = t("neu"); $("cntShow").classList.remove("hide"); if (!RUNNING) toast("🖼️ " + t("Flexano zeigt dir: {titel} – siehe „Anzeige“", { titel: ev.item.title }), 8000); }
     }
     if (ev.type === "ext_reloaded") { toast(ev.error ? "🧩 " + t("{name}: Fehler – {fehler}", { name: ev.name, fehler: ev.error }) : "🧩 " + t("{name} neu geladen", { name: ev.name }), ev.error ? 9000 : 3000); if ($("p-plugins").classList.contains("on")) loadExtList(); buildExtNav(); }
-    if (ev.type === "job_done") { toast(`${ev.name}: ${ev.text.slice(0, 300)}`, 20000); loadSessions(); }
+    if (ev.type === "job_done") jobDone(ev);
   };
 }
 
@@ -458,7 +470,7 @@ async function loadIdeas() {
   const r = await api("GET", "/api/nightshift/ideas");
   if (!$("sleepIdeas")) box.closest(".card").insertAdjacentHTML("beforebegin", `<div class="card" id="sleepIdeas"></div>`);
   $("sleepIdeas").innerHTML = `<b>💡 ${t("Vorschläge aus dem Schlaf")}</b>` + ((r.open || []).length
-    ? r.open.map((i) => `<div style="margin-top:10px"><div><b>${esc(i.title)}</b> <span class="small muted">${esc(i.schedule)}</span></div>
+    ? r.open.map((i) => `<div style="margin-top:10px"><div><b>${esc(i.title)}</b> <span class="small muted">${esc(i.plan || i.schedule)}</span></div>
       <div class="small">${esc(i.why)}</div><div class="small muted">${t("Flexano würde dann:")} ${esc(i.prompt)}</div>
       <div class="row" style="margin-top:6px"><button class="btn sm pri" onclick="answerIdea(${js(i.id)},true)">${t("Ja, einrichten")}</button><button class="btn sm" onclick="answerIdea(${js(i.id)},false)">${t("Nein danke")}</button></div></div>`).join("")
     : `<p class="small muted" style="margin:6px 0 0">${t("Noch keine. Einmal pro Woche sucht Flexano im Schlaf nach Dingen, die es dir abnehmen könnte.")}</p>`);
@@ -640,7 +652,7 @@ async function loadVault() {
   $("vaultList").innerHTML = l.map((x) => `<div class="row between" style="padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap">
     <span class="row" style="gap:10px;flex-wrap:nowrap;min-width:0"><span class="kic" style="width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--acc-soft);color:var(--accent);flex-shrink:0">${ic((VKIND[x.kind] || VKIND.sonstiges)[1])}</span>
       <span style="min-width:0"><b>${esc(x.name)}</b><div class="small muted">${esc((VKIND[x.kind] || [x.kind])[0])} · ${x.used ? t("{n}× benutzt, zuletzt {wann}", { n: x.used, wann: ago(x.last_used) }) : t("noch nie benutzt")}${x.note ? " · " + esc(x.note) : ""} · ${(x.domains || []).length ? "🔒 " + t("nur für {d}", { d: esc(x.domains.join(", ")) }) : t("überall (mit Nachfrage)")}</div>
-      <code class="small" style="cursor:pointer" title="${t("Kopieren")}" onclick="navigator.clipboard.writeText(this.textContent);toast(${esc(JSON.stringify(t("Platzhalter kopiert")))})">{{tresor:${esc(x.name)}}}</code></span></span>
+      <code class="small" style="cursor:pointer" title="${t("Kopieren")}" onclick="copyText(this.textContent,${js(t("Platzhalter kopiert"))})">{{tresor:${esc(x.name)}}}</code></span></span>
     <span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="vaultReplace(${js(x.name)},'${x.kind}')">${t("Ersetzen")}</button><button class="btn sm bad" onclick="vaultDel('${x.id}',${js(x.name)})">${ic("trash-2", "ic sm")}</button></span></div>`).join("")
     || `<p class="muted small">${t("Noch leer. Leg links etwas ab – oder Flexano fragt dich im Chat danach, wenn es etwas braucht.")}</p>`;
 }

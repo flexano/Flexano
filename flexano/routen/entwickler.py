@@ -406,7 +406,8 @@ async def mig_settings(kind: str, body: dict):
 # ================================================================== Team-Stammbaum
 @app.get("/api/team")
 async def team_state():
-    return {"agents": store.agents_all(), "stats": team.stats(), "models": team.model_catalog(),
+    from ..tools import namen
+    return {"agents": [{**a, "tools": namen(a.get("tools"))[0]} for a in store.agents_all()], "stats": team.stats(), "models": team.model_catalog(),
             "templates": {k: v["label"] for k, v in team.TEMPLATES.items()},
             "root": {"name": settings.get("general.name"), "model": (settings.get("models.free_main") or [""])[0],
                      "premium": (settings.get("models.premium") or [""])[0], "level": settings.get("regler.level")},
@@ -483,7 +484,9 @@ async def team_export():
 
 @app.post("/api/team/import")
 async def team_import(body: dict):
-    agents = body.get("agents") or []
+    agents = [a for a in body.get("agents") or [] if isinstance(a, dict) and str(a.get("name") or "").strip()] if isinstance(body.get("agents"), list) else []
+    if not agents:
+        raise HTTPException(400, _t("Datei ist kein Flexano-Team"))
     names = {a.get("name") for a in agents}
     agents.sort(key=lambda a: 1 if a.get("parent") in names else 0)
     return {"log": [store.agent_save(a) for a in agents]}

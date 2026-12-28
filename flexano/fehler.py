@@ -19,6 +19,12 @@ from collections import Counter, deque
 from pathlib import Path
 
 _LOG = logging.getLogger("flexano.abgefangen")
+
+
+class Eingabefehler(ValueError):
+    """So geht das nicht, was da eingegeben wurde. Der Text ist für den Nutzer gedacht; im Dashboard erscheint er als Hinweis (Antwort 400)."""
+
+
 _SEEN: deque = deque(maxlen=500)  # (Zeit, Ort, Fehler)
 _LOCK = threading.Lock()
 
@@ -49,6 +55,25 @@ def nebenbei(coro) -> asyncio.Task:
     return t
 
 
+def stelle(exc: BaseException, sonst: str = "?") -> str:
+    """Wo ist es passiert? Die innerste Stelle in Flexano selbst, z. B. „store.py:412“."""
+    where, tb = sonst, exc.__traceback__
+    while tb:
+        name = Path(tb.tb_frame.f_code.co_filename)
+        if name.parent.name in ("flexano", "routen"):
+            where = f"{name.stem}.py:{tb.tb_lineno}"
+        tb = tb.tb_next
+    return where
+
+
+def gemerkt(exc: BaseException, sonst: str = "?") -> str:
+    """Einen Fehler zu den abgefangenen legen → wo er passiert ist."""
+    where = stelle(exc, sonst)
+    with _LOCK:
+        _SEEN.append((time.time(), where, f"{type(exc).__name__}: {exc}"[:300]))
+    return where
+
+
 def _done(t: asyncio.Task) -> None:
     _TASKS.discard(t)
     if t.cancelled():
@@ -56,14 +81,7 @@ def _done(t: asyncio.Task) -> None:
     exc = t.exception()
     if exc is None:
         return
-    where, tb = "Hintergrund", exc.__traceback__
-    while tb:  # die innerste Stelle in Flexano selbst
-        name = Path(tb.tb_frame.f_code.co_filename)
-        if name.parent.name in ("flexano", "routen"):
-            where = f"{name.stem}.py:{tb.tb_lineno}"
-        tb = tb.tb_next
-    with _LOCK:
-        _SEEN.append((time.time(), where, f"{type(exc).__name__}: {exc}"[:300]))
+    where = gemerkt(exc, "Hintergrund")
     _LOG.error("Hintergrund-Aufgabe %s abgebrochen in %s", getattr(t.get_coro(), "__qualname__", "?"), where, exc_info=exc)
 
 

@@ -310,42 +310,6 @@ async function kUpload(files) {
 async function kDel(id) { if (await fxConfirm(t("Aus der Wissensbasis entfernen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/knowledge/" + id); loadKnowledge(); } }
 async function kSearch() { const r = await api("GET", "/api/knowledge/search?q=" + encodeURIComponent($("kQuery").value)); $("kResults").innerHTML = r.map((h) => `<div class="card"><b>📄 ${esc(h.name)}</b><p class="small" style="white-space:pre-wrap">${esc(h.content.slice(0, 600))}</p></div>`).join("") || `<p class="muted">${t("Nichts gefunden.")}</p>`; }
 
-// ================================================================ AUTOMATIK
-async function loadAuto() {
-  await refresh();
-  loadHelper().catch(() => {});
-  const jobs = await api("GET", "/api/jobs");
-  $("jobTable").innerHTML = `<tr><th>${t("Name")}</th><th>${t("Zeitplan")}</th><th>${t("Nächster Lauf")}</th><th>${t("Letztes Ergebnis")}</th><th></th></tr>` + jobs.map((j) => `<tr>
-    <td><b>${esc(j.name)}</b><div class="small muted">${esc(j.prompt.slice(0, 120))}</div></td><td><code>${esc(j.schedule)}</code><div class="small muted">→ ${esc(j.deliver)}</div>${j.only_changes ? `<div class="small muted">🔔 ${t("nur bei Änderungen")}</div>` : ""}</td>
-    <td>${j.enabled ? fmtTime(j.next_run) : `<span class="badge">${t("aus")}</span>`}</td><td class="small muted">${esc((j.last_result || "").slice(0, 160))}</td>
-    <td style="white-space:nowrap"><button class="btn sm" onclick="runJob('${j.id}')">▶ ${t("Jetzt")}</button> <button class="btn sm bad" onclick="delJob('${j.id}')">✕</button></td></tr>`).join("") + (jobs.length ? "" : `<tr><td colspan="5" class="muted">${t("Noch nichts geplant.")}</td></tr>`);
-  const trig = await api("GET", "/api/triggers");
-  const port = get("server.port");
-  $("trigTable").innerHTML = `<tr><th>${t("Name")}</th><th>${t("Art")}</th><th>${t("Zuletzt ausgelöst")}</th><th>${t("Ergebnis")}</th><th></th></tr>` + trig.map((tr) => `<tr>
-    <td><b>${esc(tr.name)}</b><div class="small muted">${esc(tr.prompt.slice(0, 100))}</div></td>
-    <td class="small">${{ folder: "📁 " + esc(tr.config.path) + " " + esc(tr.config.pattern || ""), web: "🌐 " + esc(tr.config.url) + (tr.config.contains ? ` (${t("wartet auf „{text}“", { text: esc(tr.config.contains) })})` : ""), webhook: `🔗 <code>POST http://localhost:${port}/api/hook/${tr.id}?secret=…</code>` }[tr.type]}</td>
-    <td class="small">${fmtTime(tr.last_fired)}</td><td class="small muted">${esc((tr.last_result || "").slice(0, 140))}</td>
-    <td><button class="btn sm bad" onclick="delTrigger('${tr.id}')">✕</button></td></tr>`).join("") + (trig.length ? "" : `<tr><td colspan="5" class="muted">${t("Noch keine Auslöser.")}</td></tr>`);
-  $("whSecret").placeholder = S.secrets.webhook_secret?.set ? t("gespeichert") : t("noch keins");
-  $("nightForm").innerHTML = fields("nightshift.") + `<p class="small muted">${t("Zuletzt:")} ${esc(get("nightshift.last_run") || t("noch nie"))}</p>`;
-  loadSleepDiary();
-}
-function jobPreset() { $("jName").value = t("Morgen-Briefing"); $("jSched").value = "0 7 * * *"; $("jPrompt").value = t("Erstelle mein Morgen-Briefing: Wetter heute für meinen Ort, meine offenen Aufgaben von der Aufgabenliste, und die 3 wichtigsten Nachrichten des Tages (Deutschland/Technik). Kurz und freundlich."); }
-async function saveJob() { await api("POST", "/api/jobs", { name: $("jName").value || t("Aufgabe"), schedule: $("jSched").value, prompt: $("jPrompt").value, deliver: $("jDeliver").value, agent: $("jAgent").value, only_changes: $("jOnly")?.checked || false }); toast(t("Aufgabe angelegt")); loadAuto(); }
-async function runJob(id) { await api("POST", `/api/jobs/${id}/run`); toast(t("Läuft im Hintergrund – Ergebnis kommt als Meldung")); setTimeout(loadAuto, 4000); }
-async function delJob(id) { if (await fxConfirm(t("Löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/jobs/" + id); loadAuto(); } }
-function tFields() { const t = $("tType").value; document.querySelectorAll(".tf").forEach((e) => e.classList.toggle("hide", !e.classList.contains("tf-" + t))); }
-async function saveTrigger() {
-  const type = $("tType").value; const cfg = {};
-  if (type === "folder") { cfg.path = $("tPath").value; if ($("tPattern").value) cfg.pattern = $("tPattern").value; }
-  if (type === "web") { cfg.url = $("tUrl").value; if ($("tContains").value) cfg.contains = $("tContains").value; cfg.interval = Math.max(1, +$("tInterval").value || 30) * 60; }
-  await api("POST", "/api/triggers", { type, name: $("tName").value || t("Auslöser"), prompt: $("tPrompt").value, deliver: $("tDeliver").value, config: cfg });
-  toast(t("Auslöser angelegt")); loadAuto();
-}
-async function delTrigger(id) { if (await fxConfirm(t("Löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/triggers/" + id); loadAuto(); } }
-async function saveWh() { await setSecret("webhook_secret", $("whSecret").value); $("whSecret").value = ""; loadAuto(); }
-function genWh() { const a = new Uint8Array(18); crypto.getRandomValues(a); $("whSecret").type = "text"; $("whSecret").value = [...a].map((x) => x.toString(36)).join("").slice(0, 24); toast(t("Erzeugt – jetzt Speichern klicken und das Wort notieren")); }
-
 // ================================================================ AUFGABENLISTE
 async function loadTodos() {
   const ts = await api("GET", "/api/todos");
@@ -367,7 +331,7 @@ const CH_DEF = {
   discord: { label: "Discord", icon: "🎮", base: "channels.discord", secrets: ["discord_bot_token"], fields: [["enabled", "bool", t("An")], ["respond_in_servers", "select:mention,all,never", t("In Servern antworten")]],
     help: t("<a href='https://discord.com/developers/applications' target='_blank'>Discord Developer Portal</a> → Neue App → Bot → Token kopieren, <b>Message Content Intent</b> einschalten → Bot in deinen Server einladen. Dann dem Bot eine DM schreiben und hier freigeben.") },
   slack: { label: "Slack", icon: "💼", base: "channels.slack", secrets: ["slack_bot_token", "slack_app_token"], fields: [["enabled", "bool", t("An")]],
-    help: t("<a href='https://api.slack.com/apps' target='_blank'>Slack-App anlegen</a> → <b>Socket Mode</b> an (App-Token xapp-…) → Bot-Scopes <code>chat:write, im:history, app_mentions:read</code> → Events <code>message.im, app_mention</code> → installieren (Bot-Token xoxb-…).") },
+    help: t("<a href='https://api.slack.com/apps' target='_blank'>Slack-App anlegen</a> → <b>Socket Mode</b> an (App-Token xapp-…) → Bot-Scopes <code>chat:write, im:history, app_mentions:read, files:read, files:write</code> → Events <code>message.im, app_mention</code> → installieren (Bot-Token xoxb-…).") },
   matrix: { label: "Matrix / Element", icon: "🟩", base: "channels.matrix", secrets: ["matrix_access_token"], fields: [["enabled", "bool", t("An")], ["homeserver", "text", t("Homeserver")]],
     help: t("Eigenes Bot-Konto anlegen (z. B. auf matrix.org), in Element unter Einstellungen → Hilfe → <b>Access-Token</b> kopieren. Den Bot in einen Raum einladen – er tritt automatisch bei.") },
   email: { label: t("E-Mail"), icon: "✉️", base: "channels.email", secrets: ["email_password"], fields: [["enabled", "bool", t("An")], ["address", "text", t("E-Mail-Adresse von Flexano")], ["imap_host", "text", t("IMAP-Server")], ["imap_port", "number", t("IMAP-Port")], ["smtp_host", "text", t("SMTP-Server")], ["smtp_port", "number", t("SMTP-Port")], ["interval", "number", t("Abruf alle … Sekunden")], ["require_auth", "bool", t("Nur Mails annehmen, deren Absender geprüft ist (empfohlen)")], ["tls_check", "bool", t("Zertifikat des Mailservers prüfen (empfohlen)")]],

@@ -129,6 +129,15 @@ def status() -> dict:
             "vpn_ip": vip, "vpn_url": f"https://{vip}:{port + 1}" if lan and vip else ""}
 
 
+def adresse() -> tuple[str, bool]:
+    """Unter welcher Adresse erreicht ein anderes Gerät Flexano? → (Adresse, nur auf diesem PC?)"""
+    port = int(settings.get("server.port", 8765))
+    if STATE["proc"] and STATE["proc"].returncode is None and STATE["url"]:
+        return STATE["url"].rstrip("/"), False
+    lan = settings.get("server.host") == "0.0.0.0"
+    return f"http://{lan_ip() if lan else '127.0.0.1'}:{port}", not lan
+
+
 def set_lan(on: bool) -> dict:
     if on:
         ensure_password()

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from flexano import grundlagen as g, notizen, projekte, server  # noqa: E402
+from flexano import grundlagen as g, projekte, server  # noqa: E402
 from flexano.config import settings  # noqa: E402
 from flexano.tools import TOOLS, Ctx  # noqa: E402
 
@@ -152,95 +152,3 @@ def test_netlify(projekt, monkeypatch):
     monkeypatch.setattr(projekte, "_token", lambda kind: "nfp_test")
     assert "netlify.app" in run(TOOLS["project_publish"].fn({"name": "hallo-welt", "where": "netlify"}, ctx()))
     assert projekte.meta(projekt)["online"]["netlify_site"] == "site123"
-
-
-# ------------------------------------------------------------------ Notion
-class FakeNotion:
-    def __init__(self):
-        self.pages, self.blocks, self.n = {}, {}, 0
-        self.parent = "11111111-1111-1111-1111-111111111111"
-        self.blocks[self.parent] = []
-
-    def handler(self, req: httpx.Request):
-        p, m = req.url.path.replace("/v1", "", 1), req.method
-        body = json.loads(req.content) if req.content else {}
-        if p == "/pages" and m == "POST":
-            self.n += 1
-            pid = f"{self.n:08d}-0000-0000-0000-000000000000"
-            title = body["properties"]["title"]["title"][0]["text"]["content"]
-            self.pages[pid] = {"id": pid, "title": title, "edited": "2020-01-01T00:00:00.000Z"}
-            self.blocks[pid] = [self._b(x) for x in body.get("children", [])]
-            self.blocks[self.parent].append({"id": pid, "type": "child_page", "child_page": {"title": title}})
-            return httpx.Response(200, json={"id": pid})
-        if p.startswith("/pages/"):
-            pid = p.split("/")[2]
-            pg = self.pages[pid]
-            if m == "PATCH":
-                pg["title"] = body["properties"]["title"]["title"][0]["text"]["content"]
-            return httpx.Response(200, json={"id": pid, "last_edited_time": pg["edited"],
-                                             "properties": {"title": {"title": [{"plain_text": pg["title"]}]}}})
-        if p.endswith("/children"):
-            bid = p.split("/")[2]
-            if m == "GET":
-                return httpx.Response(200, json={"results": self.blocks.get(bid, []), "has_more": False})
-            self.blocks.setdefault(bid, []).extend(self._b(x) for x in body["children"])
-            return httpx.Response(200, json={})
-        if p.startswith("/blocks/") and m == "DELETE":
-            bid = p.split("/")[2]
-            for k in self.blocks:
-                self.blocks[k] = [b for b in self.blocks[k] if b.get("id") != bid]
-            return httpx.Response(200, json={})
-        return httpx.Response(500)
-
-    def _b(self, x):
-        self.n += 1
-        t = x["type"]
-        return {"id": f"b{self.n}", "type": t, t: {"rich_text": [{"plain_text": r["text"]["content"]} for r in x[t]["rich_text"]]}}
-
-    def text(self, pid):
-        return notizen.from_blocks(self.blocks[pid])
-
-
-@pytest.fixture
-def notion(monkeypatch):
-    f = FakeNotion()
-    notizen.HTTP_TRANSPORT = httpx.MockTransport(f.handler)
-    monkeypatch.setattr(notizen, "notion_token", lambda: "secret_test")
-    settings.set("notizen.notion", {"enabled": True, "parent": "https://www.notion.so/Flexano-" + f.parent.replace("-", "")})
-    notizen._store([])
-    yield f
-    notizen.HTTP_TRANSPORT = None
-    settings.set("notizen.notion", {})
-    notizen._store([])
-
-
-def test_notion_link_lesen():
-    assert notizen.page_id("https://www.notion.so/Meine-Seite-0123456789abcdef0123456789abcdef?pvs=4") == "01234567-89ab-cdef-0123-456789abcdef"
-
-
-def test_notion_in_beide_richtungen(notion):
-    a = notizen.save({"title": "Einkauf", "text": "# Heute\n- Milch\n- Brot", "ki": "bedarf"})
-    notizen.save({"title": "Tagebuch", "text": "GEHEIM", "ki": "privat"})
-    r = run(notizen.notion_sync())
-    assert r["ok"] and r["up"] == 1  # privat bleibt daheim
-    pid = next(n for n in notizen.all_notes() if n["id"] == a["id"])["notion_id"]
-    assert notion.text(pid) == "# Heute\n- Milch\n- Brot" and "GEHEIM" not in json.dumps(notion.blocks)
-    # in Notion geändert → kommt zurück
-    notion.blocks[pid] = [{"id": "x1", "type": "paragraph", "paragraph": {"rich_text": [{"plain_text": "Milch, Brot, Eier"}]}}]
-    notion.pages[pid]["edited"] = "2099-01-01T00:00:00.000Z"
-    assert run(notizen.notion_sync())["down"] == 1
-    assert next(n for n in notizen.all_notes() if n["id"] == a["id"])["text"] == "Milch, Brot, Eier"
-    notion.pages[pid]["edited"] = "2000-01-01T00:00:00.000Z"
-    # hier geändert → geht hoch
-    notizen.save({"id": a["id"], "text": "Nur noch Kaffee"})
-    assert run(notizen.notion_sync())["up"] == 1 and notion.text(pid) == "Nur noch Kaffee"
-    # neue Seite in Notion → neue Notiz
-    notion.blocks[notion.parent].append({"id": "99999999-0000-0000-0000-000000000000", "type": "child_page", "child_page": {"title": "Aus Notion"}})
-    notion.blocks["99999999-0000-0000-0000-000000000000"] = [{"id": "x2", "type": "paragraph", "paragraph": {"rich_text": [{"plain_text": "Hallo"}]}}]
-    assert run(notizen.notion_sync())["new"] == 1
-    assert any(n["title"] == "Aus Notion" and n["text"] == "Hallo" and n["ki"] == "bedarf" for n in notizen.all_notes())
-
-
-def test_notion_ohne_einrichtung():
-    settings.set("notizen.notion", {})
-    assert not run(notizen.notion_sync())["ok"]

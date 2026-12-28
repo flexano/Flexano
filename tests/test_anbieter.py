@@ -80,6 +80,8 @@ def fehler(status, text, headers=None):
     ("404: {\"status\":404,\"title\":\"Not Found\"}", "weg"),
     ("401: Invalid API Key", "key"),
     ("403: Forbidden", "key"),
+    ("400: API key not valid. Please pass a valid API key.", "key"),
+    ("400: API key expired. Please renew the API key.", "key"),
     ("503: overloaded", "stoerung"),
     ("529: Overloaded", "stoerung"),
     ("504: upstream request timeout", "zeit"),

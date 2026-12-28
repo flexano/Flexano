@@ -27,7 +27,7 @@ from flexano.tools import S, TOOLS, tool  # noqa: E402
 CALLS = []
 
 
-@tool("test_kurs", "apps", "Test: liefert einen Kurs", {"waehrung": S("Währung")}, [])
+@tool("test_kurs", "plugin", "Test: liefert einen Kurs", {"waehrung": S("Währung")}, [])
 async def _kurs(a, ctx):
     CALLS.append(a)
     return f"Kurs {a.get('waehrung', 'BTC')}: 42.000 €"
@@ -42,8 +42,7 @@ def frisch():
     settings.set("handy.widgets", [])
     CALLS.clear()
     en = settings.get("tools.enabled") or []
-    if "apps" not in en:
-        settings.set("tools.enabled", en + ["apps"])
+    settings.set("tools.enabled", sorted({*en, "apps", "plugin"}))
     yield
     settings.set("handy.widgets", [])
     for e in store.q("SELECT id FROM events WHERE source='widget-test'"):
@@ -70,6 +69,12 @@ def test_nur_lesende_quellen():
     assert widgets.check_source("gibtsnicht", {})
     assert widgets.check_source("calendar", {"action": "list"}) is None
     assert widgets.check_source("test_kurs", {"waehrung": "BTC"}) is None
+    for name in ("schedule_create", "schedule_delete", "trigger_create", "trigger_delete", "agent_create", "app_connect", "call_user", "knowledge_add", "feature_rollback", "project_rollback",
+                 "model3d_rollback", "secret_request", "notify_user", "telegram_send", "desktop", "live_control", "memory", "undo", "http_request", "mcp__notion__search"):
+        assert widgets.check_source(name, {}), name
+    assert widgets.check_source("open_with", {"action": "open"}) and widgets.check_source("pc", {"action": "lock"}) and widgets.check_source("github", {"action": "merge"})
+    for name, args in (("weather", {"ort": "Berlin"}), ("pc", {"action": "battery"}), ("github", {"action": "overview"}), ("notes", {"action": "read", "note": "x"}), ("web_search", {"query": "x"})):
+        assert widgets.check_source(name, args) is None, name
     with pytest.raises(ValueError):
         widgets.add_custom("Böse", "shell", {"command": "del *"})
     assert widgets.custom() == []
@@ -105,3 +110,48 @@ def test_schnittstellen():
     w = widgets.add_custom("Kurs", "test_kurs", {}, "", 30, "₿")
     assert c.get(f"/api/handy/widget/{w['key']}").json()["lines"] == ["Kurs BTC: 42.000 €"]
     assert c.delete(f"/api/handy/widgets/{w['key']}").json()["ok"]
+
+
+def test_alle_erlaubten_werkzeuge_gibt_es():
+    from flexano.tools import alle_laden
+    alle_laden()
+    assert not set(widgets.LESEN) - set(TOOLS)
+
+
+def test_modell_nur_bei_neuen_daten(monkeypatch):
+    from flexano import modelle
+    fragen = []
+
+    async def ask_json(refs, system, user, emit, zweck, default):
+        fragen.append(user)
+        return {"zeilen": [f"Zeile {len(fragen)}"]}
+    monkeypatch.setattr(modelle, "ask_json", ask_json)
+    w = widgets.add_custom("Kurs", "test_kurs", {}, "groß und knapp")
+    assert run(widgets.content(w["key"]))["lines"] == ["Zeile 1"]
+    assert run(widgets.content(w["key"], force=True))["lines"] == ["Zeile 1"] and len(fragen) == 1 and len(CALLS) == 2  # Daten gleich → keine neue Frage
+
+
+def test_langsames_werkzeug_haelt_das_handy_nicht_auf(monkeypatch):
+    async def ablauf():
+        async def langsam(a, ctx):
+            await asyncio.sleep(.3)
+            return "fertig"
+        monkeypatch.setattr(widgets, "WARTEN", .05)
+        monkeypatch.setattr(TOOLS["test_kurs"], "fn", langsam)
+        w = widgets.add_custom("Langsam", "test_kurs", {})
+        erst = await widgets.content(w["key"])
+        await asyncio.sleep(.5)
+        return erst["lines"], (await widgets.content(w["key"]))["lines"]
+    erst, dann = run(ablauf())
+    assert erst == ["Wird gerade geholt …"] and dann == ["fertig"]
+
+
+def test_ein_aussetzer_loescht_den_letzten_stand_nicht(monkeypatch):
+    w = widgets.add_custom("Kurs", "test_kurs", {})
+    gut = run(widgets.content(w["key"]))
+
+    async def kaputt(a, ctx):
+        raise RuntimeError("Dienst weg")
+    monkeypatch.setattr(TOOLS["test_kurs"], "fn", kaputt)
+    r = run(widgets.content(w["key"], force=True))
+    assert r["lines"] == gut["lines"] and r["updated"] == gut["updated"]

@@ -72,7 +72,10 @@ BUENDEL: list[Bund] = [
          ("schedule_create", "schedule_list", "schedule_delete"), 1.2),
     Bund("Auslöser & Wenn-dann", _w(r"=sobald|immer wenn|=wenn ich|=falls .{0,60}(?:sag|meld|erinner|schick)|auslöser|webhook|bei jeder neuen|=überwach|=beobachte|wieder auf lager|preis\w* .{0,30}(?:fällt|sinkt)|trigger|whenever"),
          ("trigger_create", "trigger_list", "trigger_delete", "intent"), 1),
-    Bund("Gedächtnis & Notizen", _w(r"=merke?|gemerkt|vergiss|=notizen?|notier|aufschreib|=schreib .{0,20}=auf|weißt du (?:noch|über)|was weißt du|über mich|mein \w*name|ich heiße|lieblings|gedächtnis|remember|=notes?"),
+    Bund("Gedächtnis & Notizen", _w(r"=merke?|gemerkt|vergiss|=notizen?|notier|aufschreib|=schreib .{0,20}=auf|weißt du (?:noch|über)|was weißt du|über mich|mein \w*name|ich heiße|lieblings|gedächtnis|remember|=notes?|"
+                                    r"ab (?:jetzt|sofort|heute|morgen)\b|=künftig|=zukünftig|in zukunft|=nie(?:mals)? (?:mehr|wieder)|=regeln?|from now on|"
+                                    r"(?:antworte|schreib|sprich|rede|frag|nenn|sag|mach|benutz|verwend|nimm|meld|erklär|du (?:sollst|darfst|musst))\w* .{0,60}(?:=immer|=nie|=niemals|=always|=never)|"
+                                    r"(?:=immer|=nie|=niemals|=always|=never) .{0,40}(?:antwort|schreib|sag|frag|benutz|verwend|mach|meld|answer|write|use)"),
          ("memory", "notes"), 1.2),
     Bund("Frühere Gespräche", _w(r"letztes mal|letzte woche .{0,40}(?:gesagt|besprochen|gefragt)|neulich|damals|=vorhin|haben wir .{0,40}(?:besprochen|geredet|gemacht)|hatten wir|hab\w* ich .{0,60}(?:gesagt|erzählt|gefragt|geschrieben)|gespräch|früherer? chat|last time|earlier chat"),
          ("session_search",), 1, False),

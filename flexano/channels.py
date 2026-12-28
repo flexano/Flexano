@@ -368,10 +368,10 @@ async def _beantworte(key: tuple, t: str, reply, images, anhang: list, reply_voi
         await _beantworte(key, "\n".join(nachher), reply, None, [], reply_voice, "", tippt, melde, antworte, spoke)
 
 
-async def deliver(title: str, text: str, target: str, sid: str = "", broadcast=None):
-    """Ergebnis einer automatischen Aufgabe zustellen: dashboard, alle, oder ein Kanal-Name."""
+async def deliver(title: str, text: str, target: str, sid: str = "", broadcast=None, art: str = "", ref: str = ""):
+    """Ergebnis einer automatischen Aufgabe zustellen: dashboard, alle, oder ein Kanal-Name. art und ref: was es ist (für Knöpfe im Dashboard)."""
     if broadcast:
-        await broadcast({"type": "job_done", "name": title, "text": text[:1500], "session": sid})
+        await broadcast({"type": "job_done", "name": title, "text": text[:1500], "session": sid, "art": art, "ref": ref})
     if target in ("dashboard", "", None):
         try:
             from . import osapi
@@ -382,6 +382,16 @@ async def deliver(title: str, text: str, target: str, sid: str = "", broadcast=N
     done, errs = await melden(f"**{title}**\n\n{text}", settings.get("channels.notify") or [] if target == "alle" else [target])
     if not done:  # sonst merkt niemand, dass das Ergebnis nie ankam
         store.log(f"„{title}“ konnte nicht zugestellt werden ({target}): {'; '.join(errs) or 'kein Kanal eingestellt'}", "warn")
+        await deliver(title, text, "dashboard")  # dann wenigstens am PC zeigen
+
+
+def _mitlesen(ch: str, text: str) -> None:
+    """Was von selbst kam, gehört mit ins Gespräch: Antwortest du auf dem Handy „erzähl mehr“, weiß Flexano, wovon die Rede ist."""
+    from . import telegram
+    chat = telegram._ziel() if ch == "telegram" else _last_chat.get(ch) or next((k[1] for k in reversed(_sessions) if k[0] == ch), "")
+    sid = _sessions.get((ch, str(chat))) if chat else None
+    if sid and store.session_get(sid):
+        store.add_message(sid, {"role": "assistant", "content": text[:4000], "meta": {"auto": True}})
 
 
 async def melden(text: str, targets: list[str]) -> tuple[list[str], list[str]]:
@@ -404,6 +414,12 @@ async def melden(text: str, targets: list[str]) -> tuple[list[str], list[str]]:
                 errs.append(f"{ch}: " + _t("nicht eingerichtet"))
         except Exception as e:
             errs.append(f"{ch}: {e}")
+            return
+        if ch in done:
+            try:
+                _mitlesen(ch, text)
+            except Exception:
+                swallowed()
     await asyncio.gather(*(eins(ch) for ch in targets))
     return done, errs
 
@@ -891,6 +907,12 @@ def restart(ch: str | None = None):
         _st(name, running=False, error="", info="")
         if conf(name).get("enabled"):
             _tasks[name] = nebenbei(_supervise(name, RUNNERS[name]))
+
+
+def laeuft(ch: str) -> bool:
+    """Kümmert sich gerade jemand um diesen Kanal (auch wenn er auf den nächsten Versuch wartet)?"""
+    t = _tasks.get(ch)
+    return bool(t and not t.done())
 
 
 def status() -> dict:
