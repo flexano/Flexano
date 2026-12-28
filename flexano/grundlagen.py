@@ -5,7 +5,7 @@ Bewusst schlank: nur Standardbibliothek + httpx/psutil (sind schon da). Was grö
 • ADB  → offizielle Google „platform-tools“ (~8 MB, Prüfsumme wird kontrolliert)
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import Eingabefehler, swallowed
 
 import asyncio
 import hashlib
@@ -221,7 +221,7 @@ def _parse_ports(spec: str) -> list[int]:
 def wake_on_lan(mac: str) -> str:
     raw = re.sub(r"[^0-9a-fA-F]", "", mac)
     if len(raw) != 12:
-        raise ValueError(f"„{mac}“ ist keine MAC-Adresse (z. B. AA:BB:CC:DD:EE:FF)")
+        raise Eingabefehler(_t("„{mac}“ ist keine MAC-Adresse (z. B. AA:BB:CC:DD:EE:FF)", mac=mac))
     packet = b"\xff" * 6 + bytes.fromhex(raw) * 16
     targets = {"255.255.255.255"}
     net = own_network()
@@ -440,7 +440,7 @@ async def _ssh_connect(a):
     import asyncssh
     user, host, port = _ssh_target(a)
     if not host:
-        raise ValueError("Bitte host angeben (z. B. pi@192.168.1.20).")
+        raise Eingabefehler(_t("Bitte host angeben (z. B. pi@192.168.1.20)."))
     hid = host if port == 22 else f"[{host}]:{port}"
     known = _known_for(hid)
     kw = {"port": port, "known_hosts": asyncssh.import_known_hosts("\n".join(known)) if known else None,

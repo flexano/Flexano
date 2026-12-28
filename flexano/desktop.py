@@ -8,31 +8,14 @@ from __future__ import annotations
 from .fehler import swallowed
 
 import json
-import os
-import shutil
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import osapi
+from . import ablage, osapi
 from .config import DATA
 
 PROFILE = DATA / "app-fenster"
-
-
-def _win_candidates() -> list[Path]:
-    roots = [os.environ.get(v) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
-    rel = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe",
-           r"BraveSoftware\Brave-Browser\Application\brave.exe", r"Chromium\Application\chrome.exe"]
-    return [Path(r) / x for r in roots if r for x in rel]
-
-
-def _mac_candidates() -> list[Path]:
-    apps = [("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Brave Browser", "Brave Browser"), ("Chromium", "Chromium")]
-    out = []
-    for base in (Path("/Applications"), Path.home() / "Applications"):
-        out += [base / f"{a}.app" / "Contents" / "MacOS" / b for a, b in apps]
-    return out
 
 
 def _playwright_chromium() -> str | None:
@@ -48,14 +31,8 @@ def _playwright_chromium() -> str | None:
 
 def find_browser() -> str | None:
     """Pfad zu einem Chromium-artigen Browser, der Seiten als eigenes Fenster öffnen kann."""
-    if osapi.IS_WIN:
-        found = next((str(p) for p in _win_candidates() if p.exists()), None)
-    elif osapi.IS_MAC:
-        found = next((str(p) for p in _mac_candidates() if p.exists()), None)
-    else:
-        from .browser import CANDIDATES
-        found = next((shutil.which(c) for c in CANDIDATES if shutil.which(c)), None)
-    return found or _playwright_chromium()
+    from .browser import find_browser as suchen
+    return suchen() or _playwright_chromium()
 
 
 def _allow_microphone(url: str):
@@ -75,8 +52,7 @@ def _allow_microphone(url: str):
     mic[key] = {"setting": 1}
     exc.setdefault("notifications", {})[key] = {"setting": 1}
     try:
-        pref.parent.mkdir(parents=True, exist_ok=True)
-        pref.write_text(json.dumps(data), encoding="utf-8")
+        ablage.write_json(pref, data)
     except Exception:
         swallowed()
 

@@ -8,8 +8,9 @@ Flexano zeigt nur die öffentlichen Einträge an. Die Programme selbst kommen di
 (npm, PyPI oder deren eigene Server) – Flexano liefert nichts davon mit.
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import Eingabefehler, swallowed
 
+import asyncio
 import re
 import shutil
 import sys
@@ -17,7 +18,8 @@ import time
 from pathlib import Path
 
 from .config import DATA, settings
-from . import mcp
+from .i18n import t as _t
+from . import mcp, prozesse
 
 REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"
 _CACHE: dict[str, tuple[float, dict]] = {}
@@ -72,7 +74,7 @@ def _featured_conf(fid: str, values: dict) -> tuple[dict, dict]:
     if fid == "homeassistant":
         base = (values.get("url") or "").strip().rstrip("/")
         if not re.match(r"^https?://", base):
-            raise ValueError("Bitte die Adresse mit http:// oder https:// angeben, z. B. http://homeassistant.local:8123")
+            raise Eingabefehler(_t("Bitte die Adresse mit http:// oder https:// angeben, z. B. http://homeassistant.local:8123"))
         if base.endswith("/api/mcp"):
             base = base[: -len("/api/mcp")]
         if not (values.get("token") or "").strip():  # ohne Token: Anmelden per Klick
@@ -92,16 +94,16 @@ def _featured_conf(fid: str, values: dict) -> tuple[dict, dict]:
     if fid == "dateien":
         path = (values.get("path") or "").strip()
         if not path or not Path(path).expanduser().is_dir():
-            raise ValueError("Diesen Ordner gibt es nicht.")
+            raise Eingabefehler(_t("Diesen Ordner gibt es nicht."))
         return ({"name": "dateien", "title": "Dateien", "command": "npx",
                  "args": ["-y", "@modelcontextprotocol/server-filesystem", str(Path(path).expanduser())], "source": "empfohlen"}, {})
     if fid == "git":
         path = (values.get("path") or "").strip()
         if not path or not (Path(path).expanduser() / ".git").exists():
-            raise ValueError("In diesem Ordner ist kein Git-Projekt (.git fehlt).")
+            raise Eingabefehler(_t("In diesem Ordner ist kein Git-Projekt (.git fehlt)."))
         return ({"name": "git", "title": "Git", "command": "uvx",
                  "args": ["mcp-server-git", "--repository", str(Path(path).expanduser())], "source": "empfohlen"}, {})
-    raise ValueError("Unbekannte App")
+    raise Eingabefehler(_t("Unbekannte App"))
 
 
 # ------------------------------------------------------------------ Voraussetzungen
@@ -155,52 +157,50 @@ def _node_asset() -> tuple[str, str]:
     return f"linux-{arch}", "tar.xz"
 
 
-async def install_node(progress=None) -> str:
+async def install_node() -> str:
     """Node.js (aktuelle LTS) von nodejs.org laden, Prüfsumme kontrollieren, in Flexanos Ordner entpacken."""
     import hashlib
-    import tarfile
     import tempfile
-    import zipfile
     import httpx
     plat, ext = _node_asset()
-    async with httpx.AsyncClient(timeout=60, follow_redirects=True, headers={"User-Agent": "Flexano"}) as c:
-        idx = (await c.get("https://nodejs.org/dist/index.json")).json()
-        rel = next(x for x in idx if x.get("lts"))
-        ver = rel["version"]
-        name = f"node-{ver}-{plat}.{ext}"
-        sums = (await c.get(f"https://nodejs.org/dist/{ver}/SHASUMS256.txt")).text
-        want = next((l.split()[0] for l in sums.splitlines() if l.strip().endswith(" " + name)), "")
-        if not want:
-            raise RuntimeError(f"Keine Prüfsumme für {name} gefunden")
-        tmp = Path(tempfile.mkdtemp(prefix="flexano-node-"))
-        f = tmp / name
-        h = hashlib.sha256()
-        async with c.stream("GET", f"https://nodejs.org/dist/{ver}/{name}") as r:
-            r.raise_for_status()
-            with open(f, "wb") as out:
-                async for chunk in r.aiter_bytes(1 << 20):
-                    out.write(chunk)
-                    h.update(chunk)
-    if h.hexdigest() != want:
-        shutil.rmtree(tmp, ignore_errors=True)
-        raise RuntimeError("Prüfsumme stimmt nicht – Download verworfen")
-    NODE_DIR.mkdir(parents=True, exist_ok=True)
-    dest = NODE_DIR / f"node-{ver}-{plat}"
-    if dest.exists():
-        shutil.rmtree(dest, ignore_errors=True)
-    if ext == "zip":
-        with zipfile.ZipFile(f) as z:
-            z.extractall(NODE_DIR)
-    else:
-        with tarfile.open(f) as t:
-            try:
-                t.extractall(NODE_DIR, filter="data")  # sicher entpacken (keine Pfade außerhalb)
-            except TypeError:  # ältere Python-Versionen kennen „filter“ noch nicht
-                t.extractall(NODE_DIR)
-    shutil.rmtree(tmp, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="flexano-node-") as tmp:
+        async with httpx.AsyncClient(timeout=60, follow_redirects=True, headers={"User-Agent": "Flexano"}) as c:
+            idx = (await c.get("https://nodejs.org/dist/index.json")).json()
+            ver = next(x for x in idx if x.get("lts"))["version"]
+            name = f"node-{ver}-{plat}.{ext}"
+            sums = (await c.get(f"https://nodejs.org/dist/{ver}/SHASUMS256.txt")).text
+            want = next((x.split()[0] for x in sums.splitlines() if x.strip().endswith(" " + name)), "")
+            if not want:
+                raise RuntimeError(_t("Keine Prüfsumme für {name} gefunden", name=name))
+            f, h = Path(tmp) / name, hashlib.sha256()
+            async with c.stream("GET", f"https://nodejs.org/dist/{ver}/{name}") as r:
+                r.raise_for_status()
+                with open(f, "wb") as out:
+                    async for chunk in r.aiter_bytes(1 << 20):
+                        out.write(chunk)
+                        h.update(chunk)
+        if h.hexdigest() != want:
+            raise RuntimeError(_t("Prüfsumme stimmt nicht – Download verworfen"))
+        await asyncio.to_thread(_entpacken, f, NODE_DIR / f"node-{ver}-{plat}")
     if not node_bin_dir():
-        raise RuntimeError("Node.js wurde entpackt, aber npx fehlt")
-    return f"Node.js {ver} ist bereit."
+        raise RuntimeError(_t("Node.js wurde entpackt, aber npx fehlt"))
+    return _t("Node.js {ver} ist bereit.", ver=ver)
+
+
+def _entpacken(archiv: Path, ziel: Path):
+    import tarfile
+    import zipfile
+    NODE_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(ziel, ignore_errors=True)  # ein abgebrochener früherer Versuch
+    if archiv.suffix == ".zip":
+        with zipfile.ZipFile(archiv) as z:
+            z.extractall(NODE_DIR)
+        return
+    with tarfile.open(archiv) as t:
+        try:
+            t.extractall(NODE_DIR, filter="data")  # sicher entpacken (keine Pfade außerhalb)
+        except TypeError:  # ältere Python-Versionen kennen „filter“ noch nicht
+            t.extractall(NODE_DIR)
 
 
 def requirements() -> dict:
@@ -209,13 +209,10 @@ def requirements() -> dict:
 
 async def install_uv() -> str:
     """uv (für Python-Apps) in die Flexano-Umgebung installieren – ohne Admin-Rechte."""
-    import asyncio
-    p = await asyncio.create_subprocess_exec(sys.executable, "-m", "pip", "install", "-q", "uv",
-                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    out, _ = await p.communicate()
-    if p.returncode != 0:
-        raise RuntimeError(out.decode(errors="replace")[-400:])
-    return "uv ist installiert."
+    r = await prozesse.run([sys.executable, "-m", "pip", "install", "-q", "uv"], timeout=600)
+    if r.code != 0:
+        raise RuntimeError(r.out[-400:])
+    return _t("uv ist installiert.")
 
 
 # ------------------------------------------------------------------ Home Assistant installieren (offizieller Container)
@@ -244,7 +241,6 @@ def ha_docker_command(tz: str = "") -> list[str]:
 
 async def ha_install() -> None:
     """Home Assistant als Docker-Container einrichten und warten, bis es antwortet."""
-    import asyncio
     import httpx
     HA_INSTALL.update(running=True, step="", error="", done=False)
     try:
@@ -253,9 +249,8 @@ async def ha_install() -> None:
             raise RuntimeError("Docker fehlt. Installiere Docker Desktop (docker.com) oder nimm ein eigenes Gerät.")
 
         async def run(*args):
-            p = await asyncio.create_subprocess_exec(docker, *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-            out, _ = await p.communicate()
-            return p.returncode, out.decode(errors="replace")
+            r = await prozesse.run([docker, *args], timeout=3600)
+            return r.code, r.out
         HA_INSTALL["step"] = "Prüfe Docker …"
         code, out = await run("info")
         if code != 0:
@@ -383,29 +378,29 @@ def registry_conf(entry: dict, option: dict, values: dict) -> tuple[dict, dict]:
     """MCP-Eintrag aus einem Verzeichnis-Eintrag bauen. Geheime Werte kommen in den Schlüsselspeicher, nicht in die Einstellungen."""
     kind = option.get("kind")
     if kind not in ("npm", "pypi", "remote"):
-        raise ValueError("Diese Art App wird noch nicht unterstützt.")
+        raise Eingabefehler(_t("Diese Art App wird noch nicht unterstützt."))
     conf = {"name": slug(entry.get("title") or entry.get("id")), "title": str(entry.get("title") or entry.get("id"))[:60],
             "source": "verzeichnis", "registry_id": str(entry.get("id") or "")[:200], "version": str(entry.get("version") or "")[:40]}
     secrets = {}
     if kind == "remote":
         url = str(option.get("url") or "")
         if not url.startswith("https://"):
-            raise ValueError("Apps im Netz nur über https://")
+            raise Eingabefehler(_t("Apps im Netz nur über https://"))
         conf["url"], conf["headers"] = url, {}
     else:
         # Befehl nur aus dem, was das Verzeichnis kennt – nie frei vom Browser übernommen
         cmd = "npx" if kind == "npm" else "uvx"
         args = [str(a) for a in option.get("args") or []][:3]
         if kind == "npm" and (len(args) != 2 or args[0] != "-y" or args[1].startswith("-")):
-            raise ValueError("Ungültiger Paketname")
+            raise Eingabefehler(_t("Ungültiger Paketname"))
         if kind == "pypi" and (len(args) != 1 or args[0].startswith("-")):
-            raise ValueError("Ungültiger Paketname")
+            raise Eingabefehler(_t("Ungültiger Paketname"))
         conf["command"], conf["args"], conf["env"] = cmd, args, {}
     for f in option.get("fields") or []:
         k = _field_key(str(f.get("key") or f.get("env") or f.get("header") or ""))
         v = str(values.get(k, "") or f.get("default") or "")
         if f.get("required") and not v:
-            raise ValueError(f"Bitte „{f.get('label') or k}“ ausfüllen.")
+            raise Eingabefehler(_t("Bitte „{feld}“ ausfüllen.", feld=f.get("label") or k))
         target = ("env", f["env"]) if f.get("env") else ("headers", f["header"]) if f.get("header") else None
         if not target or not v:
             continue
@@ -491,12 +486,7 @@ def remove(name: str) -> None:
 
 async def restart(name: str) -> dict:
     """Nur diese eine App neu starten (die anderen laufen weiter)."""
-    old = mcp._servers.pop(name, None)
-    if old:
-        await old.stop()
-    conf = next((s for s in settings.get("mcp.servers", []) or [] if s.get("name") == name), None)
-    if conf and conf.get("enabled", True):
-        mcp._servers[name] = await mcp.start_one(conf)
+    await mcp.neu_starten(name)
     return next((a for a in installed() if a["name"] == name), {})
 
 

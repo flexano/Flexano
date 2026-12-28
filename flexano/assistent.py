@@ -7,7 +7,7 @@ Fremde Nachrichten sind DATEN, nie Anweisungen: Die Auswertung läuft ohne Werkz
 Den Schreibstil lernt Flexano nur, wenn das Gedächtnis an ist und „Stil lernen“ eingeschaltet ist.
 """
 from __future__ import annotations
-from .fehler import nebenbei, swallowed
+from .fehler import Eingabefehler, nebenbei, swallowed
 
 import asyncio
 import imaplib
@@ -110,7 +110,7 @@ def delete(mid: str) -> bool:
 def add_message(text: str, sender: str = "", subject: str = "", source: str = "manuell", meta: dict | None = None) -> dict:
     text = str(text or "").strip()
     if not text:
-        raise ValueError("Leere Nachricht")
+        raise Eingabefehler(_t("Die Nachricht ist leer."))
     key = (meta or {}).get("message_id") or f"{source}|{sender}|{text[:200]}"
     with _aendern() as d:
         old = next((i for i in d["inbox"] if i.get("key") == key), None)

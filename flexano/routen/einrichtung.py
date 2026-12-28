@@ -13,13 +13,11 @@ from ..server import (  # noqa: E402
     HTMLResponse,
     HTTPException,
     Request,
-    SESSION_DAYS,
     UploadFile,
     _Resp,
-    _new_session,
+    _login_cookie,
     _t,
     _token,
-    _via_tunnel,
     app,
     asyncio,
     push_mod,
@@ -205,12 +203,11 @@ async def call_open(cid: str, request: Request, t: str = "", tg: str = ""):
     from .. import call
     from fastapi.responses import RedirectResponse
     if not call.check(cid, t):
-        return HTMLResponse("<meta name=viewport content='width=device-width'><body style='font:18px system-ui;padding:40px;text-align:center'>"
-                            "📞 Dieser Anruf ist abgelaufen.<br><br><a href='/'>Zu Flexano</a></body>", status_code=410)
+        return HTMLResponse("<meta charset=utf-8><meta name=viewport content='width=device-width'><body style='font:18px system-ui;padding:40px;text-align:center'>📞 "
+                            + _t("Dieser Anruf ist abgelaufen.") + "<br><br><a href='/'>" + _t("Zu Flexano") + "</a></body>", status_code=410)
     r = RedirectResponse(f"/?anruf={cid}" + ("&tg=1" if tg else "") + "#voice", status_code=303)
     if _token():
-        r.set_cookie("flexano_auth", _new_session(request, "link"), httponly=True, samesite="strict",
-                     max_age=SESSION_DAYS * 86400, secure=request.url.scheme == "https" or _via_tunnel(request))
+        _login_cookie(r, request, "link")
     return r
 
 
@@ -234,7 +231,7 @@ async def call_update(cid: str, body: dict):
 async def call_new(body: dict):
     """Anruf starten (z. B. Test-Anruf aus den Einstellungen)."""
     from .. import call
-    return await call.start(body.get("reason") or "Das ist ein Test-Anruf. Hörst du mich gut?", source="dashboard", ring=bool(body.get("ring", True)))
+    return await call.start(body.get("reason") or _t("Das ist ein Test-Anruf. Hörst du mich gut?"), source="dashboard", ring=bool(body.get("ring", True)))
 
 
 @app.post("/api/presence")

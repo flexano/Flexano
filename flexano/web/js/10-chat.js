@@ -518,7 +518,10 @@ async function bwFrame() {
   } catch (e) {}
 }
 async function bw(b) {
-  try { const st = await api("POST", "/api/browser/input", b); bwState(st); bwFrame(); } catch (e) {}
+  try {
+    const st = await api("POST", "/api/browser/input", b); bwState(st); bwFrame();
+    if (st.frage && await fxConfirm(st.frage, { title: t("Die Webseite fragt:"), ok: t("OK") })) return bw({ ...b, ok: true });  // die Seite fragt nach („Wirklich löschen?“)
+  } catch (e) {}
 }
 async function bwSetup(btn) { btn.disabled = true; btn.textContent = t("lädt Chromium (ca. 150 MB) …"); const r = await api("POST", "/api/browser/setup"); toast(r.msg); loadBrowser(); }
 async function bwShot() {

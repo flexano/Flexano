@@ -843,6 +843,8 @@ def merkbar(tool: str, args: dict) -> str:
     """Was bewirkt „Immer erlauben“ hier? „immer“ · „gespraech“ (zu mächtig, gilt nur in diesem Gespräch) · "" (geht nicht)"""
     if tool == "shell":
         return "immer" if _programme(args.get("command", "")) else ""
+    if tool == "browser" and args.get("kaufen"):  # Geld ausgeben und Dateien hergeben: jedes Mal fragen
+        return ""
     return "gespraech" if nur_im_gespraech(tool, args) else "immer"
 
 

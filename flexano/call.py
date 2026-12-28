@@ -6,13 +6,15 @@ Anruf-Seite (im Browser, auch am Handy) – dort redet ihr ganz normal, freihän
 Der Link enthält einen Einmal-Schlüssel (15 Minuten gültig), damit du ohne Passwort reinkommst.
 """
 from __future__ import annotations
-from .fehler import swallowed
 
+import asyncio
 import secrets
 import time
 
-from .config import settings
 from . import store
+from .config import settings
+from .fehler import swallowed
+from .i18n import t as _t
 
 CALLS: dict[str, dict] = {}
 TTL = 15 * 60
@@ -24,13 +26,14 @@ def base_url() -> tuple[str, str]:
     try:
         st = remote.status()
     except Exception:
+        swallowed()
         st = {}
     if st.get("tunnel_url"):
         return st["tunnel_url"].rstrip("/"), ""
     if st.get("lan") and st.get("lan_url"):
-        return st["lan_url"].rstrip("/"), "Der Link geht nur im selben WLAN wie dein PC. Für unterwegs: Einstellungen → Fernzugriff → „Von überall“."
+        return st["lan_url"].rstrip("/"), _t("Der Link geht nur im selben WLAN wie dein PC. Für unterwegs: Einstellungen → Fernzugriff → „Von überall“.")
     port = settings.get("server.port") or 8765
-    return f"http://localhost:{port}", "Fernzugriff ist aus – der Link geht nur an diesem PC. Fürs Handy: Einstellungen → Fernzugriff einschalten."
+    return f"http://localhost:{port}", _t("Fernzugriff ist aus – der Link geht nur an diesem PC. Fürs Handy: Einstellungen → Fernzugriff einschalten.")
 
 
 def _clean():
@@ -41,10 +44,10 @@ def _clean():
 async def start(reason: str, source: str = "", incoming: bool = False, ring: bool = False) -> dict:
     """Neuen Anruf vorbereiten. ring=True: Flexano klingelt auf allen Wegen."""
     _clean()
+    reason = str(reason or "").strip()[:400]
     cid, tok = secrets.token_urlsafe(6), secrets.token_urlsafe(18)
     base, hint = base_url()
-    CALLS[cid] = {"id": cid, "token": tok, "reason": (reason or "").strip()[:400], "ts": time.time(), "source": source,
-                  "incoming": incoming, "state": "klingelt", "session": ""}
+    CALLS[cid] = {"id": cid, "token": tok, "reason": reason, "ts": time.time(), "source": source, "incoming": incoming, "state": "klingelt", "session": ""}
     url = f"{base}/anruf/{cid}?t={tok}"
     store.log(f"Anruf {'von dir' if incoming else 'an dich'} vorbereitet ({source or 'Flexano'}): {reason[:80]}")
     if ring:
@@ -53,29 +56,29 @@ async def start(reason: str, source: str = "", incoming: bool = False, ring: boo
 
 
 async def _ring(c: dict, url: str, hint: str):
-    from . import push, telegram, channels
-    title = "📞 Flexano ruft an"
-    text = c["reason"] or "Ich möchte kurz mit dir sprechen."
+    """Überall gleichzeitig klingeln. Klemmt ein Weg, klingeln die anderen trotzdem – und niemand wartet auf ihn."""
+    from . import channels, push, telegram
+    title, text = "📞 " + _t("Flexano ruft an"), c["reason"] or _t("Ich möchte kurz mit dir sprechen.")
+    wege = {}
     if push.BROADCAST:  # Dashboard: Klingel-Fenster mit Ton
-        await push.BROADCAST({"type": "call", "id": c["id"], "reason": text, "url": f"/anruf/{c['id']}?t={c['token']}"})
+        wege["Dashboard"] = push.BROADCAST({"type": "call", "id": c["id"], "reason": text, "url": f"/anruf/{c['id']}?t={c['token']}"})
     if not push.watching():  # PC-Meldung, falls du nicht hinschaust
-        await push.send(title, text, "call", phone=False)
-    # Handy: Telegram mit Knopf, andere Kanäle mit Link
-    if settings.get("telegram.enabled") and (settings.get("telegram.notify_chat") or settings.get("telegram.allowed_users")):
-        chat = settings.get("telegram.notify_chat") or settings.get("telegram.allowed_users")[0]
-        await telegram.send_call_button(int(chat), f"{title}\n{text}", {"url": url, "hint": hint})
-    others = [ch for ch in (settings.get("channels.notify") or []) if ch != "telegram" and (settings.get(f"channels.{ch}") or {}).get("enabled")]
-    for ch in others:
-        try:
-            await channels.notify(f"{title}\n{text}\n\nAnnehmen: {url}" + (f"\n({hint})" if hint else ""), ch)
-        except Exception:
-            swallowed()
+        wege["PC"] = push.send(title, text, "call", phone=False)
+    chat = settings.get("telegram.notify_chat") or next(iter(settings.get("telegram.allowed_users") or []), None)
+    if settings.get("telegram.enabled") and chat:
+        wege["Telegram"] = telegram.send_call_button(int(chat), f"{title}\n{text}", {"url": url, "hint": hint})
+    for ch in settings.get("channels.notify") or []:
+        if ch != "telegram" and (settings.get(f"channels.{ch}") or {}).get("enabled"):
+            wege[ch] = channels.notify(f"{title}\n{text}\n\n" + _t("Annehmen: {url}", url=url) + (f"\n({hint})" if hint else ""), ch)
+    for weg, r in zip(wege, await asyncio.gather(*(asyncio.wait_for(w, 20) for w in wege.values()), return_exceptions=True)):
+        if isinstance(r, Exception):
+            store.log(f"Anruf über {weg} ging nicht raus: {r or type(r).__name__}", "warn")
 
 
 def check(cid: str, tok: str) -> dict | None:
     _clean()
     c = CALLS.get(cid)
-    return c if c and secrets.compare_digest(c["token"], tok or "") else None
+    return c if c and secrets.compare_digest(c["token"].encode(), (tok or "").encode()) else None
 
 
 def info(cid: str) -> dict | None:

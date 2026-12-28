@@ -8,7 +8,7 @@ des Betriebssystems. Umziehen in beide Richtungen passiert von selbst und erst, 
 Jeder Eintrag kann an Webseiten gebunden werden („domains“) – dann wird er nirgendwo sonst eingesetzt.
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import Eingabefehler, swallowed
 
 import json
 import re
@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet
 
 from . import ablage, schluesselbund
 from .config import DATA, settings
+from .i18n import t as _t
 
 FILE = DATA / "vault.json"
 KEYFILE = DATA / "vault.key"
@@ -132,7 +133,7 @@ def host_allowed(name: str, host: str) -> bool:
 def put(name: str, value: str, kind: str = "passwort", note: str = "", domains=None) -> dict:
     name = re.sub(r"[{}]", "", (name or "").strip())[:80]
     if not name or not value:
-        raise ValueError("Name und Wert sind nötig.")
+        raise Eingabefehler(_t("Name und Wert sind nötig."))
     enc = _fernet().encrypt(value.encode()).decode()
     with ablage.lock(FILE):
         items = _load()

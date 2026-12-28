@@ -318,16 +318,19 @@ async def t_ext_create(a, ctx):
 # ------------------------------------------------------------------ Eigener Browser
 @tool("browser", "browser",
       "Flexanos EIGENER Browser (echtes Chrome, eigenes Profil) – für Seiten mit Klicks, Formularen, Logins, JavaScript. "
-      "Ablauf: open (url) → du bekommst nummerierte Bedienelemente [N] → click (ref=N) / type (ref=N, text, enter) / select / press (key) / "
-      "scroll (direction) / back / text (ganzer Seitentext) / find (text) / look (Bildschirmfoto + Beschreibung) / screenshot / tabs / tab (ref) / close_tab / wait / close. "
-      "Für reines Lesen ist web_fetch schneller. Der Nutzer sieht alles live im Dashboard und kann eingreifen.",
-      {"action": S("Aktion", enum=["open", "snapshot", "click", "type", "select", "press", "scroll", "back", "forward", "reload", "text", "find",
-                                   "look", "screenshot", "tabs", "tab", "close_tab", "wait", "close"]),
-       "url": S("Adresse (bei open)"), "ref": S("Nummer des Elements [N] (bei click/type/select) oder Tab-Nummer", t="integer"),
-       "text": S("Text zum Tippen / Suchbegriff bei find / Frage bei look / Option bei select"),
-       "enter": S("Nach dem Tippen Enter drücken", t="boolean"), "key": S("Taste bei press, z. B. Enter, Escape, Tab, PageDown"),
-       "direction": S("up oder down (bei scroll)"), "new_tab": S("Im neuen Tab öffnen", t="boolean"),
-       "full_page": S("Ganze Seite fotografieren", t="boolean")}, ["action"])
+      "Ablauf: open (url) → du bekommst nummerierte Bedienelemente [N] und den Text → click (ref) / fill (mehrere Felder auf einmal: fields) / type (ref, text, enter) / select (ref, text) / "
+      "press (key) / scroll (direction) / hover (ref) / back / find (text: sucht auf der ganzen Seite) / text (ganzer Text) / look (ansehen lassen) / screenshot und pdf (dem Nutzer zeigen) / "
+      "upload (ref, path) / wait (seconds oder text) / tabs / tab (ref) / close_tab / close. Cookie-Hinweise lehnt er selbst ab. "
+      "Für reines Lesen ist web_fetch schneller. Der Nutzer sieht alles live und kann eingreifen.",
+      {"action": S("Aktion", enum=["open", "snapshot", "click", "fill", "type", "select", "press", "scroll", "hover", "back", "forward", "reload", "find", "text",
+                                   "look", "screenshot", "pdf", "upload", "wait", "tabs", "tab", "close_tab", "close"]),
+       "url": S("Adresse (bei open)"), "ref": S("Nummer des Elements [N] oder Tab-Nummer", t="integer"),
+       "text": S("Text zum Tippen / Suchbegriff bei find / Frage bei look / Option bei select / worauf wait wartet"),
+       "fields": {"type": "object", "description": "Bei fill: {\"Nummer\": \"Inhalt\"}, Kästchen mit true/false", "additionalProperties": {"type": ["string", "boolean", "number"]}},
+       "enter": S("Danach Enter drücken (type, fill)", t="boolean"), "key": S("Taste bei press, z. B. Enter, Escape, Tab, Control+A"),
+       "direction": S("up, down, top oder bottom (bei scroll)"), "path": S("Datei (bei upload)"), "seconds": S("Sekunden (bei wait)", t="number"),
+       "ok": S("Bei click: die Rückfrage der Seite („Wirklich löschen?“) mit OK beantworten", t="boolean"),
+       "new_tab": S("Im neuen Tab öffnen", t="boolean"), "full_page": S("Ganze Seite fotografieren", t="boolean")}, ["action"])
 async def t_browser(a, ctx):
     from . import browser
     try:
@@ -357,10 +360,15 @@ async def t_show(a, ctx):
 @tool("open_with", "apps",
       "Arbeitet mit allen installierten Programmen: open (Datei/Link mit Standard- oder bestimmtem Programm öffnen, z. B. app='GIMP'), "
       "which (welche Programme können diese Datei öffnen?), start (Programm starten), list (installierte Programme, app=Suchwort).",
-      {"action": S("Aktion", enum=["open", "which", "start", "list"]), "path": S("Datei oder Link"), "app": S("Programmname (optional)")})
+      {"action": S("Aktion", enum=["open", "which", "start", "list"]), "path": S("Datei oder Link"), "app": S("Programmname (optional)")},
+      approval=lambda a: _apps().heikel(a))
 async def t_open_with(a, ctx):
+    return await _apps().tool(a)
+
+
+def _apps():
     from . import apps
-    return await apps.tool(a)
+    return apps
 
 
 # ------------------------------------------------------------------ Rückfrage

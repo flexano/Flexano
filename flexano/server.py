@@ -75,7 +75,7 @@ async def lifespan(app):
         swallowed()
     for t in tasks:
         t.cancel()
-    await mcp.stop_all()
+    await asyncio.gather(mcp.stop_all(), browser_mod.close(), return_exceptions=True)
 
 
 app = FastAPI(title="Flexano", lifespan=lifespan)
@@ -121,9 +121,9 @@ def _session_ok(tok: str | None) -> bool:
     return hashlib.sha256(tok.encode()).hexdigest() in _load_sessions()
 
 
-def _login_cookie(r, request: Request):
-    r.set_cookie("flexano_auth", _new_session(request), httponly=True, samesite="strict",
-                 max_age=SESSION_DAYS * 86400, secure=request.url.scheme == "https")
+def _login_cookie(r, request: Request, *how):
+    r.set_cookie("flexano_auth", _new_session(request, *how), httponly=True, samesite="strict",
+                 max_age=SESSION_DAYS * 86400, secure=request.url.scheme == "https" or _via_tunnel(request))
 
 
 def _logged_in(request: Request) -> bool:
@@ -923,20 +923,14 @@ async def _apps_add(conf: dict, secrets: dict, access: str) -> dict:
 
 @app.post("/api/apps/featured")
 async def apps_featured(body: dict):
-    try:
-        conf, secrets = appkatalog._featured_conf(str(body.get("id")), body.get("values") or {})
-    except ValueError as e:
-        raise HTTPException(400, _t(str(e)))
+    conf, secrets = appkatalog._featured_conf(str(body.get("id")), body.get("values") or {})
     feat = next((f for f in appkatalog.FEATURED if f["id"] == body.get("id")), {})
     return await _apps_add(conf, secrets, body.get("access") or feat.get("access") or "nachfragen")
 
 
 @app.post("/api/apps/katalog")
 async def apps_from_katalog(body: dict):
-    try:
-        conf, secrets = appkatalog.registry_conf(body.get("entry") or {}, body.get("option") or {}, body.get("values") or {})
-    except ValueError as e:
-        raise HTTPException(400, _t(str(e)))
+    conf, secrets = appkatalog.registry_conf(body.get("entry") or {}, body.get("option") or {}, body.get("values") or {})
     return await _apps_add(conf, secrets, body.get("access") or "nachfragen")
 
 
@@ -971,7 +965,7 @@ async def apps_custom(body: dict):
 @app.post("/api/apps/uv")
 async def apps_install_uv():
     try:
-        return {"text": _t(await appkatalog.install_uv())}
+        return {"text": await appkatalog.install_uv()}
     except Exception as e:
         raise HTTPException(500, _t("uv konnte nicht installiert werden: {e}", e=str(e)[:300]))
 
@@ -987,7 +981,7 @@ async def apps_login(name: str, request: Request):
     try:
         url = await mcp_oauth.start(name, mcp._fill(conf["url"], name), base)
     except Exception as e:
-        raise HTTPException(400, _t(str(e)))
+        raise HTTPException(400, str(e))
     return {"url": url}
 
 
@@ -1003,7 +997,7 @@ async def apps_login_callback(state: str = "", code: str = "", error: str = "", 
     try:
         name = await mcp_oauth.finish(state, code)
     except Exception as e:
-        return HTMLResponse(page.format(h="⚠️ " + _t("Anmeldung fehlgeschlagen"), p=_html.escape(_t(str(e)))), 400)
+        return HTMLResponse(page.format(h="⚠️ " + _t("Anmeldung fehlgeschlagen"), p=_html.escape(str(e))), 400)
     servers = list(settings.get("mcp.servers", []) or [])
     for s in servers:
         if s.get("name") == name:
@@ -1061,7 +1055,7 @@ async def apps_ha_notify():
 @app.post("/api/apps/node")
 async def apps_install_node():
     try:
-        return {"text": _t(await appkatalog.install_node())}
+        return {"text": await appkatalog.install_node()}
     except Exception as e:
         raise HTTPException(500, _t("Node.js konnte nicht geladen werden: {e}", e=str(e)[:300]))
 
@@ -1738,9 +1732,7 @@ async def show_sibling(i: str, sub: str):
 # ------------------------------------------------------------------ Programme
 @app.get("/api/programme")
 async def programme_list(q: str = ""):
-    q = q.lower()
-    return [{"id": a["id"], "name": a["name"], "generic": a["generic"]} for a in apps_mod.list_apps()
-            if not q or q in a["name"].lower() or q in a["generic"].lower()]
+    return await asyncio.to_thread(apps_mod.uebersicht, q)
 
 
 @app.get("/api/apps/for/{i}")
@@ -1748,7 +1740,7 @@ async def apps_for(i: str):
     it = _show_item(i)
     if not it.get("path"):
         return {"mime": "", "apps": []}
-    return apps_mod.apps_for(it["path"])
+    return await asyncio.to_thread(apps_mod.passende, it["path"])
 
 
 @app.post("/api/apps/open")
@@ -1759,8 +1751,10 @@ async def apps_open(body: dict):
         path = it.get("path") or it.get("url") or ""
     app_ = None
     if body.get("app"):
-        app_ = next((a for a in apps_mod.list_apps() if a["id"] == body["app"]), None) or apps_mod.find_app(body["app"])
-    return {"msg": await apps_mod.launch(app_, [path] if path else [])}
+        app_ = next(iter(await asyncio.to_thread(apps_mod.finden, str(body["app"]), path)), None)
+        if not app_:
+            raise HTTPException(404, _t("Dieses Programm gibt es nicht."))
+    return {"msg": await apps_mod.starten(app_, [path] if path else [])}
 
 
 # ------------------------------------------------------------------ Rückfragen

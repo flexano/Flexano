@@ -1,209 +1,190 @@
-"""Mit jedem installierten Programm arbeiten: Programme finden, Dateien damit öffnen, Programme starten."""
+"""Mit jedem installierten Programm arbeiten: Programme finden, starten, Dateien damit öffnen.
+
+Welche Programme es gibt, sagt live_apps – dieselbe Liste wie bei der Live-Steuerung. Es gelten auch dieselben Regeln:
+Terminals und Systemverwaltung starten nur mit Erlaubnis, und passen mehrere Programme, wird nachgefragt.
+Eine Datei, die selbst ein Programm oder Skript ist, wird ebenfalls nur mit Erlaubnis geöffnet: Öffnen hieße da Ausführen.
+"""
 from __future__ import annotations
-from .fehler import swallowed
 
 import asyncio
-import configparser
 import mimetypes
 import os
-import shlex
+import re
 import shutil
 import subprocess
-import sys
-import time
 from pathlib import Path
 
-DIRS = [Path("/usr/share/applications"), Path("/usr/local/share/applications"), Path.home() / ".local/share/applications",
-        Path("/var/lib/flatpak/exports/share/applications"), Path.home() / ".local/share/flatpak/exports/share/applications",
-        Path("/var/lib/snapd/desktop/applications")]
-_CACHE = {"ts": 0.0, "apps": []}
+from . import live_apps, osapi
+from .i18n import t as _t
+from .live_apps import App
+
+AUSFUEHRBAR = {".exe", ".msi", ".msix", ".bat", ".cmd", ".com", ".scr", ".pif", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".reg", ".lnk", ".cpl", ".url",
+               ".jar", ".desktop", ".appimage", ".sh", ".bash", ".zsh", ".fish", ".run", ".bin", ".deb", ".rpm", ".flatpakref", ".flatpak", ".snap",
+               ".command", ".app", ".pkg", ".dmg", ".scpt", ".workflow", ".py", ".pyw", ".pl", ".rb"}
+_NUR_TEXT = {".sh", ".bash", ".zsh", ".fish", ".js", ".py", ".pyw", ".pl", ".rb"}  # hier öffnet unter Linux und macOS ein Editor – dort harmlos
 
 
-def list_apps(refresh: bool = False) -> list[dict]:
-    if not refresh and _CACHE["apps"] and time.time() - _CACHE["ts"] < 300:
-        return _CACHE["apps"]
-    seen, out = set(), []
-    if sys.platform in ("win32", "darwin"):
-        out = _list_other()
-        _CACHE.update(ts=time.time(), apps=out)
-        return out
-    for d in DIRS:
-        if not d.is_dir():
-            continue
-        for f in sorted(d.glob("*.desktop")):
-            if f.name in seen:
-                continue
-            cp = configparser.RawConfigParser(strict=False, interpolation=None)
-            try:
-                cp.read(f, encoding="utf-8")
-                e = cp["Desktop Entry"]
-            except Exception:
-                continue
-            if e.get("Type", "Application") != "Application" or e.get("NoDisplay", "").lower() == "true" or e.get("Hidden", "").lower() == "true":
-                continue
-            seen.add(f.name)
-            out.append({"id": f.name, "file": str(f), "name": e.get("Name[de]") or e.get("Name") or f.stem,
-                        "generic": e.get("GenericName[de]") or e.get("GenericName") or "", "exec": e.get("Exec", ""),
-                        "mimes": [m for m in e.get("MimeType", "").split(";") if m], "categories": e.get("Categories", ""),
-                        "icon": e.get("Icon", ""), "terminal": e.get("Terminal", "").lower() == "true"})
-    out.sort(key=lambda a: a["name"].lower())
-    _CACHE.update(ts=time.time(), apps=out)
-    return out
+def liste(neu: bool = False) -> list[App]:
+    return _mac() if osapi.IS_MAC else live_apps.apps(neu)
 
 
-def _list_other() -> list[dict]:
-    """Windows: Startmenü-Verknüpfungen · macOS: Programme-Ordner."""
-    out, seen = [], set()
-    if sys.platform == "win32":
-        roots = [Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
-                 Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs"]
-        files = [f for r in roots if r.is_dir() for f in r.rglob("*.lnk")]
-        skip = ("uninstall", "deinstall", "readme", "hilfe", "help", "website")
-    else:
-        roots = [Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications", Path("/Applications/Utilities")]
-        files = [f for r in roots if r.is_dir() for f in r.glob("*.app")]
-        skip = ()
-    for f in files:
-        name = f.stem
-        if name.lower() in seen or any(s in name.lower() for s in skip):
-            continue
-        seen.add(name.lower())
-        out.append({"id": name, "file": str(f), "name": name, "generic": "", "exec": "", "mimes": [], "categories": "", "icon": "", "terminal": False})
-    out.sort(key=lambda a: a["name"].lower())
-    return out
+def _mac() -> list[App]:
+    orte = [Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications", Path("/Applications/Utilities"), Path("/System/Applications/Utilities")]
+    da = {f.stem: f for o in orte if o.is_dir() for f in sorted(o.glob("*.app"))}
+    return [App(n, n, [n], [], str(f), bool(live_apps.RISKY_NAME.search(n))) for n, f in sorted(da.items(), key=lambda x: x[0].lower())]
 
 
-def mime_of(path: str) -> str:
-    if shutil.which("xdg-mime") and Path(path).exists():
-        try:
-            return subprocess.run(["xdg-mime", "query", "filetype", path], capture_output=True, text=True, timeout=5).stdout.strip()
-        except Exception:
-            swallowed()
-    return mimetypes.guess_type(path)[0] or "application/octet-stream"
+def uebersicht(suche: str = "") -> list[dict]:
+    """Für das Dashboard: alle Programme, nach Namen sortiert."""
+    s = live_apps.norm(suche)
+    return [{"id": a.id, "name": a.name, "generic": a.generic[0] if a.generic else ""} for a in sorted(liste(), key=lambda a: a.name.lower())
+            if not s or any(s in live_apps.norm(x) for x in (*a.names, *a.generic))]
 
 
-def default_app(mime: str) -> str:
-    if not shutil.which("xdg-mime"):
-        return ""
+def _gio(*cmd: str) -> str:
     try:
-        return subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True, timeout=5).stdout.strip()
-    except Exception:
+        return subprocess.run(["gio", *cmd], capture_output=True, text=True, errors="replace", timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
         return ""
 
 
-def apps_for(path: str) -> dict:
-    mime = mime_of(path)
-    top = mime.split("/")[0] + "/*"
-    dflt = default_app(mime)
-    if not dflt and (mime.startswith("text/") or mime in ("application/json", "application/xml")):
-        dflt = default_app("text/plain")
-    alts = {mime, top} | ({"text/plain"} if mime.startswith("text/") or mime in ("application/json", "application/xml", "application/x-shellscript") else set())
-    apps = [a for a in list_apps() if alts & set(a["mimes"])]
-    apps.sort(key=lambda a: (a["id"] != dflt, a["terminal"], a["name"].lower()))
-    return {"mime": mime, "default": dflt, "apps": [{"id": a["id"], "name": a["name"], "default": a["id"] == dflt} for a in apps]}
+def dateiart(pfad: str) -> str:
+    m = re.search(r"content-type: (\S+)", _gio("info", "-a", "standard::content-type", pfad)) if osapi.IS_LINUX else None
+    return m.group(1) if m else mimetypes.guess_type(pfad)[0] or "application/octet-stream"
 
 
-def find_app(name: str, path: str = "") -> dict | None:
-    """Programm per Name finden. Fenster-Programme vor Terminal-Programmen; bei Oberbegriffen
-    („Texteditor“, „Bildbetrachter“) lieber ein passendes Programm für die Datei."""
-    n = (name or "").lower().strip()
-    if not n:
-        return None
-    apps = list_apps()
-    tests = [(lambda a: a["id"].lower() in (n, n + ".desktop"), True), (lambda a: a["name"].lower() == n, True),
-             (lambda a: n in a["name"].lower() or n in a["id"].lower(), True), (lambda a: n in a["generic"].lower(), False),
-             (lambda a: n in a["exec"].lower().split(" ")[0], True)]
-    for test, exact in tests:
-        hit = sorted([a for a in apps if test(a)], key=lambda a: a["terminal"])
-        if not hit:
-            continue
-        if not exact and path:  # Oberbegriff: passendes Fenster-Programm für diese Datei bevorzugen
-            fit = [a for a in apps_for(path)["apps"]]
-            ids = {a["id"] for a in hit}
-            gui = [x for x in fit if not next((a for a in apps if a["id"] == x["id"]), {}).get("terminal")]
-            pick = next((x for x in gui if x["id"] in ids), None) or (gui[0] if gui and hit[0]["terminal"] else None)
-            if pick:
-                return next(a for a in apps if a["id"] == pick["id"])
-        return hit[0]
+def passende(pfad: str) -> dict:
+    """Welche Programme können diese Datei öffnen? Das Standard-Programm zuerst."""
+    art = dateiart(pfad)
+    if not osapi.IS_LINUX:
+        return {"mime": art, "default": "", "apps": []}
+    text = _gio("mime", art)
+    standard = re.search(r"^Default application.*: (\S+\.desktop)$", text, re.M)
+    ids = list(dict.fromkeys([*([standard.group(1)] if standard else []), *re.findall(r"^\s+(\S+\.desktop)$", text, re.M)]))
+    da = {a.id: a for a in liste()}
+    return {"mime": art, "default": ids[0] if standard else "",
+            "apps": [{"id": i, "name": da[i].name, "default": bool(standard) and i == ids[0]} for i in ids if i in da]}
+
+
+def finden(name: str, pfad: str = "") -> list[App]:
+    """Programme mit diesem Namen. Für eine bestimmte Datei zählen zuerst die, die sie auch öffnen können."""
+    genau = [a for a in liste() if a.id in (name, name + ".desktop")]
+    treffer = genau or live_apps.find(name, liste())
+    if len(treffer) > 1 and pfad:
+        reihe = [x["id"] for x in passende(pfad)["apps"]]
+        treffer = sorted((a for a in treffer if a.id in reihe), key=lambda a: reihe.index(a.id))[:1] or treffer
+    return treffer
+
+
+def ist_programm(pfad: str) -> bool:
+    """Würde „Öffnen“ diese Datei ausführen?"""
+    p = Path(pfad)
+    endung = p.suffix.lower()
+    if endung in AUSFUEHRBAR:
+        return osapi.IS_WIN or endung not in _NUR_TEXT
+    try:
+        with p.open("rb") as f:
+            anfang = f.read(4)
+    except OSError:
+        return False
+    return anfang.startswith((b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"))
+
+
+def heikel(a: dict) -> str | None:
+    """Braucht dieser Aufruf die Erlaubnis des Nutzers? → Grund"""
+    aktion, pfad, name = _was(a)
+    if aktion == "open" and pfad and not _netz(pfad) and ist_programm(_voll(pfad)):
+        return _t("„{datei}“ öffnen. Das ist ein Programm oder Skript – beim Öffnen wird es ausgeführt.", datei=_voll(pfad))
+    if aktion in ("start", "open") and name and (r := next((x for x in finden(name, _voll(pfad) if pfad and not _netz(pfad) else "") if x.risky), None)):
+        return _t("„{name}“ starten (Terminal, Einstellungen oder Systemverwaltung)", name=r.name)
     return None
 
 
-def _exec_cmd(app: dict, files: list[str]) -> list[str]:
-    parts = shlex.split(app["exec"])
-    out, used = [], False
-    for p in parts:
-        if p in ("%f", "%u"):
-            out += files[:1]
-            used = True
-        elif p in ("%F", "%U"):
-            out += files
-            used = True
-        elif p.startswith("%"):
-            continue
-        else:
-            out.append(p)
-    if files and not used:
-        out += files
-    return out
+def _was(a: dict) -> tuple[str, str, str]:
+    pfad, name = str(a.get("path") or "").strip(), str(a.get("app") or "").strip()
+    return str(a.get("action") or ("open" if pfad else "start" if name else "list")).strip().lower(), pfad, name
 
 
-async def launch(app: dict | None, files: list[str]) -> str:
-    env = dict(os.environ)
-    if sys.platform in ("win32", "darwin"):
-        from . import osapi
-        if app is None and not files:
-            return "Weder Programm noch Datei angegeben."
-        if app is None:
-            await asyncio.to_thread(osapi.open_path, files[0])
-        elif sys.platform == "darwin":
-            await asyncio.create_subprocess_exec("open", "-a", app["file"], *files)
-        elif files:
-            await asyncio.create_subprocess_exec("cmd", "/c", "start", "", app["file"], *files, **osapi.hidden())
+def _netz(pfad: str) -> bool:
+    return bool(re.match(r"^(?:https?://|mailto:|tel:)", pfad, re.I))
+
+
+def _voll(pfad: str) -> str:
+    from .tools import _path
+    return str(_path(pfad))
+
+
+async def starten(app: App | None, dateien: list[str]) -> str:
+    """Programm starten oder Dateien damit öffnen (app=None: mit dem Standard-Programm)."""
+    if app is None and not dateien:
+        return "Weder Programm noch Datei angegeben."
+    womit = app.name if app else _t("dem Standard-Programm")
+    try:
+        if osapi.IS_WIN:
+            await asyncio.to_thread(_windows, app, dateien)
         else:
-            await asyncio.to_thread(os.startfile, app["file"])
-        return f"Geöffnet mit {app['name'] if app else 'dem Standard-Programm'}" + (f": {', '.join(files)}" if files else "")
+            if osapi.IS_LINUX and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                return "Das geht hier nicht: Flexano läuft gerade ohne Bildschirm."
+            if osapi.IS_MAC:
+                cmd = ["open", *(["-a", app.file] if app else []), *dateien]
+            elif app is None:
+                cmd = ["xdg-open", dateien[0]]
+            else:
+                cmd = ["gio", "launch", app.file, *dateien] if shutil.which("gio") else ["gtk-launch", app.id, *dateien]
+            p = await asyncio.create_subprocess_exec(*cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                                                     start_new_session=True, cwd=str(Path.home()))
+            try:
+                if code := await asyncio.wait_for(asyncio.shield(p.wait()), 3):
+                    return f"Das hat nicht geklappt: {womit} ließ sich nicht starten (Fehlercode {code})."
+            except asyncio.TimeoutError:
+                pass  # manche Programme halten den Starter offen
+    except (OSError, ValueError) as e:
+        return f"Das hat nicht geklappt: {e}"
+    return f"Geöffnet mit {womit}" + (f": {', '.join(dateien)}" if dateien else "")
+
+
+def _windows(app: App | None, dateien: list[str]):
     if app is None:
-        if not files:
-            return "Weder Programm noch Datei angegeben."
-        cmd = ["xdg-open", files[0]]
-    elif app.get("terminal"):
-        term = next((t for t in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm") if shutil.which(t)), None)
-        if not term:
-            return f"{app['name']} läuft nur im Terminal, aber kein Terminal-Programm gefunden."
-        cmd = [term, "--", *_exec_cmd(app, files)] if term == "gnome-terminal" else [term, "-e", " ".join(shlex.quote(x) for x in _exec_cmd(app, files))]
-    elif shutil.which("gio") and app.get("file"):
-        cmd = ["gio", "launch", app["file"], *files]
-    else:
-        cmd = _exec_cmd(app, files)
-    await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-                                         env=env, start_new_session=True)
-    return f"Geöffnet mit {app['name'] if app else 'dem Standard-Programm'}" + (f": {', '.join(files)}" if files else "")
+        return os.startfile(dateien[0])  # type: ignore[attr-defined]
+    if not dateien:
+        return live_apps.open(app)
+    # Eine Datei nimmt nur die Verknüpfung im Startmenü entgegen, nicht der Eintrag selbst
+    orte = [Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs", Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "Microsoft/Windows/Start Menu/Programs"]
+    link = next((f for o in orte if o.is_dir() for f in o.rglob("*.lnk") if f.stem.lower() == app.name.lower()), None)
+    if not link:
+        raise ValueError(f"„{app.name}“ nimmt so keine Datei entgegen – öffne sie mit dem Standard-Programm.")
+    subprocess.Popen(["cmd", "/c", "start", "", str(link), *dateien], **osapi.hidden())
 
 
 async def tool(a: dict) -> str:
-    from .tools import _path
-    action = a.get("action") or ("open" if a.get("path") else "list")
-    path = str(_path(a["path"])) if a.get("path") and not str(a["path"]).startswith(("http://", "https://")) else (a.get("path") or "")
-    if action == "list":
-        q = (a.get("app") or "").lower()
-        apps = [x for x in list_apps(True) if not q or q in x["name"].lower() or q in x["generic"].lower() or q in x["categories"].lower()]
-        return f"{len(apps)} Programme:\n" + "\n".join(f"- {x['name']}" + (f" ({x['generic']})" if x["generic"] else "") for x in apps[:200])
-    if action == "which":
-        if not path:
+    """Für das Werkzeug open_with."""
+    aktion, pfad, name = _was(a)
+    if aktion == "list":
+        da = await asyncio.to_thread(uebersicht, name)
+        return f"{len(da)} Programme:\n" + "\n".join(f"- {x['name']}" + (f" ({x['generic']})" if x["generic"] else "") for x in da[:200])
+    if pfad and not _netz(pfad):
+        if re.match(r"^[a-z][a-z0-9+.-]+:(?!\\)", pfad, re.I) and not re.match(r"^[a-z]:[\\/]", pfad, re.I):
+            return "Solche Adressen öffne ich nicht – nur Dateien und Webseiten."
+        pfad = _voll(pfad)
+        if not Path(pfad).exists():
+            return f"Datei nicht gefunden: {pfad}"
+    if aktion == "which":
+        if not pfad or _netz(pfad):
             return "path fehlt."
-        r = apps_for(path)
+        r = await asyncio.to_thread(passende, pfad)
         return f"Dateityp: {r['mime']}\nPassende Programme:\n" + ("\n".join(f"- {x['name']}{' (Standard)' if x['default'] else ''}" for x in r["apps"]) or "keine gefunden")
-    if action == "start":
-        app = find_app(a.get("app", ""))
-        if not app:
-            return f"Programm „{a.get('app')}“ nicht gefunden. Mit action=list nachsehen."
-        return await launch(app, [])
-    # open
-    if not path:
-        return "path fehlt."
-    if not path.startswith(("http://", "https://")) and not Path(path).exists():
-        return f"Datei nicht gefunden: {path}"
-    app = find_app(a.get("app", ""), path) if a.get("app") else None
-    if a.get("app") and not app:
-        return f"Programm „{a.get('app')}“ nicht gefunden. Passende: " + ", ".join(x["name"] for x in apps_for(path)["apps"][:10])
-    return await launch(app, [path])
+    if aktion not in ("open", "start"):
+        return f"Die Aktion „{aktion}“ gibt es nicht. Möglich: open, which, start, list."
+    if not pfad and not name:
+        return "path oder app fehlt."
+    app = None
+    if name:
+        treffer = await asyncio.to_thread(finden, name, "" if not pfad or _netz(pfad) else pfad)
+        if not treffer:
+            nah = [x["name"] for x in (await asyncio.to_thread(passende, pfad))["apps"][:10]] if pfad and not _netz(pfad) else []
+            return f"Das Programm „{name}“ ist nicht installiert." + (f" Diese Datei öffnen können: {', '.join(nah)}." if nah else " Mit action=list siehst du alle.")
+        if len(treffer) > 1:
+            return f"Da passen mehrere Programme: {', '.join(x.name for x in treffer[:8])}. Frag den Nutzer, welches er meint."
+        app = treffer[0]
+    return await starten(app, [pfad] if pfad else [])
+

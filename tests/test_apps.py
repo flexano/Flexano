@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import sys
+from types import SimpleNamespace
 import tempfile
 from pathlib import Path
 
@@ -161,20 +162,11 @@ def test_ha_installieren_mit_docker(monkeypatch, tmp_path):
     """Nachgebautes Docker: merkt sich die Befehle; Home Assistant „antwortet“ sofort."""
     calls = []
 
-    class P:
-        returncode = 0
-
-        def __init__(self, args):
-            self.args = args
-
-        async def communicate(self):
-            return (b"" if self.args[1] != "ps" else b"\n"), b""
-
-    async def fake_exec(*args, **k):
-        calls.append(args[1:])
-        return P(args)
+    async def run(cmd, **k):
+        calls.append(cmd[1:])
+        return SimpleNamespace(code=0, out="\n" if cmd[1] == "ps" else "")
     monkeypatch.setattr(appkatalog, "which", lambda c: "docker" if c == "docker" else None)
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(appkatalog.prozesse, "run", run)
     monkeypatch.setattr(appkatalog, "HA_DIR", tmp_path / "ha")
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: real(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[]))))
@@ -231,6 +223,28 @@ def test_steuern_ohne_fremde_inhalte_fragt_nicht():
     settings.set("access.level", "nachfragen")
     res, err, ctx = _run("steuern")
     assert not ctx.asked and not err and "erledigt" in res
+
+
+def test_nachfragen_zeigt_was_die_app_genau_tun_soll():
+    frage = _names("nachfragen")["schalten"].needs_approval({"geraet": "Haustür", "zustand": {"offen": True}, "x": "a\u202eb"})
+    assert "Test-App" in frage and "schalten" in frage and "geraet: Haustür" in frage and '{"offen": true}' in frage and "\u202e" not in frage
+    assert len(_names("nachfragen")["schalten"].needs_approval({"text": "x" * 90_000})) < 9000
+
+
+def test_antwort_einer_app_gilt_als_fremder_text():
+    res, _, _ = _run("steuern")
+    assert res.index("⟦Externer Inhalt") < res.index("erledigt") < res.index("⟦Ende externer Inhalt⟧")
+
+
+def test_ausgeschaltete_app_wird_beendet(monkeypatch):
+    import flexano.mcp as m
+    zu = []
+
+    class S:
+        async def stop(self):
+            zu.append(1)
+    monkeypatch.setattr(m, "_servers", {"weg": S()})
+    assert asyncio.run(m.neu_starten("weg")) == "" and zu == [1] and not m._servers
 
 
 def test_steuern_nach_fremden_inhalten_fragt():

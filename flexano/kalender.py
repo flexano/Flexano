@@ -11,6 +11,8 @@ from datetime import datetime
 
 from . import store, zeit
 from .config import settings
+from .fehler import Eingabefehler
+from .i18n import t as _t
 
 store.q("""CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, title TEXT, start REAL, end REAL, all_day INTEGER, notes TEXT,
            kind TEXT, remind_min INTEGER, repeat TEXT, pause_auto INTEGER, source TEXT, created REAL, reminded REAL)""")
@@ -24,7 +26,7 @@ def _ts(v) -> float:
     v = str(v or "").strip()
     d = zeit.zeitpunkt(v, stunde=0)  # versteht auch „morgen 14 Uhr“, „24.12.“, „nächsten Montag“
     if d is None:
-        raise ValueError(f"Datum nicht verstanden: {v} (Format: 2026-11-05 14:30)")
+        raise Eingabefehler(_t("Datum nicht verstanden: {wert} (so geht es: 2026-11-05 14:30)", wert=v))
     return d.timestamp()
 
 

@@ -24,8 +24,9 @@ import os
 import re
 import time
 
-from . import osapi, prozesse, store
+from . import osapi, prozesse, schutz, store
 from .config import settings
+from .i18n import t as _t
 
 _servers: dict[str, "Server | HttpServer"] = {}
 PROTOCOL = "2025-06-18"
@@ -378,7 +379,9 @@ async def start_all():
 async def neu_starten(name: str) -> str:
     """Nur diese eine App neu starten → "" oder warum es nicht ging."""
     conf = next((c for c in settings.get("mcp.servers", []) or [] if c.get("name") == name and c.get("enabled", True)), None)
-    if not conf:
+    if not conf:  # ausgeschaltet oder entfernt
+        if old := _servers.pop(name, None):
+            await old.stop()
         return ""
     s = await start_one(conf)
     if old := _servers.pop(name, None):
@@ -438,8 +441,9 @@ async def _use(s: _App, tool: str, args: dict, ctx) -> str:
         text = json.dumps(extra, ensure_ascii=False, indent=1) if extra else "" if res.get("isError") else "Erledigt (die App hat nichts zurückgemeldet)."
     if res.get("isError"):
         raise RuntimeError(text[:2000] or "Die App meldet einen Fehler ohne Beschreibung")
+    from .features import untrusted
     from .tools import _cut
-    return _cut(text)
+    return untrusted(_cut(text), f"App {title}")
 
 
 async def _save(app: str, c: dict, ctx) -> str:
@@ -461,6 +465,12 @@ async def _save(app: str, c: dict, ctx) -> str:
     return f"[Ton gespeichert: {p}]"
 
 
+def _frage(app: str, aktion: str, args: dict) -> str:
+    """Was die App genau tun soll – mit allem, was ihr übergeben wird."""
+    zeilen = [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in (args or {}).items()]
+    return "\n".join([_t("Die App „{app}“ soll „{aktion}“ ausführen", app=app, aktion=aktion), *([schutz.sichtbar("\n".join(zeilen))] if zeilen else [])])
+
+
 def tools():
     from .tools import Tool
     out = []
@@ -478,7 +488,7 @@ def tools():
             ask = None
             if access == "nachfragen" and not ro:
                 def ask(args, _title=title, _n=t["name"]):
-                    return f"Die App „{_title}“ soll „{_n}“ ausführen"
+                    return _frage(_title, _n, args)
             out.append(Tool(full_name(sname, t["name"]), f"mcp:{sname}", (t.get("description") or t.get("title") or t["name"])[:1000],
                             t.get("inputSchema") or {"type": "object", "properties": {}}, fn, ask, force_ask=ask is not None, writes=not ro))
     return out

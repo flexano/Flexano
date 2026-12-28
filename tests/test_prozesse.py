@@ -17,7 +17,10 @@ pytestmark = [pytest.mark.skipif(sys.platform == "win32", reason="Shell-Beispiel
 def weg(pid: int) -> bool:
     import psutil
     for _ in range(40):
-        if not psutil.pid_exists(pid) or psutil.Process(pid).status() == "zombie":
+        try:
+            if psutil.Process(pid).status() == "zombie":
+                return True
+        except psutil.NoSuchProcess:
             return True
         time.sleep(0.05)
     return False

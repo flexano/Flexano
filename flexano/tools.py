@@ -753,7 +753,7 @@ def _wert(v, schema: dict):
 def angaben(args: dict, schema: dict) -> dict:
     """Alle Angaben eines Aufrufs zurechtrücken. Heißt eine nötige Angabe nur anders (q statt query), wird sie erkannt."""
     props = schema.get("properties") or {}
-    out = {k: _wert(v, props[k]) if isinstance(props.get(k), dict) else v for k, v in args.items()}
+    out = {k: _wert(v, props[k]) if isinstance(props.get(k), dict) else v for k, v in args.items() if not k.startswith("_")}  # „_…“ setzt nur Flexano selbst
     fehlt = [k for k in schema.get("required") or [] if out.get(k) is None]
     fremd = [k for k in out if k not in props]
     if len(fehlt) == 1 and len(fremd) == 1:
@@ -805,6 +805,8 @@ def immer_schluessel(name: str, args: dict) -> str:
     if name == "http_request":
         host = _target_host(name, args)
         return f"{name}:{host}" if host else name
+    if name == "browser" and args.get("seite"):  # nur auf dieser einen Webseite
+        return f"browser:{args['seite']}"
     return name
 
 
@@ -885,7 +887,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         if miss:
             return (f"Im Tresor gibt es nicht: {', '.join(miss)}. Vorhanden: {', '.join(vault.names()) or 'nichts'}. "
                     "Bitte den Nutzer mit secret_request darum."), True
-        host = _target_host(name, args)
+        host = _target_host(name, args, ctx)
         bad = [p for p in used if not vault.host_allowed(p, host)]
         if bad:  # an Webseiten gebunden → nirgendwo anders (gilt immer, auch ohne Nachfragen)
             doms = ", ".join(sorted({d for p in bad for d in vault.domains_of(p)}))
@@ -904,7 +906,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
             ok_set += [f"{vault._norm(p)}|{name}|{host}" for p in need]
         args = vault.fill(args, [])
         if name == "browser":
-            args["_from_vault"] = True
+            args.update(_from_vault=True, _vault_host=host)
         vault.mark_used(used)
     ctx.stats["tool_calls"] += 1
     ctx.stats["tools"].append(name)
@@ -928,7 +930,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         return f"Fehler in {name}: {msg}", True
 
 
-def _target_host(name: str, args: dict) -> str:
+def _target_host(name: str, args: dict, ctx: Ctx | None = None) -> str:
     """Wohin gehen die Daten? (Adresse aus den Argumenten oder die gerade offene Browser-Seite)"""
     from urllib.parse import urlparse
     url = args.get("url") if isinstance(args.get("url"), str) else ""
@@ -938,7 +940,7 @@ def _target_host(name: str, args: dict) -> str:
     if not url.strip() and name == "browser":
         try:
             from . import browser
-            p = browser.page()
+            p = browser.seite_von(ctx)
             url = p.url if p else ""
         except Exception:
             url = ""

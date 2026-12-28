@@ -118,7 +118,10 @@ def test_stopp_beendet_auch_kinder(app):
         await s.stop()
         await asyncio.sleep(0.2)
         import psutil
-        assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == "zombie"
+        try:
+            assert psutil.Process(pid).status() == "zombie"
+        except psutil.NoSuchProcess:
+            pass  # so soll es sein
     asyncio.run(go())
 
 

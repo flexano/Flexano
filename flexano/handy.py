@@ -6,7 +6,7 @@ Die App tauscht den Code gegen ein eigenes Geräte-Token (wie eine Anmeldung, 90
 Am PC lässt sich jedes Gerät einzeln wieder abmelden. Ein neues Fernzugriff-Passwort meldet alle ab.
 """
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import Eingabefehler, swallowed
 
 import hashlib
 import hmac
@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from . import __version__, store
 from .config import DATA, settings
+from .i18n import t as _t
 
 PAIR_TTL = 600
 _PAIRS: dict[str, float] = {}  # Hash des Kopplungs-Codes → Ablaufzeit
@@ -166,9 +167,9 @@ def save_local_apk(filename: str, data: bytes) -> dict:
     name = os.path.basename(str(filename or ""))
     m = APK_RX.match(name)
     if not m:
-        raise ValueError("Der Dateiname muss so aussehen: Flexano-Android-1.0.1.apk")
+        raise Eingabefehler(_t("Der Dateiname muss so aussehen: Flexano-Android-1.0.1.apk"))
     if not data.startswith(b"PK") or len(data) < 10_000 or len(data) > MAX_APK:
-        raise ValueError("Das ist keine gültige Android-App (.apk).")
+        raise Eingabefehler(_t("Das ist keine gültige Android-App (.apk)."))
     LOCAL_DIR.mkdir(parents=True, exist_ok=True)
     (LOCAL_DIR / name).write_bytes(data)
     store.log(f"Handy-App {m.group(1)} am PC abgelegt")
