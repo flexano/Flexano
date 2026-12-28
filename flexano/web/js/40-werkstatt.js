@@ -131,9 +131,9 @@ async function loadToolList() {
   const ps = await api("GET", "/api/plugins");
   $("pluginList").innerHTML = ps.map((p) => `<div class="card ${p.approved ? "" : "hl"}"><div class="row between"><b>🔧 plugin_${esc(p.name)}</b><span>${p.error ? `<span class="badge bad">${esc(p.error)}</span>` : p.approved ? `<span class="badge ok">${t("aktiv")}</span>` : `<span class="badge warn">${t("von Flexano gebaut – wartet auf Freigabe")}</span>`}</span></div>
     <p class="muted small" style="margin:6px 0">${esc(p.description || "")}</p>
-    <div class="row" style="gap:4px"><button class="btn sm" onclick="editTool('${esc(p.file)}')">✏️ ${t("Code ansehen / bearbeiten")}</button>
-      ${p.approved ? "" : `<button class="btn sm pri" onclick="approvePlugin('${esc(p.file)}',true)">✓ ${t("Freigeben")}</button><button class="btn sm bad" onclick="approvePlugin('${esc(p.file)}',false)">✕ ${t("Ablehnen")}</button>`}
-      <button class="btn sm bad" onclick="delPlugin('${esc(p.file)}')">${t("Löschen")}</button></div></div>`).join("") || `<div class="card muted small">${t("Noch keine.")}</div>`;
+    <div class="row" style="gap:4px"><button class="btn sm" onclick="editTool(${js(p.file)})">✏️ ${t("Code ansehen / bearbeiten")}</button>
+      ${p.approved ? "" : `<button class="btn sm pri" onclick="approvePlugin(${js(p.file)},true)">✓ ${t("Freigeben")}</button><button class="btn sm bad" onclick="approvePlugin(${js(p.file)},false)">✕ ${t("Ablehnen")}</button>`}
+      <button class="btn sm bad" onclick="delPlugin(${js(p.file)})">${t("Löschen")}</button></div></div>`).join("") || `<div class="card muted small">${t("Noch keine.")}</div>`;
 }
 async function approvePlugin(f, ok) { await api("POST", "/api/plugins/approve", { file: f, ok }); toast(ok ? t("Freigegeben") : t("Abgelehnt")); loadToolList(); updateNav(); }
 async function delPlugin(f) { if (await fxConfirm(t("Werkzeug löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/plugins/" + encodeURIComponent(f)); loadToolList(); } }
@@ -370,7 +370,7 @@ const CH_DEF = {
     help: t("<a href='https://api.slack.com/apps' target='_blank'>Slack-App anlegen</a> → <b>Socket Mode</b> an (App-Token xapp-…) → Bot-Scopes <code>chat:write, im:history, app_mentions:read</code> → Events <code>message.im, app_mention</code> → installieren (Bot-Token xoxb-…).") },
   matrix: { label: "Matrix / Element", icon: "🟩", base: "channels.matrix", secrets: ["matrix_access_token"], fields: [["enabled", "bool", t("An")], ["homeserver", "text", t("Homeserver")]],
     help: t("Eigenes Bot-Konto anlegen (z. B. auf matrix.org), in Element unter Einstellungen → Hilfe → <b>Access-Token</b> kopieren. Den Bot in einen Raum einladen – er tritt automatisch bei.") },
-  email: { label: t("E-Mail"), icon: "✉️", base: "channels.email", secrets: ["email_password"], fields: [["enabled", "bool", t("An")], ["address", "text", t("E-Mail-Adresse von Flexano")], ["imap_host", "text", t("IMAP-Server")], ["imap_port", "number", t("IMAP-Port")], ["smtp_host", "text", t("SMTP-Server")], ["smtp_port", "number", t("SMTP-Port")], ["interval", "number", t("Abruf alle … Sekunden")]],
+  email: { label: t("E-Mail"), icon: "✉️", base: "channels.email", secrets: ["email_password"], fields: [["enabled", "bool", t("An")], ["address", "text", t("E-Mail-Adresse von Flexano")], ["imap_host", "text", t("IMAP-Server")], ["imap_port", "number", t("IMAP-Port")], ["smtp_host", "text", t("SMTP-Server")], ["smtp_port", "number", t("SMTP-Port")], ["interval", "number", t("Abruf alle … Sekunden")], ["require_auth", "bool", t("Nur Mails annehmen, deren Absender geprüft ist (empfohlen)")], ["tls_check", "bool", t("Zertifikat des Mailservers prüfen (empfohlen)")]],
     help: t("Am besten eine eigene Adresse für Flexano (z. B. Gmail mit <b>App-Passwort</b>: imap.gmail.com / smtp.gmail.com, Port 993/465). Flexano beantwortet nur Mails von freigegebenen Absendern.") },
   signal: { label: "Signal", icon: "🔵", base: "channels.signal", secrets: [], fields: [["enabled", "bool", t("An")], ["api_url", "text", t("Adresse signal-cli-rest-api")], ["number", "text", t("Bot-Telefonnummer (+49…)")]],
     help: t("Braucht <a href='https://github.com/bbernhard/signal-cli-rest-api' target='_blank'>signal-cli-rest-api</a> (Docker) mit einer eigenen Nummer für Flexano.") },
@@ -381,7 +381,7 @@ async function renderChannels() {
   $("notifyChs").innerHTML = Object.entries(CH_DEF).map(([k, d]) => `<label class="row small" style="margin-right:12px"><input type="checkbox" ${notif.has(k) ? "checked" : ""} onchange="toggleNotify('${k}',this.checked)"> ${d.icon} ${d.label}</label>`).join("") + `<button class="btn sm" onclick="testCh()">${t("Test an alle")}</button>`;
   const pend = [...(get("channels.pending") || []), ...(get("telegram.pending") || []).map((p) => ({ channel: "telegram", ...p }))];
   $("chPending").innerHTML = "<b>🔔 " + t("Möchten mit Flexano schreiben:") + "</b>" + pend.map((p) => `<div class="row" style="margin-top:8px">${CH_DEF[p.channel]?.icon || ""} <b>${esc(p.name || p.id)}</b> <span class="muted small">${esc(p.channel)} · ${esc(p.id)}</span>
-    <button class="btn sm pri" onclick="chPending('${p.channel}','${esc(p.id)}',true)">${t("Freigeben")}</button><button class="btn sm bad" onclick="chPending('${p.channel}','${esc(p.id)}',false)">${t("Ablehnen")}</button></div>`).join("");
+    <button class="btn sm pri" onclick="chPending(${js(p.channel)},${js(p.id)},true)">${t("Freigeben")}</button><button class="btn sm bad" onclick="chPending(${js(p.channel)},${js(p.id)},false)">${t("Ablehnen")}</button></div>`).join("");
   $("chPending").classList.toggle("hide", !pend.length);
   $("chList").innerHTML = Object.entries(CH_DEF).map(([k, d]) => {
     const s = st[k] || {}; const allowedPath = k === "telegram" ? "telegram.allowed_users" : `${d.base}.allowed`;

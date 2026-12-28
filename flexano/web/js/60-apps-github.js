@@ -184,17 +184,17 @@ let PLANDATA = null;
 async function loadProjekte() {
   const r = await api("GET", "/api/projekte");
   $("projList").innerHTML = (r.items || []).map((p) => `<div class="card">
-    ${p.preview ? `<img src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="window.open('${esc(p.link)}','_blank')">` : ""}
+    ${p.preview ? `<img src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="window.open(${js(p.link)},'_blank')">` : ""}
     <div class="row between"><b>${p.kind === "python" ? "🐍" : "🌐"} ${esc(p.title)}</b><span class="small muted">${fmtTime(p.updated)}</span></div>
     <p class="small muted">${esc((p.request || "").slice(0, 160))}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
       ${p.kind === "python" ? "" : `<a class="btn sm pri" href="${esc(p.link)}" target="_blank">▶ ${t("Öffnen")}</a>`}
-      <button class="btn sm" onclick="projChange('${esc(p.name)}')">✏️ ${t("Ändern")}</button>
-      <button class="btn sm" onclick="projAct('${esc(p.name)}','ordner')">📁 ${t("Ordner")}</button>
-      <button class="btn sm" onclick="projAct('${esc(p.name)}','zip')">📦 ZIP</button>
-      ${p.kind !== "python" && r.lan ? `<button class="btn sm" onclick="projLan('${esc(p.name)}')">📱 ${t("Handy-Link")}</button>` : ""}
-      ${p.versions ? `<button class="btn sm" onclick="projAct('${esc(p.name)}','zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
-      ${p.kind !== "python" ? `<button class="btn sm" onclick="projPublish('${esc(p.name)}')">🌍 ${t("Online stellen")}</button>` : ""}
+      <button class="btn sm" onclick="projChange(${js(p.name)})">✏️ ${t("Ändern")}</button>
+      <button class="btn sm" onclick="projAct(${js(p.name)},'ordner')">📁 ${t("Ordner")}</button>
+      <button class="btn sm" onclick="projAct(${js(p.name)},'zip')">📦 ZIP</button>
+      ${p.kind !== "python" && r.lan ? `<button class="btn sm" onclick="projLan(${js(p.name)})">📱 ${t("Handy-Link")}</button>` : ""}
+      ${p.versions ? `<button class="btn sm" onclick="projAct(${js(p.name)},'zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
+      ${p.kind !== "python" ? `<button class="btn sm" onclick="projPublish(${js(p.name)})">🌍 ${t("Online stellen")}</button>` : ""}
     </div>${Object.entries(p.online || {}).filter(([k, v]) => !k.endsWith("_site") && v).map(([k, v]) => `<div class="small" style="margin-top:6px">🌍 ${esc(k)}: <a href="${esc(v)}" target="_blank">${esc(v)}</a></div>`).join("")}<div>
     </div></div>`).join("") || `<p class="small muted">${t("Noch keine Projekte – schreib oben, was Flexano bauen soll.")}</p>`;
 }
@@ -305,7 +305,7 @@ async function loadTv() {
   const r = await api("GET", "/api/tv");
   $("tvDev").value = r.device || $("tvDev").value;
   $("tvState").textContent = r.device ? "📺 " + t("Standard-Fernseher: {d}", { d: r.device }) : t("Noch kein Fernseher verbunden.");
-  $("tvApps").innerHTML = r.apps.map((a) => `<button class="btn sm" onclick="tvDo({action:'open',target:'${esc(a)}'})">${esc(a)}</button>`).join("");
+  $("tvApps").innerHTML = r.apps.map((a) => `<button class="btn sm" onclick="tvDo({action:'open',target:${js(a)}})">${esc(a)}</button>`).join("");
 }
 async function tvDo(body) {
   const r = await api("POST", "/api/tv", body);
@@ -325,15 +325,15 @@ async function loadM3d() {
   const r = await api("GET", "/api/modelle3d");
   $("m3dMeshy").textContent = r.meshy ? "✨ " + t("Meshy verbunden – für Tiere/Figuren sagen: „mit Meshy“") : "";
   $("m3dList").innerHTML = (r.items || []).map((m) => `<div class="card">
-    ${m.preview ? `<img src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="m3dAct('${esc(m.name)}','zeigen')">` : ""}
+    ${m.preview ? `<img src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="m3dAct(${js(m.name)},'zeigen')">` : ""}
     <div class="row between"><b>🧊 ${esc(m.title)}</b><span class="small muted">${fmtTime(m.updated)}</span></div>
     <p class="small muted">${m.size ? esc(m.size.join(" × ")) + " mm · " : ""}${m.triangles ? m.triangles + " " + t("Dreiecke") : ""}${m.source === "meshy" ? " · Meshy" : ""}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
-      <button class="btn sm pri" onclick="m3dAct('${esc(m.name)}','zeigen')">🔄 ${t("Ansehen & drehen")}</button>
-      <button class="btn sm" onclick="m3dChange('${esc(m.name)}')">✏️ ${t("Ändern")}</button>
+      <button class="btn sm pri" onclick="m3dAct(${js(m.name)},'zeigen')">🔄 ${t("Ansehen & drehen")}</button>
+      <button class="btn sm" onclick="m3dChange(${js(m.name)})">✏️ ${t("Ändern")}</button>
       ${m.files.map((f) => `<a class="btn sm" href="/api/modelle3d/${encodeURIComponent(m.name)}/datei/${f.split(".").pop()}" download>⬇ ${f.split(".").pop().toUpperCase()}</a>`).join("")}
-      <button class="btn sm" onclick="m3dAct('${esc(m.name)}','ordner')">📁 ${t("Ordner")}</button>
-      ${m.versions ? `<button class="btn sm" onclick="m3dAct('${esc(m.name)}','zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
+      <button class="btn sm" onclick="m3dAct(${js(m.name)},'ordner')">📁 ${t("Ordner")}</button>
+      ${m.versions ? `<button class="btn sm" onclick="m3dAct(${js(m.name)},'zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
     </div></div>`).join("") || `<p class="small muted">${t("Noch keine 3D-Modelle – beschreib oben, was Flexano bauen soll.")}</p>`;
 }
 function m3dBuild() { const w = $("m3dWish").value.trim(); if (!w) return; $("m3dWish").value = ""; show("chat"); $("input").value = t("Erstelle ein 3D-Modell: ") + w; send(); }
@@ -375,8 +375,8 @@ function ghItem(i, repo) {
   const r = repo || i.repo;
   return `<div class="ghi"><div class="t"><a href="${esc(i.url)}" target="_blank">${i.pr ? "🔀" : "●"} #${i.number} ${esc(i.title)}</a>${ghBadge(i.ci)}
     <div class="small muted">${esc(r || "")} · ${esc(i.user || "")}${i.labels && i.labels.length ? " · " + i.labels.map(esc).join(", ") : ""}</div></div>
-    <div class="ai">${i.pr ? `<button class="btn sm" onclick="ghAsk('review',{n:${i.number},repo:'${esc(r)}'})">🤖 ${t("Review")}</button>`
-      : `<button class="btn sm" onclick="ghAsk('sum',{n:${i.number},repo:'${esc(r)}'})">🤖 ${t("Zusammenfassen")}</button><button class="btn sm" onclick="ghAsk('fix',{n:${i.number},repo:'${esc(r)}'})">🤖 ${t("Beheben")}</button>`}</div></div>`;
+    <div class="ai">${i.pr ? `<button class="btn sm" onclick="ghAsk('review',{n:${i.number},repo:${js(r)}})">🤖 ${t("Review")}</button>`
+      : `<button class="btn sm" onclick="ghAsk('sum',{n:${i.number},repo:${js(r)}})">🤖 ${t("Zusammenfassen")}</button><button class="btn sm" onclick="ghAsk('fix',{n:${i.number},repo:${js(r)}})">🤖 ${t("Beheben")}</button>`}</div></div>`;
 }
 async function ghHome() {
   GH.repo = ""; $("ghRepo").classList.add("hide"); $("ghHome").classList.remove("hide");
@@ -393,7 +393,7 @@ async function ghHome() {
   } else { $("ghFor").innerHTML = `<div class="card small muted">${t("Verbinde GitHub, dann siehst du hier Review-Anfragen, zugewiesene Issues, deine PRs mit Build-Status und Benachrichtigungen.")}</div>`; $("ghRepos").innerHTML = ""; }
 }
 function ghRepoCards(items) {
-  $("ghRepos").innerHTML = items.map((r) => `<div class="card" style="cursor:pointer" onclick="ghOpen('${esc(r.full)}')"><b>${esc(r.full)}</b>${r.private ? " 🔒" : ""}
+  $("ghRepos").innerHTML = items.map((r) => `<div class="card" style="cursor:pointer" onclick="ghOpen(${js(r.full)})"><b>${esc(r.full)}</b>${r.private ? " 🔒" : ""}
     <div class="small muted" style="margin:4px 0">${esc(r.desc || "")}</div><div class="small muted">⭐ ${r.stars} · ${esc(r.lang || "")} · ${t("offen")}: ${r.issues}</div></div>`).join("") || `<p class="small muted">${t("Keine Repositories gefunden.")}</p>`;
 }
 async function ghRepos() { const q = $("ghRepoQ").value.trim(); const r = await api("GET", "/api/github/repos?q=" + encodeURIComponent(q)); ghRepoCards(r.items); }
@@ -410,7 +410,7 @@ async function ghOpenLink() {
 async function ghOpen(repo, tab = "overview") {
   GH.repo = repo; GH.tab = tab; $("ghHome").classList.add("hide"); $("ghRepo").classList.remove("hide"); $("ghRepoName").textContent = repo;
   const tabs = [["overview", t("Übersicht")], ["files", t("Dateien")], ["issues", "Issues"], ["prs", "Pull Requests"], ["runs", "Actions"], ["releases", "Releases"]];
-  $("ghTabs").innerHTML = tabs.map(([k, l]) => `<button class="${k === tab ? "on" : ""}" onclick="ghOpen('${esc(repo)}','${k}')">${l}</button>`).join("");
+  $("ghTabs").innerHTML = tabs.map(([k, l]) => `<button class="${k === tab ? "on" : ""}" onclick="ghOpen(${js(repo)},'${k}')">${l}</button>`).join("");
   const B = $("ghBody"); B.innerHTML = `<span class="spin"></span>`;
   const [o, r] = repo.split("/"), base = `/api/github/repo/${encodeURIComponent(o)}/${encodeURIComponent(r)}`;
   try {
@@ -421,9 +421,9 @@ async function ghOpen(repo, tab = "overview") {
         <div class="card"><b>README</b><div style="max-height:420px;overflow:auto;margin-top:6px">${md((d.readme || t("(keine README)")).replace(/!\[[^\]]*\]\((?!https:)[^)]*\)/g, ""))}</div></div></div>`;
     } else if (tab === "files") {
       const d = await api("GET", `${base}/files?path=${encodeURIComponent(GH.path || "")}`);
-      const up = GH.path ? `<div class="ghi"><a href="#" onclick="event.preventDefault();GH.path='${esc(GH.path.split("/").slice(0, -1).join("/"))}';ghOpen(GH.repo,'files')">⬆ ..</a></div>` : "";
-      if (d.items) B.innerHTML = `<div class="card"><b>/${esc(d.dir === "/" ? "" : d.dir)}</b>${up}${d.items.map((f) => `<div class="ghi"><a href="#" onclick="event.preventDefault();GH.path='${esc(f.path)}';ghOpen(GH.repo,'files')">${f.type === "dir" ? "📁" : "📄"} ${esc(f.name)}</a></div>`).join("")}</div>`;
-      else B.innerHTML = `<div class="card"><div class="row"><b style="flex:1">${esc(d.file)}</b>${up.replace("ghi", "")}<button class="btn sm" onclick="ghAsk('file',{path:'${esc(d.file)}'})">🤖 ${t("Erklären")}</button></div>${d.binary ? `<p class="small muted">${t("Binärdatei")}</p>` : `<pre>${esc(d.text)}</pre>`}</div>`;
+      const up = GH.path ? `<div class="ghi"><a href="#" onclick="event.preventDefault();GH.path=${js(GH.path.split("/").slice(0, -1).join("/"))};ghOpen(GH.repo,'files')">⬆ ..</a></div>` : "";
+      if (d.items) B.innerHTML = `<div class="card"><b>/${esc(d.dir === "/" ? "" : d.dir)}</b>${up}${d.items.map((f) => `<div class="ghi"><a href="#" onclick="event.preventDefault();GH.path=${js(f.path)};ghOpen(GH.repo,'files')">${f.type === "dir" ? "📁" : "📄"} ${esc(f.name)}</a></div>`).join("")}</div>`;
+      else B.innerHTML = `<div class="card"><div class="row"><b style="flex:1">${esc(d.file)}</b>${up.replace("ghi", "")}<button class="btn sm" onclick="ghAsk('file',{path:${js(d.file)}})">🤖 ${t("Erklären")}</button></div>${d.binary ? `<p class="small muted">${t("Binärdatei")}</p>` : `<pre>${esc(d.text)}</pre>`}</div>`;
     } else if (tab === "issues" || tab === "prs") {
       const d = await api("GET", `${base}/${tab}`);
       B.innerHTML = `<div class="card">${d.items.map((i) => ghItem(i, repo)).join("") || `<p class="small muted">${t("Nichts offen.")}</p>`}</div>`;

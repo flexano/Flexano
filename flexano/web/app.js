@@ -26,6 +26,7 @@ function translateStatic(root = document.body) {
 }
 translateStatic();
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const js = (v) => esc(JSON.stringify(String(v ?? "")));  // ein Wert in onclick="…": immer so, nie '${esc(v)}' – der Browser macht aus &#39; wieder ein '
 const fmtTime = (t) => (t ? new Date(t * 1000).toLocaleString(LOC, { dateStyle: "short", timeStyle: "short" }) : "–");
 const ago = (ts) => { const s = Date.now() / 1000 - ts; return s < 60 ? t("gerade eben") : s < 3600 ? t("vor {n} Min.", { n: Math.round(s / 60) }) : s < 86400 ? t("vor {n} Std.", { n: Math.round(s / 3600) }) : t("vor {n} Tagen", { n: Math.round(s / 86400) }); };
 
@@ -459,7 +460,7 @@ async function loadIdeas() {
   $("sleepIdeas").innerHTML = `<b>💡 ${t("Vorschläge aus dem Schlaf")}</b>` + ((r.open || []).length
     ? r.open.map((i) => `<div style="margin-top:10px"><div><b>${esc(i.title)}</b> <span class="small muted">${esc(i.schedule)}</span></div>
       <div class="small">${esc(i.why)}</div><div class="small muted">${t("Flexano würde dann:")} ${esc(i.prompt)}</div>
-      <div class="row" style="margin-top:6px"><button class="btn sm pri" onclick="answerIdea('${esc(i.id)}',true)">${t("Ja, einrichten")}</button><button class="btn sm" onclick="answerIdea('${esc(i.id)}',false)">${t("Nein danke")}</button></div></div>`).join("")
+      <div class="row" style="margin-top:6px"><button class="btn sm pri" onclick="answerIdea(${js(i.id)},true)">${t("Ja, einrichten")}</button><button class="btn sm" onclick="answerIdea(${js(i.id)},false)">${t("Nein danke")}</button></div></div>`).join("")
     : `<p class="small muted" style="margin:6px 0 0">${t("Noch keine. Einmal pro Woche sucht Flexano im Schlaf nach Dingen, die es dir abnehmen könnte.")}</p>`);
 }
 async function answerIdea(id, accept) {
@@ -640,7 +641,7 @@ async function loadVault() {
     <span class="row" style="gap:10px;flex-wrap:nowrap;min-width:0"><span class="kic" style="width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--acc-soft);color:var(--accent);flex-shrink:0">${ic((VKIND[x.kind] || VKIND.sonstiges)[1])}</span>
       <span style="min-width:0"><b>${esc(x.name)}</b><div class="small muted">${esc((VKIND[x.kind] || [x.kind])[0])} · ${x.used ? t("{n}× benutzt, zuletzt {wann}", { n: x.used, wann: ago(x.last_used) }) : t("noch nie benutzt")}${x.note ? " · " + esc(x.note) : ""} · ${(x.domains || []).length ? "🔒 " + t("nur für {d}", { d: esc(x.domains.join(", ")) }) : t("überall (mit Nachfrage)")}</div>
       <code class="small" style="cursor:pointer" title="${t("Kopieren")}" onclick="navigator.clipboard.writeText(this.textContent);toast(${esc(JSON.stringify(t("Platzhalter kopiert")))})">{{tresor:${esc(x.name)}}}</code></span></span>
-    <span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="vaultReplace('${esc(x.name)}','${x.kind}')">${t("Ersetzen")}</button><button class="btn sm bad" onclick="vaultDel('${x.id}','${esc(x.name)}')">${ic("trash-2", "ic sm")}</button></span></div>`).join("")
+    <span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="vaultReplace(${js(x.name)},'${x.kind}')">${t("Ersetzen")}</button><button class="btn sm bad" onclick="vaultDel('${x.id}',${js(x.name)})">${ic("trash-2", "ic sm")}</button></span></div>`).join("")
     || `<p class="muted small">${t("Noch leer. Leg links etwas ab – oder Flexano fragt dich im Chat danach, wenn es etwas braucht.")}</p>`;
 }
 async function vaultSave() {

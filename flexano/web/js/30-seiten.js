@@ -38,8 +38,8 @@ function drawMediaGallery() {
   const items = MEDIA.items.filter((x) => !GTAB || x.kind === GTAB);
   $("galCount").textContent = t("{n} Datei(en)", { n: items.length });
   $("galGrid").innerHTML = items.map((x) => { const f = `/api/file?path=${encodeURIComponent(x.path)}`; return `<div class="gitem">
-    ${x.kind === "image" ? `<img src="${f}" loading="lazy" onclick="showOpen('${esc(x.path.replace(/'/g, "\\'"))}');show('show')">` : x.kind === "video" ? `<video src="${f}" controls preload="metadata"></video>` : `<div class="gm">${ic("music")}</div><audio src="${f}" controls preload="none"></audio>`}
-    <div class="gi"><span title="${esc(x.name)}">${esc(x.name.replace(/^\d{8}-\d{6}_/, ""))}</span><a class="btn sm ghost" href="${f}" download>${ic("download", "ic sm")}</a><button class="btn sm ghost" onclick="galDel('${esc(x.path.replace(/'/g, "\\'"))}')">${ic("trash-2", "ic sm")}</button></div></div>`; }).join("")
+    ${x.kind === "image" ? `<img src="${f}" loading="lazy" onclick="showOpen(${js(x.path)});show('show')">` : x.kind === "video" ? `<video src="${f}" controls preload="metadata"></video>` : `<div class="gm">${ic("music")}</div><audio src="${f}" controls preload="none"></audio>`}
+    <div class="gi"><span title="${esc(x.name)}">${esc(x.name.replace(/^\d{8}-\d{6}_/, ""))}</span><a class="btn sm ghost" href="${f}" download>${ic("download", "ic sm")}</a><button class="btn sm ghost" onclick="galDel(${js(x.path)})">${ic("trash-2", "ic sm")}</button></div></div>`; }).join("")
     || `<p class="muted">${t("Noch nichts erstellt. Probier oben z. B. „Ein Leuchtturm im Sonnenuntergang“.")}</p>`;
 }
 async function galDel(p) { if (!await fxConfirm(t("Datei löschen?"), { danger: true, ok: t("Ja") })) return; await api("DELETE", "/api/media?path=" + encodeURIComponent(p)); loadMediaGallery(); }
@@ -62,8 +62,8 @@ async function loadLocal() {
     <div class="card"><div class="panelhead"><b><span class="hic">${ic("hard-drive")}</span>${t("Installiert")}</b></div>
       ${inst.map((m) => { const ref = `${m.eng}:${m.name}`, roles = Object.entries(LOCAL.in_roles).filter(([, l]) => l.includes(ref)).map(([k]) => ({ free_main: t("Haupt"), free_fast: t("Schnell"), free_checker: t("Prüfer"), vision: t("Bilder"), local: t("Lokal") }[k])); return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
         <div class="row between"><b>${esc(m.name)}</b><span class="row" style="gap:4px"><span class="badge">${t("lokal")}</span>${roles.map((r) => `<span class="badge ok">${r}</span>`).join("")}</span></div>
-        <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" onclick="localUse('${ref}','main')">${t("Als Hauptmodell")}</button><button class="btn sm" onclick="localUse('${ref}','fallback')">${t("Als Ersatz")}</button><button class="btn sm" onclick="localUse('${ref}','fast')">${t("Schnellmodell")}</button>
-        ${m.eng === "ollama" ? `<button class="btn sm bad" onclick="localDel('${esc(m.name)}')">${ic("trash-2", "ic sm")}</button>` : ""}</div></div>`; }).join("") || `<p class="small muted">${t("Noch keine lokalen Modelle.")}</p>`}</div></div>`;
+        <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" onclick="localUse(${js(ref)},'main')">${t("Als Hauptmodell")}</button><button class="btn sm" onclick="localUse(${js(ref)},'fallback')">${t("Als Ersatz")}</button><button class="btn sm" onclick="localUse(${js(ref)},'fast')">${t("Schnellmodell")}</button>
+        ${m.eng === "ollama" ? `<button class="btn sm bad" onclick="localDel(${js(m.name)})">${ic("trash-2", "ic sm")}</button>` : ""}</div></div>`; }).join("") || `<p class="small muted">${t("Noch keine lokalen Modelle.")}</p>`}</div></div>`;
 }
 async function localPull(n, b) { if (!n) return; b.disabled = true; await api("POST", "/api/local/pull", { name: n }); toast(t("Lade {name} … (Fortschritt erscheint hier)", { name: n })); }
 async function localUse(ref, role) { await api("POST", "/api/local/use", { ref, role }); await refresh(); toast(t("Fest eingetragen") + " ✔"); loadLocal(); }
@@ -106,7 +106,7 @@ async function loadAccess() {
       <div class="lv ${full ? "on" : ""}" onclick="accPreset(true)"><b>${ic("zap")}</b><div style="font-weight:700">${t("Volle Kontrolle")}</div><div class="muted small">${t("Wie ein Mitarbeiter am PC: darf alles – Programme bedienen, installieren, Geräte & Einstellungen – ohne Nachfrage.")}</div></div></div>
     <div class="card ${hasAdmin ? "" : "hl"}" style="margin-bottom:14px"><div class="row between"><span class="row" style="gap:10px">${ic(hasAdmin ? "circle-check" : "key-round")}<span><b>${t("Admin-Rechte (sudo)")}</b>
       <div class="small muted">${hasAdmin ? t("Dein PC-Passwort liegt sicher im Tresor – Flexano kann installieren und Systemänderungen machen, ohne es zu sehen.") : t("Für Installationen und Systemänderungen braucht Flexano dein PC-Passwort. Es kommt verschlüsselt in den Tresor – Flexano sieht es nie.")}</div></span></span>
-      ${hasAdmin ? `<button class="btn sm" onclick="show('vault')">${t("Im Tresor ansehen")}</button>` : `<button class="btn sm pri" onclick="show('vault');setTimeout(()=>{$('vName').value='${esc(get("access.sudo_secret") || "Admin-Passwort")}';$('vKind').value='passwort';$('vVal').focus()},300)">${t("Passwort hinterlegen")}</button>`}</div></div>`;
+      ${hasAdmin ? `<button class="btn sm" onclick="show('vault')">${t("Im Tresor ansehen")}</button>` : `<button class="btn sm pri" onclick="show('vault');setTimeout(()=>{$('vName').value=${js(get("access.sudo_secret") || "Admin-Passwort")};$('vKind').value='passwort';$('vVal').focus()},300)">${t("Passwort hinterlegen")}</button>`}</div></div>`;
   $("accScope").innerHTML = Object.entries(SCOPE_INFO).map(([k, [l, i, d]]) => `<div class="lv ${k === sc ? "on" : ""}" onclick="setSetting('access.scope','${k}').then(loadAccess)"><b>${ic(i)}</b><div style="font-weight:600">${l}</div><div class="muted small">${d}</div></div>`).join("");
   $("accLevel").innerHTML = Object.entries(LEVEL_ACC).map(([k, [l, i, d]]) => `<div class="lv ${k === lv ? "on" : ""}" onclick="setSetting('access.level','${k}').then(loadAccess)"><b>${ic(i)}</b><div style="font-weight:600">${l}</div><div class="muted small">${d}</div></div>`).join("");
   const paths = get("access.paths") || [];
@@ -308,8 +308,8 @@ function teamEdit(name, tab) {
       <dt>${t("Wofür")}</dt><dd>${esc(a.description || "– " + t("noch nicht beschrieben") + " –")}</dd>
       <dt>${t("Wer ich bin")}</dt><dd>${a.prompt ? esc(a.prompt).replace(/\n/g, "<br>") : `<span class="muted">${t("Keine eigene Persönlichkeit – unter „Einstellen“ beschreiben.")}</span>`}</dd>
       <dt>${t("Denkt mit")}</dt><dd>${esc(a.model ? prettyModel(a.model) : t("dem Standard-Modell"))}${!isRoot && a.regler != null ? " · " + t("Regler {n}", { n: a.regler }) : ""}</dd>
-      ${boss ? `<dt>${t("Chef")}</dt><dd><a href="#" onclick="event.preventDefault();teamEdit('${esc(isRoot || !a.parent ? "" : a.parent)}','info')">${esc(boss.icon || "")} ${esc(boss.name)}</a></dd>` : ""}
-      <dt>${t("Team")}</dt><dd>${kids.length ? kids.map((k) => `<a href="#" onclick="event.preventDefault();teamEdit('${esc(k.name)}','info')">${esc(k.icon)} ${esc(k.name)}</a>`).join(", ") : `<span class="muted">${t("keine Untergebenen")}</span>`}</dd>
+      ${boss ? `<dt>${t("Chef")}</dt><dd><a href="#" onclick="event.preventDefault();teamEdit(${js(isRoot || !a.parent ? "" : a.parent)},'info')">${esc(boss.icon || "")} ${esc(boss.name)}</a></dd>` : ""}
+      <dt>${t("Team")}</dt><dd>${kids.length ? kids.map((k) => `<a href="#" onclick="event.preventDefault();teamEdit(${js(k.name)},'info')">${esc(k.icon)} ${esc(k.name)}</a>`).join(", ") : `<span class="muted">${t("keine Untergebenen")}</span>`}</dd>
       ${!isRoot ? `<dt>${t("Werkzeuge")}</dt><dd>${(a.tools || []).length ? esc(a.tools.join(", ")) : t("alle")}</dd>` : ""}
       <dt>${t("Einsätze")}</dt><dd>${st ? `${st.runs}× · ${t("zuletzt {wann}", { wann: ago(st.last) })}` : t("noch nie eingesetzt")}</dd>
     </dl>`;
@@ -332,18 +332,18 @@ function teamEdit(name, tab) {
     <details><summary class="small" style="cursor:pointer;margin-bottom:6px"><b>${t("Werkzeuge")}</b> (${(a.tools || []).length || t("alle")})</summary>
       <div class="row" style="gap:2px 10px">${TEAM.tools.map((t) => `<label class="small row" style="gap:4px"><input type="checkbox" class="teTool" value="${t}" ${(a.tools || []).includes(t) ? "checked" : ""}>${t}</label>`).join("")}</div>
       <p class="small muted">${t("Nichts angehakt = alle Werkzeuge. Teamleitungen brauchen „delegate“.")}</p></details>
-    <div class="row" style="margin-top:10px"><button class="btn pri" onclick="teamSave('${esc(a.name)}')">${t("Speichern")}</button><button class="btn" onclick="teamNew('${esc(a.name)}')">＋ ${t("Unter-Agent")}</button>
-      <button class="btn bad" onclick="teamDel('${esc(a.name)}')">${t("Löschen")}</button></div>`;
+    <div class="row" style="margin-top:10px"><button class="btn pri" onclick="teamSave(${js(a.name)})">${t("Speichern")}</button><button class="btn" onclick="teamNew(${js(a.name)})">＋ ${t("Unter-Agent")}</button>
+      <button class="btn bad" onclick="teamDel(${js(a.name)})">${t("Löschen")}</button></div>`;
   }
   if (tab === "chat") {
     const c = TCHAT[name] || (TCHAT[name] = { sid: null, log: [] });
     body = `<div class="tchat" id="tchatLog">${c.log.map((m) => `<div class="tm ${m.r}">${m.r === "a" ? md(m.t) : esc(m.t)}</div>`).join("") || `<p class="small muted">${isRoot ? t("Schreib {name} direkt – er antwortet in seiner Rolle.", { name: esc(a.name) }) : t("Schreib {name} direkt – er antwortet in seiner Rolle und mit seinen Werkzeugen.", { name: esc(a.name) })}</p>`}</div>
-      <div class="row" style="flex-wrap:nowrap;margin-top:8px"><textarea id="tchatIn" rows="2" style="flex:1;font-family:var(--font);font-size:13.5px" placeholder="${t("Nachricht an {name} …", { name: esc(a.name) })}" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();teamChatSend('${esc(name)}')}"></textarea>
-      <button class="btn pri" onclick="teamChatSend('${esc(name)}')">${ic("send-horizontal", "ic sm")}</button></div>
-      <div class="row between" style="margin-top:6px"><span class="small muted">${t("Eigenes Gespräch mit diesem Agenten")}</span><button class="btn sm ghost" onclick="TCHAT['${esc(name)}']={sid:null,log:[]};teamEdit('${esc(name)}','chat')">${t("Neu beginnen")}</button></div>`;
+      <div class="row" style="flex-wrap:nowrap;margin-top:8px"><textarea id="tchatIn" rows="2" style="flex:1;font-family:var(--font);font-size:13.5px" placeholder="${t("Nachricht an {name} …", { name: esc(a.name) })}" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();teamChatSend(${js(name)})}"></textarea>
+      <button class="btn pri" onclick="teamChatSend(${js(name)})">${ic("send-horizontal", "ic sm")}</button></div>
+      <div class="row between" style="margin-top:6px"><span class="small muted">${t("Eigenes Gespräch mit diesem Agenten")}</span><button class="btn sm ghost" onclick="TCHAT[${js(name)}]={sid:null,log:[]};teamEdit(${js(name)},'chat')">${t("Neu beginnen")}</button></div>`;
   }
   box.innerHTML = `<div class="row between"><b>${esc(a.icon || "🤖")} ${esc(a.name)}${isRoot ? " (" + t("Chef") + ")" : ""}</b><button class="btn sm" onclick="$('teamEdit').classList.add('hide');TSEL=null;document.querySelectorAll('.tnode').forEach((n)=>n.classList.remove('sel'))">✕</button></div>
-    <div class="seg ttabs">${tabs.map(([k, l]) => `<button class="${k === tab ? "on" : ""}" onclick="teamEdit('${esc(name)}','${k}')">${l}</button>`).join("")}</div>${body}`;
+    <div class="seg ttabs">${tabs.map(([k, l]) => `<button class="${k === tab ? "on" : ""}" onclick="teamEdit(${js(name)},'${k}')">${l}</button>`).join("")}</div>${body}`;
   if (tab === "chat") { const lg = $("tchatLog"); lg.scrollTop = 1e9; setTimeout(() => $("tchatIn")?.focus(), 50); }
 }
 var TCHAT = {};  // Gespräche je Agent (Team-Fenster)
@@ -457,9 +457,9 @@ function renderSkills() {
   const f = ($("skillFilter").value || "").toLowerCase(); const list = SKILLS.filter((s) => !f || (s.name + s.description).toLowerCase().includes(f));
   const who = { auto: "🧠 " + t("selbst gelernt"), agent: "🤖 " + t("vom Agenten"), nutzer: "🙂 " + t("von dir") };
   $("skillTable").innerHTML = `<tr><th>${t("An")}</th><th>${t("Name")}</th><th>${t("Beschreibung")}</th><th>${t("Herkunft")}</th><th></th></tr>` + list.map((s) => `<tr>
-    <td><span class="switch"><input type="checkbox" ${s.enabled ? "checked" : ""} onchange="toggleSkill('${esc(s.dir)}',this.checked)"><i></i></span></td>
+    <td><span class="switch"><input type="checkbox" ${s.enabled ? "checked" : ""} onchange="toggleSkill(${js(s.dir)},this.checked)"><i></i></span></td>
     <td><b>${esc(s.name)}</b></td><td class="muted">${esc(s.description)}</td><td class="small">${who[s.created_by] || (s.path.includes("/importiert/") ? "📥 " + t("importiert") : "📦 " + t("mitgeliefert"))}</td>
-    <td style="white-space:nowrap"><button class="btn sm" onclick="editSkill('${esc(s.dir)}')">${t("Bearbeiten")}</button> <button class="btn sm bad" onclick="delSkill('${esc(s.dir)}')">✕</button></td></tr>`).join("");
+    <td style="white-space:nowrap"><button class="btn sm" onclick="editSkill(${js(s.dir)})">${t("Bearbeiten")}</button> <button class="btn sm bad" onclick="delSkill(${js(s.dir)})">✕</button></td></tr>`).join("");
 }
 async function editSkill(name) {
   let s = { dir: "", text: "---\nname: mein-skill\ndescription: Wann dieser Skill nützlich ist\n---\n\n# Mein Skill\n\n## Wann benutzen\n\n## Schritte\n1. \n\n## Fallstricke\n" };

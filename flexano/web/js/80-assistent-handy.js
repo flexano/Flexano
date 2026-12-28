@@ -143,7 +143,7 @@ async function loadHandy() {
   $("handyPairBtn").disabled = !lan && !tun;
   $("handyList").innerHTML = r.items.length ? r.items.map((d) => `<div class="card handydev"><div><b>📱 ${esc(d.name)}</b>
       <div class="small muted">${t("Gekoppelt")} ${new Date(d.created * 1000).toLocaleDateString(fxLang())} · ${t("zuletzt da")} ${new Date(d.last * 1000).toLocaleString(fxLang(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</div></div>
-      <button class="btn sm bad" onclick="handyRemove('${esc(d.id)}', '${esc(d.name).replace(/'/g, "")}')">${t("Abmelden")}</button></div>`).join("")
+      <button class="btn sm bad" onclick="handyRemove(${js(d.id)}, ${js(d.name)})">${t("Abmelden")}</button></div>`).join("")
     : `<div class="card small muted">${t("Noch kein Handy gekoppelt.")}</div>`;
   iconize($("p-handy"));
   handyUpdates(); handyWidgets();
@@ -235,7 +235,7 @@ async function handyWidgets() {
   const r = await api("GET", "/api/handy/widgets").catch(() => null); if (!r) return;
   $("handyWidgets").innerHTML = r.items.map((w) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--line)">
     <span>${esc(w.icon)} <b>${esc(w.title)}</b> <span class="small muted">${w.custom ? t("eigenes · aus „{tool}“ · alle {n} Min.", { tool: esc(w.tool), n: w.interval }) : t("fertig")}</span></span>
-    ${w.custom ? `<button class="btn sm bad" onclick="widgetRemove('${esc(w.key)}')">${t("Entfernen")}</button>` : ""}</div>`).join("");
+    ${w.custom ? `<button class="btn sm bad" onclick="widgetRemove(${js(w.key)})">${t("Entfernen")}</button>` : ""}</div>`).join("");
 }
 async function widgetRemove(key) {
   if (!(await fxConfirm(t("Dieses Widget entfernen? Auf dem Handy zeigt es dann einen Hinweis."), { danger: true, ok: t("Ja") }))) return;

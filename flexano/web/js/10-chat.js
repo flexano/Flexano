@@ -369,7 +369,7 @@ function roleCard(path, title, desc) {
   const list = get(path) || []; const id = "add_" + path.replace(/\./g, "_");
   return `<div class="card"><div style="font-weight:600">${title}</div><div class="muted small" style="margin-bottom:8px">${desc}</div><div class="modelrole">
     ${list.map((m, i) => `<div class="mref"><span class="badge ${isFree(m) ? "free" : "prem"}">${i === 0 ? "1." : t("Ersatz")}</span><code title="${esc(m)}">${esc(m)}</code>${hasKey(m) ? "" : `<span class="badge bad" title="${t("Kein Key")}">!</span>`}
-      <button class="btn sm" onclick="testRef('${esc(m)}',this)">${t("Test")}</button>${i > 0 ? `<button class="btn sm" onclick="moveRole('${path}',${i})">↑</button>` : ""}<button class="btn sm bad" onclick="removeRole('${path}',${i})">✕</button></div>`).join("") || `<span class="muted small">${t("Keins.")}</span>`}
+      <button class="btn sm" onclick="testRef(${js(m)},this)">${t("Test")}</button>${i > 0 ? `<button class="btn sm" onclick="moveRole('${path}',${i})">↑</button>` : ""}<button class="btn sm bad" onclick="removeRole('${path}',${i})">✕</button></div>`).join("") || `<span class="muted small">${t("Keins.")}</span>`}
     <div class="row"><input type="text" placeholder="${t("anbieter:modell")}" id="${id}" style="flex:1"><button class="btn sm" onclick="addRole('${path}',$('${id}').value)">＋</button></div></div></div>`;
 }
 async function renderRegler() {
@@ -455,7 +455,7 @@ function filterModels(k) {
   const f = ($("mf_" + k).value || "").toLowerCase();
   const list = (MODEL_CACHE[k] || []).filter((m) => m.toLowerCase().includes(f)).slice(0, 300);
   $("ml_" + k).innerHTML = list.map((m) => { const ref = `${k}:${m}`;
-    return `<div><span class="mono" title="${esc(m)}">${esc(m)}</span><span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="testRef('${esc(ref)}',this)">${t("Test")}</button><select class="btn sm" style="width:auto" onchange="if(this.value){addRole(this.value,'${esc(ref)}');this.value=''}">${ROLE_OPTS}</select></span></div>`; }).join("") || `<div>${t("Keine Treffer")}</div>`;
+    return `<div><span class="mono" title="${esc(m)}">${esc(m)}</span><span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="testRef(${js(ref)},this)">${t("Test")}</button><select class="btn sm" style="width:auto" onchange="if(this.value){addRole(this.value,${js(ref)});this.value=''}">${ROLE_OPTS}</select></span></div>`; }).join("") || `<div>${t("Keine Treffer")}</div>`;
 }
 async function addProvider() {
   await api("POST", "/api/providers/custom", { name: $("cpName").value, label: $("cpLabel").value, base_url: $("cpUrl").value, kind: $("cpKind").value, free: $("cpFree").checked, no_key: $("cpNoKey").checked });
@@ -480,7 +480,7 @@ function drawBench(s) {
   const res = [...(s.results || [])].sort((a, b) => b.score - a.score || a.seconds - b.seconds);
   $("benchTable").innerHTML = `<tr><th>#</th><th>${t("Modell")}</th><th>${t("Note")}</th><th>${t("Zeit")}</th><th>${t("Probleme")}</th><th></th></tr>` + res.map((r, i) => `<tr><td>${i + 1}</td><td class="mono">${esc(r.model)}</td>
     <td><b>${r.score}/${r.max}</b> ${"★".repeat(r.score)}${"☆".repeat(r.max - r.score)}</td><td>${r.seconds} s</td><td class="small muted">${esc(r.notes.join(" · "))}</td>
-    <td><select class="btn sm" style="width:auto" onchange="if(this.value){addRole(this.value,'${esc(r.model)}');this.value=''}">${ROLE_OPTS}</select></td></tr>`).join("");
+    <td><select class="btn sm" style="width:auto" onchange="if(this.value){addRole(this.value,${js(r.model)});this.value=''}">${ROLE_OPTS}</select></td></tr>`).join("");
 }
 async function discover(btn) { if (btn) btn.textContent = t("Suche …"); const r = await api("POST", "/api/scout/discover"); if (btn) btn.textContent = t("Suchen"); toast(t("{n} neue Modelle mit Werkzeugen gefunden", { n: r.found.length })); loadScout(); }
 async function bench() {
@@ -583,8 +583,8 @@ async function showSelect(id, quiet) {
     case "office": body = `<p class="small muted" id="offNote">${t("Wird mit LibreOffice zur Vorschau umgewandelt …")}</p><iframe src="/api/show/${id}/pdf" onload="$('offNote')?.remove()"></iframe>`; break;
     case "model3d": body = `<iframe class="v3d" src="/web/viewer3d.html?src=${encodeURIComponent(f)}&ext=${it.ext}&theme=${theme}"></iframe>`; break;
     case "html": body = `<iframe sandbox="allow-scripts allow-forms allow-popups" srcdoc="${esc(it.html)}"></iframe>`; break;
-    case "url": body = `<div class="row" style="margin-bottom:8px"><button class="btn sm pri" onclick="show('browser');bw({kind:'goto',url:'${esc(it.url)}'})">🌐 ${t("Im Flexano-Browser öffnen")}</button><a class="btn sm" href="${esc(it.url)}" target="_blank">↗ ${t("In deinem Browser")}</a></div><iframe src="${esc(it.url)}"></iframe><p class="small muted">${t("Manche Seiten erlauben keine Vorschau – dann einen der Knöpfe oben nehmen.")}</p>`; break;
-    case "folder": body = `<div class="fold">${it.files.map((x) => `<div title="${esc(x.name)}" onclick="showOpen('${esc((it.path + "/" + x.name).replace(/'/g, "\\'"))}')">${x.dir ? "📁" : KIND_ICON[x.kind] || "📄"} ${esc(x.name)}${x.dir ? "" : `<div class="small muted">${fmtSize(x.size)}</div>`}</div>`).join("") || `<p class="muted">${t("Leer.")}</p>`}</div>`; break;
+    case "url": body = `<div class="row" style="margin-bottom:8px"><button class="btn sm pri" onclick="show('browser');bw({kind:'goto',url:${js(it.url)}})">🌐 ${t("Im Flexano-Browser öffnen")}</button><a class="btn sm" href="${esc(it.url)}" target="_blank">↗ ${t("In deinem Browser")}</a></div><iframe src="${esc(it.url)}"></iframe><p class="small muted">${t("Manche Seiten erlauben keine Vorschau – dann einen der Knöpfe oben nehmen.")}</p>`; break;
+    case "folder": body = `<div class="fold">${it.files.map((x) => `<div title="${esc(x.name)}" onclick="showOpen(${js(it.path + "/" + x.name)})">${x.dir ? "📁" : KIND_ICON[x.kind] || "📄"} ${esc(x.name)}${x.dir ? "" : `<div class="small muted">${fmtSize(x.size)}</div>`}</div>`).join("") || `<p class="muted">${t("Leer.")}</p>`}</div>`; break;
     case "markdown": case "text": case "table": {
       const txt = (await api("GET", `/api/show/${id}/text`)).text;
       if (it.kind === "markdown") body = `<div class="md">${md(txt)}</div>`;
@@ -614,7 +614,7 @@ async function showApps(item) {
   const list = await api("GET", "/api/programme");
   $("shMain").innerHTML = `<b>🧰 ${t("Installierte Programme ({n})", { n: list.length })}</b><p class="small muted">${item ? t("Klick = Datei damit öffnen.") : t("Klick = Programm starten. Flexano kann alle diese Programme benutzen („Öffne die Datei mit GIMP“).")}</p>
     <input type="text" placeholder="${t("Suchen …")}" oninput="document.querySelectorAll('#appGrid div').forEach(d=>d.style.display=d.textContent.toLowerCase().includes(this.value.toLowerCase())?'':'none')" style="margin-bottom:8px">
-    <div class="fold" id="appGrid">${list.map((a) => `<div title="${esc(a.generic)}" onclick="appsLaunch('${esc(a.id)}','${item || ""}')">${esc(a.name)}<div class="small muted">${esc(a.generic || "")}</div></div>`).join("")}</div>`;
+    <div class="fold" id="appGrid">${list.map((a) => `<div title="${esc(a.generic)}" onclick="appsLaunch(${js(a.id)},${js(item)})">${esc(a.name)}<div class="small muted">${esc(a.generic || "")}</div></div>`).join("")}</div>`;
 }
 async function appsLaunch(app, item) { const r = await api("POST", "/api/apps/open", item ? { item, app } : { app }); toast(r.msg); }
 async function showOpen(p) {
