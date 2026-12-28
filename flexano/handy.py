@@ -8,6 +8,7 @@ Am PC lässt sich jedes Gerät einzeln wieder abmelden. Ein neues Fernzugriff-Pa
 from __future__ import annotations
 from .fehler import Eingabefehler, swallowed
 
+import asyncio
 import hashlib
 import hmac
 import re
@@ -15,7 +16,7 @@ import secrets
 import time
 from urllib.parse import urlencode
 
-from . import __version__, store
+from . import __version__, ablage, store
 from .config import DATA, settings
 from .i18n import t as _t
 
@@ -170,8 +171,7 @@ def save_local_apk(filename: str, data: bytes) -> dict:
         raise Eingabefehler(_t("Der Dateiname muss so aussehen: Flexano-Android-1.0.1.apk"))
     if not data.startswith(b"PK") or len(data) < 10_000 or len(data) > MAX_APK:
         raise Eingabefehler(_t("Das ist keine gültige Android-App (.apk)."))
-    LOCAL_DIR.mkdir(parents=True, exist_ok=True)
-    (LOCAL_DIR / name).write_bytes(data)
+    ablage.write_bytes(LOCAL_DIR / name, data)  # erst ganz geschrieben, dann sichtbar: Ein Handy lädt nie eine halbe Datei
     store.log(f"Handy-App {m.group(1)} am PC abgelegt")
     return next(i for i in local_apks() if i["name"] == name)
 
@@ -185,7 +185,7 @@ async def best_apk() -> tuple[dict | None, str]:
             gh["source"] = "github"
     except Exception as e:
         err = str(e)
-    loc = (local_apks() or [None])[-1]
+    loc = (await asyncio.to_thread(local_apks) or [None])[-1]
     cands = [x for x in (gh, loc) if x]
     best = max(cands, key=lambda i: _ver(i["version"])) if cands else None
     return best, err
@@ -223,7 +223,7 @@ async def stream_apk(info: dict):
     """Die APK-Datei durchreichen – vom PC oder vom GitHub-Release."""
     if info.get("path"):
         with open(info["path"], "rb") as fh:
-            for chunk in iter(lambda: fh.read(65536), b""):
+            while chunk := await asyncio.to_thread(fh.read, 1 << 18):
                 yield chunk
         return
     from . import providers

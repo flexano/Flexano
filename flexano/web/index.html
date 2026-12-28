@@ -1227,8 +1227,8 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <p class="sub">Gespeicherte Anleitungen. Flexano schreibt sich nach schwierigen Aufgaben selbst welche und verbessert sie im Schlaf. Kompatibel mit Hermes und OpenClaw.</p>
   <details class="card" id="skillHub"><summary><b>🛒 Skill-Katalog (ClawHub) – sicher übernehmen</b></summary>
     <p class="small muted">Tausende Skills aus der OpenClaw-Gemeinschaft. Flexano übernimmt nur die Anleitung – nie mitgelieferte Programme –, prüft sie vorher mit festen Regeln und per KI und schaltet sie erst mal aus.</p>
-    <div class="row"><input type="text" id="hubQ" placeholder="Suchen, z. B. Rezepte, Steuern, Excel, Fitness …" style="max-width:380px" onkeydown="if(event.key==='Enter')hubSearch()"><button class="btn" onclick="hubSearch()">Suchen</button></div>
-    <div class="grid" id="hubResults" style="margin-top:10px"></div></details>
+    <div class="row"><input type="text" id="hubQ" placeholder="Suchen, z. B. Rezepte, Steuern, Excel, Fitness …" style="max-width:380px" onkeydown="if(event.key==='Enter')katalogSuche()"><button class="btn" onclick="katalogSuche()">Suchen</button></div>
+    <div class="grid" id="katTreffer" style="margin-top:10px"></div></details>
   <div class="row" style="margin-bottom:14px">
     <button class="btn pri" onclick="editSkill()">＋ Neuer Skill</button>
     <button class="btn" onclick="show('plugins');$('genKind').value='skill';$('genDesc').focus()">🤖 Mit KI erstellen</button>
@@ -1240,7 +1240,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="card hide" id="gallery"><div class="row between"><b>🖼 Skill-Galerie</b><button class="btn sm" onclick="$('gallery').classList.add('hide')">✕</button></div>
     <p class="small muted">Wähle einzelne Skills aus Hermes, OpenClaw oder einem anderen Ordner. Ausgewählte werden sofort eingeschaltet.</p>
     <div class="row"><input id="galSrc" list="galSrcList" style="width:340px" placeholder="Ordner mit Skills, z. B. ~/.hermes/skills" onchange="loadGallery()"><datalist id="galSrcList"><option value="~/.hermes/skills">Hermes</option><option value="~/.openclaw/skills">OpenClaw</option><option value="~/.openclaw/workspace/skills">OpenClaw-Arbeitsbereich</option></datalist>
-      <input type="text" id="galFilter" placeholder="filtern …" style="max-width:240px" oninput="drawGallery()"><button class="btn pri" onclick="importGallery()">Ausgewählte übernehmen</button><span class="muted small" id="galCount"></span></div>
+      <input type="text" id="galFilter" placeholder="filtern …" style="max-width:240px" oninput="drawGallery()"><button class="btn pri" onclick="importGallery()">Ausgewählte übernehmen</button><span class="muted small" id="galZahl"></span></div>
     <div class="list" id="galList" style="max-height:420px;margin-top:10px"></div></div>
   <div class="card" id="skillEdit" style="display:none"></div>
   <div class="card" style="padding:4px 8px"><table class="t" id="skillTable"></table></div>

@@ -62,9 +62,7 @@ def test_dateiliste_aus_ordner_gleich_wie_aus_tar(tmp_path):
 
 
 def _fake_download(monkeypatch, data: bytes):
-    class R:
-        content = data
-    monkeypatch.setattr("httpx.get", lambda *a, **k: R())
+    monkeypatch.setattr(updater, "_download", lambda url: data)
 
 
 def test_veraenderter_download_wird_abgelehnt(tmp_path, monkeypatch):

@@ -431,26 +431,21 @@ async def install_packages(pkgs: list[str]) -> tuple[bool, str]:
     """Pakete aus PyPI in Flexanos eigene Umgebung installieren (keine Adressen, keine Optionen – nur Paketnamen)."""
     bad = [p for p in pkgs if not PKG_RE.match(p)]
     if bad:
-        return False, "Ungültige Paketnamen: " + ", ".join(bad)
+        return False, _t("Ungültige Paketnamen: {liste}", liste=", ".join(bad))
     from importlib import metadata
 
-    from . import osapi
+    from . import prozesse
     # Was schon da ist, bleibt genau so: Ein Zusatzpaket darf Flexanos eigene Pakete nicht austauschen
     fest = sorted({f"{d.metadata['Name']}=={d.version}" for d in metadata.distributions() if d.metadata["Name"] and re.match(r"\d[\w.+!-]*$", d.version or "")})
     with tempfile.TemporaryDirectory(prefix="flexano-pakete-") as tmp:
         grenzen = Path(tmp) / "fest.txt"
         grenzen.write_text("\n".join(fest), "utf-8")
-        proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input",
-                                                    "--only-binary=:all:", "-c", str(grenzen), "--", *pkgs, stdout=asyncio.subprocess.PIPE,
-                                                    stderr=asyncio.subprocess.STDOUT, stdin=asyncio.subprocess.DEVNULL, **osapi.hidden())
-        try:
-            out, _ = await asyncio.wait_for(proc.communicate(), 600)
-        except asyncio.TimeoutError:
-            proc.kill()
-            return False, "Installation dauert über 10 Minuten – abgebrochen."
-    txt = out.decode("utf-8", "replace")[-800:]
-    store.log(f"Feature-Werkstatt: Pakete {'installiert' if proc.returncode == 0 else 'NICHT installiert'}: {', '.join(pkgs)}")
-    return proc.returncode == 0, txt
+        r = await prozesse.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input",
+                                "--only-binary=:all:", "-c", grenzen, "--", *pkgs], timeout=600, env=prozesse.umgebung())
+    if r.timed_out:
+        return False, _t("Installation dauert über 10 Minuten – abgebrochen.")
+    store.log(f"Feature-Werkstatt: Pakete {'NICHT ' if r.code else ''}installiert: {', '.join(pkgs)}")
+    return r.code == 0, r.out[-800:]
 
 
 def tool_catalog() -> str:

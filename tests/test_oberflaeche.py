@@ -28,6 +28,22 @@ def test_keine_system_dialoge():
         assert not hits, f"{f}: System-Dialog benutzt – bitte fxConfirm/fxPrompt nehmen: {hits[:3]}"
 
 
+def test_nichts_ist_doppelt():
+    """Alle Skripte werden zu einem zusammengesetzt: Bei zwei gleichen Namen gilt nur der letzte, bei zwei gleichen ids nur das erste Element."""
+    namen = re.findall(r"^(?:async function|function|const|let|var|class) ([\w$]+)", _js(), re.M)
+    ids = re.findall(r'\bid="([^"$]+)"', (WEB / "index.html").read_text("utf-8"))
+    for liste in (namen, ids):
+        assert not {n for n in liste if liste.count(n) > 1}
+
+
+def test_knoepfe_rufen_nur_was_es_gibt():
+    js, html = _js(), (WEB / "index.html").read_text("utf-8")
+    da = set(re.findall(r"(?:function|const|let|var|class)\s+([\w$]+)", js)) | set(re.findall(r"window\.([\w$]+)\s*=", js)) | set(re.findall(r"[,{]\s*([\w$]+)\s*(?=[,}=])", js))
+    da |= {"if", "for", "setTimeout", "clearTimeout", "encodeURIComponent", "Number", "String", "parseInt", "parseFloat", "requestAnimationFrame", "fetch", "return", "function"}
+    ruft = {f for text in (js, html) for h in re.findall(r'\bon[a-z]+="([^"]*)"', text) for f in re.findall(r"(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(", h)}
+    assert not ruft - da
+
+
 def test_dropdown_baukasten_ist_da():
     js, html = _js(), (WEB / "index.html").read_text("utf-8")
     assert "function fxEnhance" in js and "MutationObserver" in js

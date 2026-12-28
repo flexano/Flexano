@@ -12,10 +12,10 @@ async function loadUpdate(force) {
   el.innerHTML = `<div class="card"><div class="row between" style="flex-wrap:wrap;gap:10px"><div><div class="small muted">${t("Installiert")}</div><b style="font-size:20px">Flexano ${esc(u.current || "?")}</b> <span class="badge" title="${t("Funktioniert, wird aber noch weiterentwickelt")}">${t("Beta")}</span>
       <div class="small muted">${u.mode === "git" ? t("Git-Kopie") : t("Download von GitHub")}${u.repo ? " · " + esc(u.repo) : ""}</div></div>
       <button class="btn" onclick="loadUpdate(true)">${ic("refresh-cw", "ic sm")} ${t("Jetzt nachsehen")}</button></div>
-    ${u.error ? `<p class="small" style="color:var(--warn);margin:12px 0 0">${ic("triangle-alert", "ic sm")} ${esc(u.error)}</p>`
+    ${u.laeuft ? `<div class="pcard ok" style="margin-top:14px"><b><span class="spin"></span> ${t("Das Update läuft gerade …")}</b><div class="small muted" id="updStand" style="margin-top:8px"></div></div>` : u.error ? `<p class="small" style="color:var(--warn);margin:12px 0 0">${ic("triangle-alert", "ic sm")} ${esc(u.error)}</p>`
       : u.available ? `<div class="pcard ok" style="margin-top:14px"><b>${ic("rocket", "ic sm")} ${t("Neue Version: {v}", { v: esc(u.latest) })}</b>
           ${u.notes ? `<div class="md small" style="margin:8px 0;max-height:220px;overflow:auto">${md(u.notes)}</div>` : ""}
-          <button class="btn pri" id="updBtn" onclick="doUpdate()">${ic("download", "ic sm")} ${t("Jetzt aktualisieren")}</button>
+          <button class="btn pri" id="updBtn" onclick="doUpdate()">${ic("download", "ic sm")} ${t("Jetzt aktualisieren")}</button><div class="small muted" id="updStand" style="margin-top:8px"></div>
           <p class="small muted" style="margin:8px 0 0">${t("Vorher wird automatisch gesichert. Deine Einstellungen, Keys, Chats und das Gedächtnis bleiben. Danach startet Flexano kurz neu.")}</p></div>`
       : `<p style="margin:12px 0 0">${ic("circle-check", "ic sm")} ${t("Du hast die neueste Version.")}</p>`}
     ${u.last ? `<p class="small muted" style="margin:12px 0 0">${t("Letztes Update:")} ${esc(u.last.from)} → ${esc(u.last.to)} · <a href="#" onclick="event.preventDefault();undoUpdate()">${t("rückgängig machen")}</a></p>` : ""}</div>
@@ -25,14 +25,25 @@ async function loadUpdate(force) {
     <label class="row" style="margin:8px 0"><span class="switch"><input type="checkbox" ${get("update.check") !== false ? "checked" : ""} onchange="setSetting('update.check',this.checked)"><i></i></span> <span class="small">${t("Täglich nachsehen und Bescheid geben")}</span></label>
     <label class="row" style="margin:8px 0"><span class="switch"><input type="checkbox" ${get("update.auto") ? "checked" : ""} onchange="setSetting('update.auto',this.checked)"><i></i></span> <span class="small">${t("Updates automatisch einspielen (mit Backup)")}</span></label>
     <p class="small muted" style="margin:6px 0 0">${t("Im Terminal:")} <code>flexano update</code> · <code>flexano update prüfen</code> · <code>flexano update zurück</code></p></div>`;
+  if (u.laeuft) updFolgen();
+}
+let UPDUHR = 0;
+function updFolgen() {  // zeigt, wie weit das Update ist
+  clearInterval(UPDUHR); let lief = false;
+  UPDUHR = setInterval(async () => {
+    const s = await api("GET", "/api/update/stand").catch(() => null), el = $("updStand");
+    if (!s) return;
+    if (el) el.innerHTML = s.zeilen.map((z) => `<div>${esc(z)}</div>`).join("");
+    if (s.laeuft) lief = true; else if (lief) clearInterval(UPDUHR);
+  }, 1200);
 }
 async function doUpdate() {
-  const b = $("updBtn"); b.disabled = true; b.classList.add("busy"); b.innerHTML = `<span class="spin"></span> ${t("Sichere, lade und installiere … (1–3 Minuten)")}`;
+  const b = $("updBtn"); b.disabled = true; b.classList.add("busy"); b.innerHTML = `<span class="spin"></span> ${t("Sichere, lade und installiere … (1–3 Minuten)")}`; updFolgen();
   try {
     const r = await api("POST", "/api/update/apply");
     b.innerHTML = r.nothing ? t("Schon aktuell") : "✓ " + t("{a} → {b} – starte neu …", { a: r.from, b: r.to });
     if (!r.nothing) waitRestart();
-  } catch (e) { b.disabled = false; b.classList.remove("busy"); b.innerHTML = t("Jetzt aktualisieren"); toast(t("Update ging nicht:") + " " + e.message, 10000); }
+  } catch (e) { b.disabled = false; b.classList.remove("busy"); b.innerHTML = t("Jetzt aktualisieren"); clearInterval(UPDUHR); if ($("updStand")) $("updStand").innerHTML = `<p style="color:var(--bad);margin:0">${esc(e.message)}</p>`; toast(t("Update ging nicht:") + " " + e.message, 10000); }
 }
 async function undoUpdate() {
   if (!await fxConfirm(t("Das letzte Update rückgängig machen? Deine Daten bleiben."))) return;

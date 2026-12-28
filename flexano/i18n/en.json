@@ -4397,5 +4397,21 @@
  "{namen} läuft": "{namen} is running",
  "kein Programm dafür läuft": "no program for this is running",
  "Eingeschaltet verlässt nichts mehr deinen PC": "When on, nothing leaves your PC anymore",
- "braucht einen Key": "needs a key"
+ "braucht einen Key": "needs a key",
+ "Angekündigt war Version {soll}, im Download steckt aber {da} – abgebrochen, nichts verändert.": "Version {soll} was announced, but the download contains {da} – cancelled, nothing changed.",
+ "Das Update läuft gerade …": "The update is running …",
+ "Der Skill ist ungewöhnlich groß – abgelehnt.": "The skill is unusually large – rejected.",
+ "Der Skill kam beschädigt an – versuch es noch einmal.": "The skill arrived damaged – please try again.",
+ "Die neue Version {to} startet nicht ({why}), und zurück ging es auch nicht: {e}. Die Sicherung liegt hier: {backup}": "The new version {to} does not start ({why}), and going back failed too: {e}. The backup is here: {backup}",
+ "Es läuft schon ein Update.": "An update is already running.",
+ "Git ist nicht installiert.": "Git is not installed.",
+ "GitHub hat gerade eine Störung (Fehler {code}).": "GitHub is having problems right now (error {code}).",
+ "GitHub ist gerade nicht erreichbar – hast du Internet?": "GitHub cannot be reached right now – are you online?",
+ "GitHub lässt gerade keine weiteren Anfragen zu – versuch es in einer Stunde noch einmal.": "GitHub is not accepting more requests right now – try again in an hour.",
+ "Installation dauert über 10 Minuten – abgebrochen.": "Installation took more than 10 minutes – cancelled.",
+ "Keine KI eingerichtet – nur die festen Regeln wurden geprüft.": "No AI set up – only the fixed rules were checked.",
+ "Seit diesem Update wurde das Programm noch einmal geändert (jetzt {version}) – automatisch zurück geht das nicht mehr.": "The program was changed again after this update (now {version}) – it can no longer be undone automatically.",
+ "Ungültige Paketnamen: {liste}": "Invalid package names: {liste}",
+ "Update ging nicht": "Update failed",
+ "nach {n} Minuten nicht fertig": "not finished after {n} minutes"
 }

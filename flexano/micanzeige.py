@@ -109,10 +109,15 @@ def _make(text: str):
         return None
 
 
+def an() -> bool:
+    """Hört gerade ein Mikrofon zu?"""
+    return any(end > time.monotonic() for end in _seen.values())
+
+
 async def _watch():
     global _sign
     try:
-        while any(end > time.monotonic() for end in _seen.values()):
+        while an():
             await asyncio.sleep(0.5)
     finally:
         _seen.clear()

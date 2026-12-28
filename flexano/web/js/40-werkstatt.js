@@ -243,7 +243,7 @@ async function loadGallery() {
 function drawGallery() {
   const f = ($("galFilter").value || "").toLowerCase();
   const list = GAL.filter((g) => !f || (g.name + g.description + g.category).toLowerCase().includes(f));
-  $("galCount").textContent = t("{a} von {b}", { a: list.length, b: GAL.length });
+  $("galZahl").textContent = t("{a} von {b}", { a: list.length, b: GAL.length });
   $("galList").innerHTML = list.slice(0, 400).map((g) => `<div style="align-items:flex-start"><label class="row" style="gap:8px;align-items:flex-start;flex:1;flex-wrap:nowrap"><input type="checkbox" class="gsel" value="${esc(g.path)}" ${g.installed ? "disabled" : ""}>
     <span><b style="font-family:var(--font)">${esc(g.name)}</b> ${g.category ? `<span class="badge">${esc(g.category)}</span>` : ""}<br><span class="muted" style="font-family:var(--font)">${esc(g.description)}</span></span></label>${g.installed ? `<span class="badge ok">${t("schon da")}</span>` : ""}</div>`).join("") || `<div>${t("Keine Skills gefunden.")}</div>`;
 }

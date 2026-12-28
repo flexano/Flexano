@@ -14,7 +14,6 @@ Datei zur signierten Liste passt (siehe signatur.py). Der Kanal „neueste“ is
 from __future__ import annotations
 
 import io
-import json
 import os
 import re
 import shutil
@@ -22,19 +21,27 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
-from . import __version__, neustart
+import psutil
+
+from . import __version__, ablage, neustart
 from .config import DATA, PKG, ROOT, pip_args, settings
+from .fehler import swallowed
 from .i18n import t as _t
 
 STATE = DATA / "updates"
 LAST = STATE / "letztes-update.json"
+SPERRE = STATE / "laeuft.json"
 KEEP = {".venv", "venv", ".git", "data", "skills"}  # im Programm-Ordner nie anfassen
 CACHE: dict = {}
 DEFAULT_REPO = "flexano/Flexano"  # offizielle Quelle für Updates
 OLD_REPOS = ("fabianhxxx-alt/flexano",)  # frühere Adresse (Installationen bis 2.0.0) – gilt als offiziell
+STAND: dict = {"laeuft": False, "zeilen": []}  # wie weit das laufende Update ist (für die Anzeige)
+_NUR_EINS = threading.Lock()
 
 
 # ------------------------------------------------------------------ Hilfen
@@ -63,11 +70,17 @@ def is_git() -> bool:
 
 
 def _git(*args, check=True) -> str:
+    # nie nach Name oder Passwort fragen: Niemand würde die Frage sehen, und Flexano hinge fest
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND") or "ssh -oBatchMode=yes", "LC_ALL": "C.UTF-8", "LANGUAGE": "C"}
     try:
-        r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, env=env)
     except FileNotFoundError:  # Git ist nicht installiert
         if check:
-            raise RuntimeError("Git ist nicht installiert.")
+            raise RuntimeError(_t("Git ist nicht installiert.")) from None
+        return ""
+    except subprocess.TimeoutExpired:
+        if check:
+            raise ConnectionError(args[0]) from None
         return ""
     if check and r.returncode:
         raise RuntimeError((r.stderr or r.stdout).strip()[:400])
@@ -79,12 +92,16 @@ def _ver(v: str) -> tuple:
     return tuple(int(x) for x in (nums + ["0", "0", "0"])[:3])
 
 
+def _version_aus(text: str) -> str:
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
+    return m.group(1) if m else ""
+
+
 def current_version() -> str:
     """Version aus der Datei lesen (nicht aus dem Speicher – nach einem Update kann sie neuer sein)."""
     try:
-        m = re.search(r'__version__\s*=\s*"([^"]+)"', (PKG / "__init__.py").read_text())
-        return m.group(1) if m else __version__
-    except Exception:
+        return _version_aus((PKG / "__init__.py").read_text("utf-8")) or __version__
+    except OSError:
         return __version__
 
 
@@ -113,13 +130,27 @@ def check(force: bool = False) -> dict:
             _check_git(info, channel)
         else:
             _check_download(info, channel)
-    except FileNotFoundError:  # 404: Repository gibt es nicht, ist privat oder von GitHub ausgeblendet
-        info["error"] = _t("Das GitHub-Repository „{repo}“ ist nicht erreichbar (nicht gefunden oder nicht öffentlich). "
-                           "Bei einem privaten Repository: GitHub-Token unter Einstellungen → Updates eintragen.", repo=info["repo"])
     except Exception as e:
-        info["error"] = str(e)[:300]
+        info["error"] = _woran(e, info["repo"])
     CACHE.update(ts=time.time(), info=info)
     return info
+
+
+def _woran(e: Exception, r: str) -> str:
+    """Warum ließ sich nicht nachsehen? So, dass man etwas damit anfangen kann."""
+    import httpx
+    text = str(e)
+    if isinstance(e, FileNotFoundError) or re.search(r"repository .*not found|could not read username|permission denied \(publickey", text, re.I):
+        return _t("Das GitHub-Repository „{repo}“ ist nicht erreichbar (nicht gefunden oder nicht öffentlich). "
+                  "Bei einem privaten Repository: GitHub-Token unter Einstellungen → Updates eintragen.", repo=r)
+    code = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else 0
+    if code in (403, 429):
+        return _t("GitHub lässt gerade keine weiteren Anfragen zu – versuch es in einer Stunde noch einmal.")
+    if code:
+        return _t("GitHub hat gerade eine Störung (Fehler {code}).", code=code)
+    if isinstance(e, (httpx.TransportError, ConnectionError)) or re.search(r"could not resolve host|unable to access|connection (timed out|refused|reset)|network is unreachable", text, re.I):
+        return _t("GitHub ist gerade nicht erreichbar – hast du Internet?")
+    return text[:300]
 
 
 def official() -> bool:
@@ -201,8 +232,7 @@ def _check_download(info: dict, channel: str):
     if channel == "neueste":
         c = _http_json(f"{api()}/repos/{r}/commits/main")
         sha = c["sha"]
-        last = json.loads(LAST.read_text()).get("sha", "") if LAST.exists() else ""
-        info.update(latest=f"main@{sha[:7]}", available=sha != last, url=f"{api()}/repos/{r}/tarball/{sha}", sha=sha,
+        info.update(latest=f"main@{sha[:7]}", available=sha != (last() or {}).get("sha", ""), url=f"{api()}/repos/{r}/tarball/{sha}", sha=sha,
                     notes=(c.get("commit") or {}).get("message", "")[:1500])
         return
     rel = None
@@ -223,8 +253,44 @@ def _check_download(info: dict, channel: str):
 
 
 # ------------------------------------------------------------------ Installieren
+def _anderswo() -> bool:
+    """Läuft gerade ein Update in einem anderen Flexano (Terminal ↔ Dashboard)?"""
+    d = ablage.read_json(SPERRE, {}, dict)
+    try:
+        pid = int(d.get("pid") or 0)
+        return pid > 0 and pid != os.getpid() and time.time() - float(d.get("ts") or 0) < 3600 and psutil.pid_exists(pid)
+    except (TypeError, ValueError):
+        return False
+
+
+@contextmanager
+def _allein():
+    if not _NUR_EINS.acquire(blocking=False):
+        raise RuntimeError(_t("Es läuft schon ein Update."))
+    try:
+        if _anderswo():
+            raise RuntimeError(_t("Es läuft schon ein Update."))
+        ablage.write_json(SPERRE, {"pid": os.getpid(), "ts": time.time()})
+        STAND.update(laeuft=True, zeilen=[])
+        try:
+            yield
+        finally:
+            STAND["laeuft"] = False
+            SPERRE.unlink(missing_ok=True)
+    finally:
+        _NUR_EINS.release()
+
+
 def apply(log=print, info: dict | None = None) -> dict:
     """Update einspielen. Gibt {"ok", "from", "to"} zurück. Neustart macht der Aufrufer."""
+    def sag(zeile: str) -> None:
+        STAND["zeilen"].append(zeile.strip())
+        log(zeile)
+    with _allein():
+        return _apply(sag, info)
+
+
+def _apply(log, info: dict | None) -> dict:
     info = info or check(force=True)
     if info.get("error"):
         raise RuntimeError(info["error"])
@@ -236,84 +302,106 @@ def apply(log=print, info: dict | None = None) -> dict:
     log(f"    → {backup}")
     before = current_version()
     rec = {"from": before, "time": time.time(), "mode": info["mode"], "backup": str(backup), "channel": info["channel"]}
-    if info["mode"] == "git":
-        log(_t("2/4 Hole die neue Version (git) …"))
-        try:
-            if _git("status", "--porcelain", "--untracked-files=no").strip():  # von Hand geändert → beiseitelegen statt abbrechen
-                _git("stash", "push", "-m", "flexano-update " + time.strftime("%Y-%m-%d %H:%M"))
-                rec["stashed"] = True
-                log(_t("    Eigene Änderungen im Programm-Ordner beiseitegelegt (git stash) – nichts geht verloren."))
-            rec["prev_head"] = _git("rev-parse", "HEAD").strip()
-            if info.get("expect") is not None:
-                _verify_git(info["target"], info["expect"])
-            kept = git_switch(info["target"], rec["prev_head"])
-            if kept:
-                rec["kept_branch"] = kept
-                log(_t("    Alter Stand passte nicht zu GitHub – als Zweig „{b}“ aufgehoben, dann gewechselt.", b=kept))
-        except UpdateRefused:
-            raise
-        except Exception as e:  # Git klappt gar nicht → neue Version einfach als Paket laden (wie ohne Git)
-            log("    ⚠️ " + _t("Git ging nicht ({why}) – lade die neue Version direkt herunter.", why=str(e)[:160]))
-            rec["mode"] = "download"
-            tgt = str(info.get("target") or "").replace("origin/", "")
-            url = info.get("url") or f"{api()}/repos/{repo()}/tarball/{tgt or 'main'}"
-            rec["old_copy"] = str(_replace_from_tarball(url, log, **_exp(info)))
-    else:
-        log(_t("2/4 Lade die neue Version herunter …"))
-        rec["old_copy"] = str(_replace_from_tarball(info["url"], log, **_exp(info)))
-        rec["sha"] = info.get("sha", "")
+    _neue_version(info, rec, log)
     rec["to"] = current_version()
-    prior = LAST.read_text() if LAST.exists() else None  # vorheriges Update merken (falls dieses scheitert)
-    LAST.write_text(json.dumps(rec, indent=1))  # ab hier kann „zurück“ immer helfen
+    davor = last()  # das vorige Update merken (falls dieses scheitert)
+    ablage.write_json(LAST, rec)  # ab hier kann „zurück“ immer helfen
     log(_t("3/4 Aktualisiere Pakete …"))
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", *pip_args()], capture_output=True, text=True)
-    if r.returncode:
-        log("    ⚠️ " + _t("Pakete: {info}", info=(r.stderr or r.stdout)[-300:]))
+    if schief := _pakete():
+        log("    ⚠️ " + _t("Pakete: {info}", info=schief))
     log(_t("4/4 Probelauf der neuen Version …"))
     ok, why = selftest()
     if not ok:  # neue Version lädt nicht → sofort zurück, der Nutzer merkt nichts Schlimmes
         log("    ✘ " + _t("Neue Version startet nicht ({why}) – gehe automatisch zurück auf {before}", why=why, before=before))
-        _restore(rec)
-        if prior:
-            LAST.write_text(prior)  # „zurück“ gilt wieder für das vorige, gute Update
+        try:
+            _restore(rec)
+        except Exception as e:
+            raise RuntimeError(_t("Die neue Version {to} startet nicht ({why}), und zurück ging es auch nicht: {e}. Die Sicherung liegt hier: {backup}",
+                                  to=rec["to"], why=why, e=str(e)[:200], backup=backup)) from e
+        _pakete()
+        if davor:
+            ablage.write_json(LAST, davor)  # „zurück“ gilt wieder für das vorige, gute Update
         else:
             LAST.unlink(missing_ok=True)
         raise RuntimeError(_t("Die neue Version {to} ließ sich nicht starten – Flexano ist automatisch bei {before} geblieben. ({why})", to=rec["to"], before=before, why=why))
     # Die NEUE Version darf selbst aufräumen/umstellen (Migrationen) – auch wenn dieses alte Update-Programm sie nicht kennt
-    r = subprocess.run([sys.executable, "-m", "flexano", "_nach_update", before], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
-                       env={**os.environ, "PYTHONPATH": str(ROOT)})
-    if r.returncode:
-        log("    ⚠️ " + _t("Nach-Update-Schritt: {info}", info=(r.stderr or r.stdout)[-300:]))
+    if schief := _python("-m", "flexano", "_nach_update", before, zeit=300):
+        log("    ⚠️ " + _t("Nach-Update-Schritt: {info}", info=schief))
     log("✔ " + _t("Fertig: {von} → {nach}", von=before, nach=rec["to"]))
     CACHE.clear()
     return {"ok": True, "from": before, "to": rec["to"]}
 
 
+def _neue_version(info: dict, rec: dict, log) -> None:
+    """Die Programm-Dateien austauschen. Trägt in `rec` ein, wie es wieder zurückgeht."""
+    if info["mode"] != "git":
+        log(_t("2/4 Lade die neue Version herunter …"))
+        rec["old_copy"] = str(_replace_from_tarball(info["url"], log, **_soll(info)))
+        rec["sha"] = info.get("sha", "")
+        return
+    log(_t("2/4 Hole die neue Version (git) …"))
+    try:
+        rec["prev_head"] = _git("rev-parse", "HEAD").strip()
+        _pruefe_git(info)
+        if _git("status", "--porcelain", "--untracked-files=no").strip():  # von Hand geändert → beiseitelegen statt abbrechen
+            name = "flexano-update " + time.strftime("%Y-%m-%d %H:%M:%S")
+            _git("stash", "push", "-m", name)
+            rec["stashed"] = name
+            log(_t("    Eigene Änderungen im Programm-Ordner beiseitegelegt (git stash) – nichts geht verloren."))
+        if kept := git_switch(info["target"], rec["prev_head"]):
+            rec["kept_branch"] = kept
+            log(_t("    Alter Stand passte nicht zu GitHub – als Zweig „{b}“ aufgehoben, dann gewechselt.", b=kept))
+        rec["new_head"] = _git("rev-parse", "HEAD").strip()
+    except UpdateRefused:
+        raise
+    except Exception as e:  # Git klappt gar nicht → neue Version einfach als Paket laden (wie ohne Git)
+        log("    ⚠️ " + _t("Git ging nicht ({why}) – lade die neue Version direkt herunter.", why=str(e)[:160]))
+        rec["mode"] = "download"
+        tgt = str(info.get("target") or "").replace("origin/", "")
+        url = info.get("url") or f"{api()}/repos/{repo()}/tarball/{tgt or 'main'}"
+        rec["old_copy"] = str(_replace_from_tarball(url, log, **_soll(info)))
+
+
+def _python(*args, zeit: int = 300, env: dict | None = None) -> str:
+    """Etwas mit Flexanos Python im Programm-Ordner ausführen → "" oder was schiefging (nur das Ende)"""
+    try:
+        r = subprocess.run([sys.executable, *args], cwd=str(ROOT), stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=zeit,
+                           env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONUTF8": "1", **(env or {})})
+    except subprocess.TimeoutExpired:
+        return _t("nach {n} Minuten nicht fertig", n=max(1, round(zeit / 60)))
+    except OSError as e:
+        return str(e)[:200]
+    return (r.stderr or r.stdout or f"Code {r.returncode}").strip()[-300:] if r.returncode else ""
+
+
+def _pakete() -> str:
+    """Pakete passend zur Version nachinstallieren. Geht das nicht (kein Internet), zeigt der Probelauf, ob die vorhandenen reichen."""
+    return _python("-m", "pip", "install", "-q", "--disable-pip-version-check", *map(str, pip_args()), zeit=1800)
+
+
 def selftest() -> tuple[bool, str]:
     """Lädt die (neue) Version in einem eigenen Prozess – ohne sie zu starten."""
-    r = subprocess.run([sys.executable, "-c", "import flexano.server, flexano.cli, flexano.agent; print('ok')"], cwd=str(ROOT),
-                       capture_output=True, text=True, timeout=120, env={**os.environ, "PYTHONPATH": str(ROOT), "FLEXANO_SELFTEST": "1"})
-    if r.returncode == 0 and "ok" in r.stdout:
-        return True, ""
-    return False, (r.stderr or r.stdout).strip().splitlines()[-1][:200] if (r.stderr or r.stdout).strip() else f"Code {r.returncode}"
+    schief = _python("-c", "import flexano.server, flexano.cli, flexano.agent", zeit=180, env={"FLEXANO_SELFTEST": "1"})
+    return not schief, (schief.splitlines() or [""])[-1][:200]
 
 
 def _backup() -> Path:
-    import argparse
-    import contextlib
     from . import cli
-    base = Path.home() / "Flexano-Backups"
-    with contextlib.redirect_stdout(io.StringIO()):
-        cli.cmd_backup(argparse.Namespace(ziel=str(base)))
-    return max(base.glob("Flexano-Backup-*"), key=lambda p: p.stat().st_mtime)
+    return cli.alles_sichern(Path.home() / "Flexano-Backups")[0]
 
 
 class UpdateRefused(RuntimeError):
     """Signatur/Dateien passen nicht – es wird nichts verändert."""
 
 
-def _exp(info: dict) -> dict:
-    return {"expect": info["expect"]} if info.get("expect") is not None else {}
+def _soll(info: dict) -> dict:
+    """Was im Download stecken muss: genau die signierten Dateien und (bei fertigen Versionen) die angekündigte Version"""
+    return {"expect": info.get("expect"), "version": info["latest"] if info.get("channel") != "neueste" else ""}
+
+
+def _check_version(da: str, soll: str) -> None:
+    if soll and _ver(da) != _ver(soll):
+        raise UpdateRefused(_t("Angekündigt war Version {soll}, im Download steckt aber {da} – abgebrochen, nichts verändert.", soll=soll, da=da or "?"))
 
 
 def _check_files(expected: dict, actual: dict) -> None:
@@ -322,6 +410,13 @@ def _check_files(expected: dict, actual: dict) -> None:
     if bad:
         raise UpdateRefused(_t("Die heruntergeladene Version passt nicht zur Signatur ({was}) – abgebrochen, nichts verändert.",
                                was=", ".join(bad[:3])))
+
+
+def _pruefe_git(info: dict) -> None:
+    soll = _soll(info)
+    _check_version(_version_aus(_git("show", f"{info['target']}:flexano/__init__.py")), soll["version"])
+    if soll["expect"] is not None:
+        _verify_git(info["target"], soll["expect"])
 
 
 def _verify_git(target: str, expected: dict) -> None:
@@ -334,23 +429,24 @@ def _verify_git(target: str, expected: dict) -> None:
     _check_files(expected, signatur.from_tar(r.stdout))
 
 
-def _replace_from_tarball(url: str, log, expect: dict | None = None) -> Path:
-    import httpx
-    h = {"User-Agent": "Flexano-Updater"}
-    if settings.secret("github_token"):
-        h["Authorization"] = f"Bearer {settings.secret('github_token')}"
-    data = httpx.get(url, headers=h, timeout=180, follow_redirects=True).content
+def _entpacken(data: bytes, ziel: Path) -> None:
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+        for m in t.getmembers():  # Sicherheit: nur echte Dateien und Ordner, nichts außerhalb des Ordners entpacken
+            if m.name.startswith(("/", "\\")) or ":" in m.name or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
+                raise RuntimeError(_t("Unsicherer Eintrag im Download: {name}", name=m.name))
+        t.extractall(ziel, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+
+
+def _replace_from_tarball(url: str, log, expect: dict | None = None, version: str = "") -> Path:
+    data = _download(url)
     tmp = Path(tempfile.mkdtemp(prefix="flexano-update-"))
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-            for m in t.getmembers():  # Sicherheit: nichts außerhalb des Ordners entpacken
-                if m.name.startswith(("/", "\\")) or ":" in m.name or ".." in Path(m.name).parts or m.issym() or m.islnk():
-                    raise RuntimeError(_t("Unsicherer Eintrag im Download: {name}", name=m.name))
-            t.extractall(tmp)
+        _entpacken(data, tmp)
         roots = [p for p in tmp.iterdir() if p.is_dir()]
         new = roots[0] if len(roots) == 1 else tmp
         if not (new / "flexano" / "__init__.py").exists():
             raise RuntimeError(_t("Der Download sieht nicht wie Flexano aus – abgebrochen, nichts verändert."))
+        _check_version(_version_aus((new / "flexano" / "__init__.py").read_text("utf-8")), version)
         if expect is not None:
             from . import signatur
             _check_files(expect, signatur.from_dir(new))
@@ -377,54 +473,79 @@ def _force(fn, path, _exc):
     fn(path)
 
 
+def _weg(p: Path) -> None:
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p, onerror=_force)
+    else:
+        p.unlink(missing_ok=True)
+
+
 def _sync(src: Path, dst: Path, exact: bool = False):
     """Programm-Dateien aus src nach dst. Eigene Dateien im Programm-Ordner bleiben liegen –
     nur bei exact=True (Rückgängig) wird der alte Stand genau wiederhergestellt."""
-    if exact:
-        for p in dst.iterdir():
-            if p.name in KEEP:
-                continue
-            if not (src / p.name).exists():
-                shutil.rmtree(p, onerror=_force) if p.is_dir() else p.unlink()
-    for p in src.iterdir():
-        if p.name in KEEP:
-            continue
-        target = dst / p.name
+    neu = [p for p in src.iterdir() if p.name not in KEEP]
+    for p in neu:  # erst alles daneben kopieren: Geht dabei etwas schief (Platte voll, Strom weg), läuft die alte Version noch
+        daneben = dst / f"{p.name}.neu"
+        _weg(daneben)
         if p.is_dir():
-            if target.exists():
-                shutil.rmtree(target, onerror=_force)
-            shutil.copytree(p, target, ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(p, daneben, ignore=shutil.ignore_patterns("__pycache__"))
         else:
-            shutil.copy2(p, target)
+            shutil.copy2(p, daneben)
+    for p in neu:  # … dann nur noch umbenennen
+        ziel, daneben, alt = dst / p.name, dst / f"{p.name}.neu", dst / f"{p.name}.alt"
+        if ziel.is_dir():
+            _weg(alt)
+            os.replace(ziel, alt)
+        os.replace(daneben, ziel)
+        _weg(alt)
+    if exact:
+        da = {p.name for p in neu} | KEEP
+        for p in dst.iterdir():
+            if p.name not in da:
+                _weg(p)
 
 
 # ------------------------------------------------------------------ Rückgängig
 def last() -> dict | None:
-    try:
-        return json.loads(LAST.read_text())
-    except Exception:
-        return None
+    return ablage.read_json(LAST, {}, dict) or None
 
 
 def _restore(rec: dict):
     if rec["mode"] == "git":
         _git("reset", "--hard", rec["prev_head"])
     else:
-        old = Path(rec.get("old_copy", ""))
-        if not old.exists():
+        old = Path(rec.get("old_copy") or "-")
+        if not old.is_dir():
             raise RuntimeError(_t("Die alte Version ist nicht mehr da. Nimm die Sicherung:") + " " + rec.get("backup", ""))
         _sync(old, ROOT, exact=True)
+    if isinstance(rec.get("stashed"), str):  # was beim Update beiseitegelegt wurde, gehört zum alten Stand
+        try:
+            platz = next((z.split(" ")[0] for z in _git("stash", "list", "--format=%gd %s").splitlines() if z.endswith(rec["stashed"])), "")
+            if platz:
+                _git("stash", "pop", platz)
+        except RuntimeError:
+            swallowed()  # bleibt im Stash liegen
 
 
 def rollback(log=print) -> dict:
+    with _allein():
+        return _rollback(log)
+
+
+def _rollback(log) -> dict:
     rec = last()
     if not rec:
         raise RuntimeError(_t("Es gibt kein Update, das man rückgängig machen könnte."))
-    if rec["mode"] == "git" and _git("status", "--porcelain", "--untracked-files=no").strip():
-        raise RuntimeError(_t("Im Programm-Ordner gibt es Änderungen von Hand – zuerst prüfen (git status)."))
+    if rec["mode"] == "git":
+        if _git("status", "--porcelain", "--untracked-files=no").strip():
+            raise RuntimeError(_t("Im Programm-Ordner gibt es Änderungen von Hand – zuerst prüfen (git status)."))
+        jetzt = _git("rev-parse", "HEAD").strip()
+        if (rec["new_head"] != jetzt) if rec.get("new_head") else (rec.get("to") != current_version()):
+            raise RuntimeError(_t("Seit diesem Update wurde das Programm noch einmal geändert (jetzt {version}) – automatisch zurück geht das nicht mehr.", version=current_version()))
     _restore(rec)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", *pip_args()], capture_output=True)
+    _pakete()
     LAST.unlink(missing_ok=True)
+    settings.set("_update_kaputt", rec.get("to") or "")  # nicht morgen von selbst wieder einspielen
     CACHE.clear()
     log(_t("Zurück auf Version {version}.", version=current_version()))
     return {"ok": True, "version": current_version()}
@@ -433,6 +554,7 @@ def rollback(log=print) -> dict:
 # ------------------------------------------------------------------ Automatik (einmal am Tag)
 async def periodic(broadcast=None):
     import asyncio
+    from . import push, store
     if not settings.get("update.check", True):
         return
     info = await asyncio.to_thread(check, True)
@@ -442,13 +564,24 @@ async def periodic(broadcast=None):
         settings.set("_update_told", info["latest"])
         if broadcast:
             await broadcast({"type": "update", "latest": info["latest"], "current": info["current"], "notes": info["notes"][:600]})
-        from . import push
         await push.send("⬆️ " + _t("Flexano-Update verfügbar"), _t("Version {neu} ist da (du hast {alt}). Einstellungen → Updates oder: flexano update", neu=info["latest"], alt=info["current"]), "info", phone=False)
-    if settings.get("update.auto") and info.get("mode") and not info.get("error"):
-        from . import store
+    if settings.get("update.auto") and not info.get("error") and settings.get("_update_kaputt") != info["latest"] and await _ruhe():
         try:
             res = await asyncio.to_thread(apply, lambda m: store.log("Update: " + m), info)
             store.log(f"Automatisches Update {res['from']} → {res['to']} – starte neu")
             neustart.bald()
-        except Exception as e:
+        except Exception as e:  # diese Version nicht jeden Tag aufs Neue versuchen
+            settings.set("_update_kaputt", info["latest"])
             store.log(f"Automatisches Update ging nicht: {e}", "warn")
+            await push.send("⬆️ " + _t("Update ging nicht"), str(e)[:300], "info", phone=False)
+
+
+async def _ruhe(warten: float = 60, hoechstens: int = 240) -> bool:
+    """Erst einspielen, wenn gerade nichts läuft: Der Neustart würde deine Aufgabe mittendrin abbrechen."""
+    import asyncio
+    from . import agent, live, micanzeige
+    for _ in range(hoechstens):
+        if not (agent.ACTIVE_RUNS or (live.LIVE and live.LIVE.state != "aus") or micanzeige.an()):
+            return True
+        await asyncio.sleep(warten)
+    return False

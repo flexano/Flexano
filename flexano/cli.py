@@ -573,15 +573,22 @@ def cmd_backup(a=None):
         ordner, r = ziel.parent, sicherung.erstellen(ziel)
         say(f"{OK} " + _t("Gespeichert:") + f" {B}{r['pfad']}{X}  ({r['groesse'] // 1024} KB)")
     else:
-        ordner = ziel / f"Flexano-Backup-{time.strftime('%Y-%m-%d_%H%M%S')}"
-        r = sicherung.erstellen(ordner / "Flexano-Daten.zip")
-        _programm_sichern(ordner)
+        ordner, r = alles_sichern(ziel)
         say(f"{OK} " + _t("Gespeichert im Ordner:") + f" {B}{ordner}{X}  ({sum(f.stat().st_size for f in ordner.iterdir()) // 1024} KB)")
         say("   " + _t("Darin: deine Daten, das Programm und eine Anleitung zum Wiederherstellen"))
     if r["ausgelassen"]:
         say(f"{WARN} " + _t("Nicht dabei: {liste}", liste=", ".join(f"{n} – {g}" for n, g in r["ausgelassen"][:5])) + (" …" if len(r["ausgelassen"]) > 5 else ""))
     say(f"{WARN} " + _t("API-Keys und Tresor sind aus Sicherheit NICHT dabei."))
     say(f"{D}" + _t("Zurückspielen: {befehl}", befehl=f'flexano backup zurück "{r["pfad"]}"') + X)
+
+
+def alles_sichern(ziel: Path) -> tuple[Path, dict]:
+    """Daten und Programm in einen neuen Ordner → (Ordner, was gesichert wurde)"""
+    from . import sicherung
+    ordner = ziel / f"Flexano-Backup-{time.strftime('%Y-%m-%d_%H%M%S')}"
+    r = sicherung.erstellen(ordner / "Flexano-Daten.zip")
+    _programm_sichern(ordner)
+    return ordner, r
 
 
 def _programm_sichern(ordner: Path) -> None:

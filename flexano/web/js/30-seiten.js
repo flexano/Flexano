@@ -442,8 +442,8 @@ function teamLive(ev) {
 let SKILLS = [];
 // ---- Skill-Katalog (ClawHub): suchen, prüfen, nur die Anleitung übernehmen (ausgeschaltet)
 let HUB = [];
-async function hubSearch() {
-  const box = $("hubResults"); box.innerHTML = `<p class="muted">${t("Suche …")}</p>`;
+async function katalogSuche() {
+  const box = $("katTreffer"); box.innerHTML = `<p class="muted">${t("Suche …")}</p>`;
   try { HUB = (await api("GET", `/api/skillkatalog?q=${encodeURIComponent($("hubQ").value.trim())}`)).items || []; }
   catch (e) { box.innerHTML = `<p class="muted">⚠️ ${esc(e.message)}</p>`; return; }
   box.innerHTML = HUB.map((s, i) => `<div class="card"><b>${esc(s.name)}</b> <span class="badge warn">${t("nicht geprüft")}</span>

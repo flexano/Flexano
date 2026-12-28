@@ -752,8 +752,10 @@ async def skills_katalog_install(slug: str, body: dict):
     from . import skillhub
     try:
         r = await skillhub.install(slug, str(body.get("version") or ""), bool(body.get("accept_warning")), str(body.get("owner") or ""))
-    except (ValueError, FileNotFoundError) as e:
-        raise HTTPException(400, _t(str(e)) if isinstance(e, ValueError) else _t("Diesen Skill gibt es nicht."))
+    except Eingabefehler:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(400, _t("Diesen Skill gibt es nicht."))
     except Exception as e:
         raise HTTPException(502, _t("Der Skill-Katalog (ClawHub) ist gerade nicht erreichbar: {e}", e=str(e)[:200]))
     r.pop("text", None)

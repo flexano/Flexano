@@ -136,7 +136,14 @@ async def commands_list(where: str = "dashboard"):
 async def update_check(force: int = 0):
     from .. import updater
     info = await asyncio.to_thread(updater.check, bool(force))
-    return {**info, "last": updater.last()}
+    return {**{k: v for k, v in info.items() if k != "expect"}, "last": updater.last(), "laeuft": updater.STAND["laeuft"]}
+
+
+@app.get("/api/update/stand")
+async def update_stand():
+    """Wie weit ist das laufende Update? (für die Anzeige)"""
+    from .. import updater
+    return {"laeuft": updater.STAND["laeuft"], "zeilen": updater.STAND["zeilen"][-12:]}
 
 
 @app.post("/api/update/apply")

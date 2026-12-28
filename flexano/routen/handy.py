@@ -181,7 +181,7 @@ async def handy_update_anstossen():
 @app.get("/api/handy/app-dateien")
 async def handy_app_dateien():
     info, err = await handy.best_apk()
-    return {"local": [{k: v for k, v in i.items() if k != "path"} for i in handy.local_apks()],
+    return {"local": [{k: v for k, v in i.items() if k != "path"} for i in await asyncio.to_thread(handy.local_apks)],
             "best": {k: v for k, v in (info or {}).items() if k not in ("api_url", "path")}, "github_error": err,
             "devices": [handy.public(d) for d in handy.devices()]}
 
@@ -193,7 +193,7 @@ async def handy_app_datei(request: Request):
     if not getattr(f, "filename", None):
         raise HTTPException(400, _t("Bitte eine .apk-Datei wählen."))
     try:
-        i = handy.save_local_apk(f.filename, await f.read())
+        i = await asyncio.to_thread(handy.save_local_apk, f.filename, await f.read())
     except ValueError as e:
         raise HTTPException(400, _t(str(e)))
     return {k: v for k, v in i.items() if k != "path"}
