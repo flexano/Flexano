@@ -31,7 +31,7 @@ from ..server import (  # noqa: E402
 
 @app.get("/api/voice/options")
 async def voice_options():
-    return {**voice_mod.options(), "install_state": voice_mod.INSTALL_STATE, "wake_names": voice_mod.wake_names()}
+    return {**await asyncio.to_thread(voice_mod.options), "install_state": voice_mod.INSTALL_STATE, "wake_names": voice_mod.wake_names(alle=False)}
 
 
 @app.post("/api/voice/tts")
@@ -51,20 +51,20 @@ async def voice_tts(body: dict):
 async def voice_voices(engine: str):
     if engine == "elevenlabs":
         return await voice_mod.elevenlabs_voices()
-    return voice_mod.VOICES.get(engine, [])
+    return voice_mod.stimmen(engine)
 
 
 @app.get("/api/speech")
 async def speech_overview():
     from .. import speech
-    return speech.overview()
+    return await asyncio.to_thread(speech.overview)
 
 
 @app.post("/api/speech/discover")
 async def speech_discover():
     from .. import speech
     await speech.discover(force=True)
-    return speech.overview()
+    return await asyncio.to_thread(speech.overview)
 
 
 @app.post("/api/voice/hear")
@@ -72,16 +72,13 @@ async def voice_hear(file: UploadFile = File(...), mode: str = "wake"):
     """Ein Stück Sprache: erkennen und (im Weckwort-Modus) prüfen, ob Flexano gerufen wurde."""
     audio, name = await file.read(), file.filename or "audio.webm"
     from .. import speaker
-    who = await speaker.check(audio, name)
-    if not who["ok"]:  # Stimmerkennung: das warst nicht du
-        return {"text": "", "wake": False, "command": "", "not_you": True, "score": who.get("score")}
     try:
+        who = await speaker.check(audio)
+        if not who["ok"]:  # Stimmerkennung: das warst nicht du
+            return {"text": "", "wake": False, "command": "", "not_you": True, "score": who.get("score")}
         text = await voice_mod.stt(audio, name)
     except Exception as e:
         raise HTTPException(400, str(e)[:300])
-    from .. import live
-    if live.ghost(text):
-        text = ""
     if mode == "wake":
         wake, cmd = voice_mod.find_wake(text)
         return {"text": text, "wake": wake, "command": cmd}
@@ -303,9 +300,11 @@ async def speaker_enroll(files: list[UploadFile] = File(...)):
 @app.post("/api/voice/speaker/test")
 async def speaker_test(file: UploadFile = File(...)):
     from .. import speaker
-    s = await speaker.score(await file.read(), file.filename or "probe.webm")
-    thr = float(settings.get("voice.speaker_threshold") or 0.5)
-    return {"score": s, "threshold": thr, "ok": s is not None and s >= thr}
+    try:
+        s = await speaker.score(await file.read())
+    except Exception as e:
+        raise HTTPException(400, str(e)[:300])
+    return {"score": s, "threshold": speaker.schwelle(), "ok": s is not None and s >= speaker.schwelle()}
 
 
 @app.delete("/api/voice/speaker")
@@ -324,5 +323,8 @@ async def voice_addressed(body: dict):
 
 @app.post("/api/voice/install")
 async def voice_install(body: dict):
-    nebenbei(voice_mod.install(body.get("what", ""), body.get("voice", "")))
+    what = str(body.get("what") or "")
+    if what not in voice_mod.INSTALLIERBAR:
+        raise HTTPException(400, _t("Das lässt sich hier nicht installieren."))
+    nebenbei(voice_mod.install(what, str(body.get("voice") or "")))
     return {"ok": True}

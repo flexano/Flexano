@@ -161,7 +161,7 @@ def want_voice_reply(spoke: bool) -> bool:
 async def voice_note(text: str) -> bytes:
     """Antwort als Sprachnachricht (OGG/Opus) – mit der besten verfügbaren Stimme."""
     from . import speech
-    data, _ = await speech.speak(kanaltext.schlicht(text)[0][:2500])
+    data, _ = await speech.speak(text)
     return await speech.to_ogg_opus(data)
 
 

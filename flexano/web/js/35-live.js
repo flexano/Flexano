@@ -51,7 +51,7 @@ function lvEvent(ev) {
   const img = ev.img; LV = { ...LV, ...ev, img: undefined };
   if (img !== undefined) { if (img) $("lvImg").src = "data:image/jpeg;base64," + img; else $("lvImg").removeAttribute("src"); $("lvImg").classList.toggle("hide", !img); }
   lvBadge();
-  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text, LVVOICE); }
+  if (lvSpeakOn() && $("p-live").classList.contains("on")) for (const m of LV.log) if (m.who !== "du" && m.who !== "verbrauch" && m.who !== "schreibt" && m.ts > LVSPOKEN) { LVSPOKEN = m.ts; speak(m.text, { here: LVVOICE }); }
   lvDraw();
 }
 function lvDraw() {

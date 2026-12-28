@@ -97,6 +97,15 @@ def frag(text, sid=None, *, erlaubt=True, **kw):
     return asyncio.run(los())
 
 
+def gezeigt(evs):
+    """Was am Ende auf dem Bildschirm steht, bevor die fertige Antwort kommt"""
+    text = ""
+    for e in evs:
+        if e["type"] == "delta":
+            text = e["text"] if e.get("reset") else text + e["text"]
+    return text
+
+
 def namen(anfrage):
     return [t["name"] for t in anfrage["tools"]]
 
@@ -433,6 +442,15 @@ def test_nachricht_waehrend_der_arbeit(modell):
     ans, evs, _ = frag("Erzähl mir etwas über den Hekla")
     assert ans == "The volcano is active." and "Bitte auf Englisch" in modell.anfragen[1]["messages"][-1]["content"]
     assert [e for e in evs if e["type"] == "steer" and e["consumed"]]
+    assert gezeigt(evs) == ans  # die erste Antwort bleibt nicht davor stehen
+
+
+def test_nach_einem_einwand_steht_nur_die_neue_antwort_da(modell):
+    settings.set("boost.checker", "streng")
+    modell.pruefer = {"ok": False, "problem": "Falsche Zahl"}
+    modell.antworten = [("calculator", {"expression": "1+1"}), "Das Ergebnis ist drei.", "Das Ergebnis ist zwei."]
+    ans, evs, _ = frag("Rechne bitte eins plus eins aus und erkläre mir das Ergebnis ausführlich")
+    assert ans == "Das Ergebnis ist zwei." and gezeigt(evs) == ans
 
 
 def test_sub_agent_aendert_nichts_am_auftraggeber(modell):

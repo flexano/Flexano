@@ -523,7 +523,7 @@ class Agent:
             if not s.ctx.inbox or self.depth or s.ctx.stats.get("cancel"):
                 break
             await self.emit({"type": "status", "text": _t("Baue deine Zusatz-Nachricht noch ein …")})
-            answer, _ = await s.lauf()
+            answer, _ = await s.nochmal()
         return answer
 
     def _zweifel(self, ctx: Ctx, b: dict) -> bool:
@@ -542,7 +542,7 @@ class Agent:
         s.msgs.append({"role": "user", "content": f"Ein Prüfer hat deine Antwort bemängelt: {problem}\nKorrigiere das (bei Bedarf mit Werkzeugen) und gib dann die endgültige Antwort."})
         s.models, s.zweck, s.runden = R["escalate"] or (R["worker"] if R["level"] < 2 else R["planner"]), "verbessern", 6
         try:
-            new, _ = await s.lauf()
+            new, _ = await s.nochmal()
         except ProviderError:
             return answer  # Verbessern nicht möglich (z. B. Limit) – die fertige Antwort trotzdem liefern
         return answer if junk_answer(new) else new

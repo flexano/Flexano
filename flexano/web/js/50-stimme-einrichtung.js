@@ -147,16 +147,17 @@ async function drawSpeech(fresh) {
   const o = await api(fresh ? "POST" : "GET", fresh ? "/api/speech/discover" : "/api/speech").catch(() => null); if (!o) return;
   const v = VOPT?.settings || {}, mode = v.channel_reply || "wenn_sprache";
   const chain = (list, last) => list.length ? list.map((x, i) => `<span class="badge ${x.ref === last ? "free" : ""}" title="${esc(x.ref)}">${i + 1}. ${esc(x.label)}${x.ref === last ? " ✓" : ""}</span>`).join(" ") : `<span class="small muted">${t("nichts gefunden")}</span>`;
-  el.innerHTML = `
-    <div class="spkbox"><b style="font-size:13px">${ic("zap", "ic sm")} ${t("Antworten beim Sprechen & Telefonieren")}</b>
+  $("vTalk").innerHTML = `
+    <div class="spkbox" style="margin-top:0"><b style="font-size:13px">${ic("zap", "ic sm")} ${t("Antworten beim Sprechen & Telefonieren")}</b>
       <div class="seg" style="flex-wrap:wrap;margin:8px 0 4px">${[["schnell", "⚡ " + t("Schnell")], ["gruendlich", "🧠 " + t("Gründlich")]].map(([k, l]) => `<button class="${k === (v.call_model || "schnell") ? "on" : ""}" onclick="voiceSet('call_model','${k}').then(()=>drawSpeech())">${l}</button>`).join("")}</div>
       <p class="small muted" style="margin:4px 0 0">${(v.call_model || "schnell") === "schnell" ? t("Ein kleines, flottes Modell antwortet sofort. Schwere Aufgaben (Recherche, mehrere Schritte, Programmieren) macht das große Modell im Hintergrund – Flexano sagt dir das Ergebnis, sobald es fertig ist.") : t("Das große Modell antwortet direkt – gründlicher, aber du wartest länger auf jede Antwort.")}</p></div>
     <div class="spkbox"><b style="font-size:13px">${ic("audio-lines", "ic sm")} ${t("Telefonieren")}</b>
       <p class="small muted">${t("Sag Flexano z. B. „Ruf mich an, wenn der Download fertig ist“ – dann klingelt es am PC und auf dem Handy (Telegram mit „Annehmen“-Knopf, ntfy …). In Telegram kannst du mit <b>/anruf</b> selbst anrufen.")}</p>
       <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm pri" onclick="callNow()">${ic("audio-lines", "ic sm")} ${t("Jetzt telefonieren")}</button><button class="btn sm" onclick="testCall(this)">${ic("bell", "ic sm")} ${t("Test: Flexano ruft mich an")}</button></div></div>
-    <div class="spkbox"><b style="font-size:13px">${ic("message-square", "ic sm")} ${t("Sprachnachrichten (Telegram, Discord, Signal, Matrix)")}</b>
+    <div class="spkbox" style="margin-bottom:0"><b style="font-size:13px">${ic("message-square", "ic sm")} ${t("Sprachnachrichten (Telegram, Discord, Signal, Matrix)")}</b>
       <p class="small muted">${t("Schick Flexano einfach eine Sprachnachricht. Antwort als Sprachnachricht:")}</p>
-      <div class="seg" style="flex-wrap:wrap">${[["wenn_sprache", t("Wenn ich spreche")], ["immer", t("Immer")], ["nie", t("Nie (nur Text)")]].map(([k, l]) => `<button class="${k === mode ? "on" : ""}" onclick="voiceSet('channel_reply','${k}').then(()=>drawSpeech())">${l}</button>`).join("")}</div></div>
+      <div class="seg" style="flex-wrap:wrap">${[["wenn_sprache", t("Wenn ich spreche")], ["immer", t("Immer")], ["nie", t("Nie (nur Text)")]].map(([k, l]) => `<button class="${k === mode ? "on" : ""}" onclick="voiceSet('channel_reply','${k}').then(()=>drawSpeech())">${l}</button>`).join("")}</div></div>`;
+  el.innerHTML = `
     <div class="spkbox"><b style="font-size:13px">${ic("sparkles", "ic sm")} ${t("Sprach-Anbieter (richtet Flexano selbst ein)")}</b>
       <p class="small muted">${t("Flexano durchsucht alle deine Anbieter nach Sprach-Modellen – auch neue oder eigene. Fällt einer aus, springt der nächste ein.")}</p>
       <div class="small" style="margin:6px 0"><b>${t("Hören:")}</b> ${chain(o.stt, o.last?.stt)}</div>

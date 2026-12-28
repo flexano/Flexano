@@ -13,6 +13,15 @@ for _k in ("DISPLAY", "WAYLAND_DISPLAY"):  # nie der echte Bildschirm: Ein Test 
 
 
 @pytest.fixture(autouse=True)
+def keine_echten_meldungen():
+    """Nie echte Desktop-Meldungen: Sonst meldet jeder Testlauf dem Nutzer „Neues Handy gekoppelt“.
+    Bleibt absichtlich ersetzt – Meldungen laufen im Hintergrund und können erst nach dem Test ankommen."""
+    from flexano import osapi
+    osapi.notify = lambda title, text="": True
+    yield
+
+
+@pytest.fixture(autouse=True)
 def extras_an():
     """Die Tests prüfen auch 3D-Werkstatt, GitHub & Co. – die sind bei neuen Installationen sonst ausgeschaltet."""
     from flexano import extras

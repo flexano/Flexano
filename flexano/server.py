@@ -1229,8 +1229,7 @@ async def transcribe(file: UploadFile = File(...), live_only: bool = False):
             text = await live.hear(await file.read())
             return {"text": "" if live.ghost(text) else text}
         from . import voice
-        text = await voice.stt(await file.read(), file.filename or "audio.webm")
-        return {"text": "" if live.ghost(text) else text}  # bei Dauer-Mikrofon kommt das oft: erfundene „Untertitel …“
+        return {"text": await voice.stt(await file.read(), file.filename or "audio.webm")}
     except Exception as e:
         raise HTTPException(400, _t("Spracherkennung: {e}", e=e))
 

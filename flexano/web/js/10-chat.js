@@ -74,7 +74,7 @@ function liveAnswer(el, ev) {
   });
 }
 function copyMsg(b) { copyText(b.closest(".msg").dataset.text || ""); }
-function speakMsg(b) { speak(b.closest(".msg").dataset.text || ""); }
+function speakMsg(b) { if (VSPEAKING) return stopSpeaking(); speak(b.closest(".msg").dataset.text || "", { ganz: true }); }
 function retry() { const last = [...CHATLOG].reverse().find((m) => m.role === "Du"); if (last) { $("input").value = last.text; send(); } }
 function finishTrace(el, meta) {
   const tr = el.querySelector(".trace");
@@ -152,8 +152,7 @@ function drawAttach() {
     <span class="ax" onclick="ATTACH.splice(${i},1);drawAttach()">${ic("x", "ic sm")}</span></span>`).join("");
 }
 function toggleIncog() { INCOG = !INCOG; $("incogBtn").classList.toggle("on", INCOG); $("incogBar").style.display = INCOG ? "block" : "none"; if (INCOG) newChat(); toast(INCOG ? "🕶 " + t("Inkognito an") : t("Inkognito aus")); }
-function toggleSpeak() { SPEAK = !SPEAK; $("speakBtn").classList.toggle("on", SPEAK); try { localStorage.setItem("flexano-speak", SPEAK ? "1" : "0"); } catch (e) {} if (!SPEAK) { speechSynthesis.cancel(); NATIVE_TTS?.stop(); } }
-function speak(text, here = false) { if (!VOPT) api("GET", "/api/voice/options").then((o) => { VOPT = o; say(text, here); }); else say(text, here); }
+function toggleSpeak() { SPEAK = !SPEAK; $("speakBtn").classList.toggle("on", SPEAK); try { localStorage.setItem("flexano-speak", SPEAK ? "1" : "0"); } catch (e) {} if (!SPEAK) stopSpeaking(); }
 let CMIC = null;
 /** Mikrofon im Chat: einmal drücken, dann hört es zu, bis du nochmal drückst. Nach jeder kurzen Pause landet der Text im Feld
  *  (oder wird gleich gesendet, wenn „Spracheingabe sofort senden“ an ist). */
@@ -233,7 +232,7 @@ async function send(override) {
   if ($("chatTitle").textContent === t("Neues Gespräch") && text) $("chatTitle").textContent = text.split("\n")[0].slice(0, 60);
   const el = addAssistant(); workStart(el);
   RUNNING = true; $("sendBtn").style.display = "none"; $("stopBtn").style.display = ""; inputHint(t("Noch etwas ergänzen? Einfach schreiben – Flexano baut es ein …"), t("Noch etwas ergänzen …"));
-  let finalText = "", pending = [], finalModel = [];
+  let finalText = "", pending = [], finalModel = []; const mit = SPEAK ? new Mitleser() : null;
   const wantPush = PUSHNEXT; if (PUSHNEXT) { PUSHNEXT = false; setTimeout(drawPushBtn, 0); }
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -247,7 +246,7 @@ async function send(override) {
       while ((i = buf.indexOf("\n\n")) >= 0) {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
         const line = chunk.split("\n").find((l) => l.startsWith("data: ")); if (!line) continue;
-        const ev = JSON.parse(line.slice(6)); handleEv(el, ev);
+        const ev = JSON.parse(line.slice(6)); handleEv(el, ev); mit?.ereignis(ev);
         if (ev.type === "final" && !ev.depth) { finalText = ev.text; pending = ev.pending || []; finalModel = [ev.model, ev.helpers]; }
         if (ev.type === "model" && !ev.depth) setModel(el, ev.model, [], true);
       }
@@ -266,7 +265,7 @@ async function send(override) {
   QUEUE = QUEUE.filter((q) => q.state === "sent"); setTimeout(() => { QUEUE = []; queueDraw(); }, 2500); queueDraw();
   if (later.length && get("chat.autosend_queued") !== false) setTimeout(() => send(later.join("\n")), 600);
   else if (later.length) { $("input").value = later.join("\n"); }
-  if (SPEAK) speak(finalText);
+  if (later.length) mit?.stopp(); else if (mit) mit.ende(finalText); else if (SPEAK) speak(finalText);
   if (INCOG) SID = null;
   scroll(); loadSessions();
 }
@@ -338,7 +337,7 @@ async function answer(id, ok, always = false) {
 }
 /** Beantwortet oder abgelaufen – auch wenn das auf einem anderen Gerät passiert ist. */
 function approvalDone(id) { document.querySelectorAll(`#ap-${CSS.escape(id)}, #vap-${CSS.escape(id)}`).forEach((e) => e.remove()); }
-async function stopRun() { await api("POST", "/api/cancel", { session_id: SID }); toast(t("Gestoppt.")); }
+async function stopRun() { stopSpeaking(); await api("POST", "/api/cancel", { session_id: SID }); toast(t("Gestoppt.")); }
 
 // ================================================================ Formulare aus dem Schema
 function field(path) {

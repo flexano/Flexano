@@ -3,18 +3,7 @@
 // gemeinsame Namen (S, $, t, api …) kommen aus app.js.
 
 // ================================================================ SPRECHEN
-const NATIVE_TTS = window.FlexanoTTS || null;  // nur in der Flexano-App (Android-Sprachausgabe)
-function nativeSay(text) {
-  return new Promise((res) => {
-    let ok = false;
-    const fin = () => { VSPEAKING = false; SAY_DONE = null; window.__fpTtsDone = null; res(true); };
-    try { ok = NATIVE_TTS.speak(plain(text).slice(0, 3900), get("voice.language") || LANG); } catch (e) { ok = false; }
-    if (!ok) return res(false);
-    VSPEAKING = true; SAY_DONE = fin; window.__fpTtsDone = fin;
-    setTimeout(() => { if (SAY_DONE === fin) fin(); }, 180000);
-  });
-}
-let VOPT = null, VSTREAM = null, VCTX = null, VPROC = null, VBUF = [], VREC = false, VSPEECH = 0, VSIL = 0, VNOISE = 0.01, VBUSY = false, WAKE = false, VMODE = "idle", VFOLLOW = 0, VSID = null, VAUDIO = null;
+let VOPT = null, VSTREAM = null, VCTX = null, VPROC = null, VBUF = [], VREC = false, VSPEECH = 0, VSIL = 0, VNOISE = 0.01, VBUSY = false, WAKE = false, VMODE = "idle", VFOLLOW = 0, VSID = null;
 const ORB_HTML = '<div class="og"></div><div class="oa"></div><div class="oc"><div class="ob b1"></div><div class="ob b2"></div><div class="ob b3"></div><div class="os"></div><div class="oi"></div></div><div class="or"></div><div class="or r2"></div><div class="op"><i></i><i></i><i></i></div>';
 let ORB_LVL = 0;
 function orbLevel(x) {  // Lautstärke → Kugel (weich geglättet)
@@ -34,18 +23,20 @@ async function loadVoice() {
   VOPT = await api("GET", "/api/voice/options"); const v = VOPT.settings || {};
   $("vTts").innerHTML = VOPT.tts.map((te) => `<option value="${te.id}" ${te.id === (v.tts || "browser") ? "selected" : ""} ${te.ready ? "" : "disabled"}>${esc(te.label)}${te.ready || te.info ? "" : " – " + t("braucht {was}", { was: esc(te.need || t("Einrichtung")) })}</option>`).join("")
     + `<option disabled>── ${t("Weitere Anbieter: Key unter Sprach-Anbieter eintragen")} ──</option>`;
-  $("vStt").innerHTML = VOPT.stt.map((te) => `<option value="${te.id}" ${te.id === (v.stt || "cloud") ? "selected" : ""} ${te.ready ? "" : "disabled"}>${te.label}${te.ready ? "" : " – " + t("nicht installiert")}</option>`).join("");
+  $("vStt").innerHTML = VOPT.stt.map((te) => `<option value="${te.id}" ${te.id === (v.stt || "cloud") ? "selected" : ""} ${te.ready ? "" : "disabled"}>${esc(te.label)}${te.ready ? "" : " – " + (te.local ? t("nicht installiert") : t("braucht einen Key"))}</option>`).join("");
   fillVoices(); $("vRate").value = v.rate || "+0%"; $("vWake").value = (v.wake_words || []).join(", "); $("vSens").value = v.sensitivity ?? 0.5; $("vSensV").textContent = v.sensitivity ?? 0.5;
   $("vFollow").value = v.followup_seconds ?? 8; $("vMicOff").value = v.mic_off_minutes ?? 10; $("vSpeakChat").checked = v.speak_answers !== false; $("vBarge").checked = v.barge_in !== false; drawBargeMode(); drawSpeaker(); drawSpeech();
-  $("wakeWords").textContent = t("Weckwörter:") + " " + VOPT.wake_names.slice(0, 4).join(", ");
+  $("wakeWords").textContent = t("Weckwörter:") + " " + VOPT.wake_names.join(", ");
   drawVoiceAccess();
   const inst = VOPT.installed, st = VOPT.install_state || {};
   $("vInstall").innerHTML = `<div class="muted" style="margin:10px 0 6px;font-weight:700">${t("Lokal & offline (optional)")}</div>
     <div class="row" style="gap:6px">${!inst.faster_whisper ? `<button class="btn sm" onclick="voiceInstall('faster_whisper',this)">${ic("download", "ic sm")} ${t("Lokale Spracherkennung")}</button>` : `<span class="badge ok">${t("Lokale Erkennung bereit")}</span>`}
     ${!inst.edge ? `<button class="btn sm" onclick="fxConfirm(${esc(JSON.stringify(t("Edge-Stimmen sind kein offizieller Dienst: Flexano nutzt dafür die Vorlesefunktion des Edge-Browsers. Microsoft erlaubt das anderen Programmen nicht ausdrücklich und kann es jederzeit abschalten. Nur für private Nutzung, auf eigenes Risiko. Trotzdem installieren?")))}).then((ok) => { if (ok) { voiceInstall('edge',this) } })">${ic("download", "ic sm")} ${t("Edge-Stimmen (inoffiziell)")}</button>` : `<span class="badge ok">${t("Edge-Stimmen bereit")}</span>`}
     ${!(inst.piper && inst.piper_voices.length) ? `<button class="btn sm" onclick="voiceInstall('piper',this)">${ic("download", "ic sm")} ${t("Piper (lokale Stimme, ~60 MB)")}</button>` : `<span class="badge ok">${t("Piper bereit")}</span>`}</div>
-    ${Object.entries(st).filter(([, s]) => s === "läuft").map(([k]) => `<div class="small muted" style="margin-top:6px"><span class="spin"></span> ${t("{name} wird installiert …", { name: k })}</div>`).join("")}`;
+    ${Object.entries(st).map(([k, s]) => s === "läuft" ? `<div class="small muted" style="margin-top:6px"><span class="spin"></span> ${t("{name} wird installiert …", { name: vInstName(k) })}</div>`
+      : s === "fertig" ? "" : `<div class="small" style="margin-top:6px;color:var(--bad)">${ic("circle-x", "ic sm")} ${esc(vInstName(k))}: ${esc(s)}</div>`).join("")}`;
 }
+const vInstName = (k) => ({ faster_whisper: t("Lokale Spracherkennung"), edge: t("Edge-Stimmen"), piper: "Piper", piper_voice: t("Piper-Stimme") }[k] || k);
 function vKey(eng) { return ((VOPT?.tts || []).find((x) => x.id === eng) || {}).key || "voice_" + eng.replace(/[^a-zA-Z0-9_]/g, "_"); }
 async function fillVoices() {
   const eng = $("vTts").value, te = (VOPT?.tts || []).find((x) => x.id === eng) || {}, cur = (VOPT?.settings || {})[vKey(eng)];
@@ -59,6 +50,10 @@ async function fillVoices() {
 }
 async function voicePick(v) {
   const eng = $("vTts").value;
+  if (eng === "piper" && v && !(VOPT.installed.piper_voices || []).includes(v)) {
+    if (!await fxConfirm(t("Die Stimme „{name}“ ist noch nicht auf diesem PC. Jetzt herunterladen (20 bis 65 MB)?", { name: v }), { ok: t("Herunterladen") })) return fillVoices();
+    if (!await voiceInstall("piper_voice", null, v)) return fillVoices();
+  }
   if (v === "__eigen") { v = (await fxPrompt(t("Name oder ID der Stimme (steht beim Anbieter):")) || "").trim(); if (!v) return fillVoices(); }
   await voiceSet(vKey(eng), v); fillVoices();
 }
@@ -71,7 +66,16 @@ function drawBargeMode() {
     : t("Flexano verstummt, sobald du redest – am schnellsten, wenn du allein bist.");
 }
 async function voiceSet(k, v) { await setSetting("voice." + k, v); if (VOPT) VOPT.settings[k] = v; if (k === "tts") { await fillVoices(); voiceSet(vKey(v), $("vVoice").value); } }
-async function voiceInstall(what, b) { b.disabled = true; b.innerHTML = `<span class="spin"></span> ${t("installiere …")}`; await api("POST", "/api/voice/install", { what }); toast(t("Wird im Hintergrund installiert (1–5 Min.)")); const iv = setInterval(async () => { await loadVoice(); if (!(VOPT.install_state || {})[what] || VOPT.install_state[what] !== "läuft") clearInterval(iv); }, 5000); }
+/** Installieren und warten, bis es fertig ist. → hat es geklappt? */
+async function voiceInstall(what, b, voice = "") {
+  if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span> ${t("installiere …")}`; }
+  await api("POST", "/api/voice/install", { what, voice }); toast(t("Wird im Hintergrund installiert (1–5 Min.)"));
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 3000)); await loadVoice();
+    const st = (VOPT.install_state || {})[what]; if (st === "läuft") continue;
+    toast(st && st !== "fertig" ? st : t("{name} ist bereit.", { name: vInstName(what) }), 7000); return st === "fertig";
+  }
+}
 async function voiceTest() {  // genau die gewählte Stimme ausprobieren (ohne automatischen Ersatz)
   const eng = $("vTts").value, txt = t("Hallo! Ich bin {name}. So klinge ich.", { name: get("general.name") || "Flexano" });
   if (eng === "browser") return say(txt);
@@ -80,28 +84,6 @@ async function voiceTest() {  // genau die gewählte Stimme ausprobieren (ohne a
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
     const a = new Audio(URL.createObjectURL(await r.blob())); a.play();
   } catch (e) { toast(t("Diese Stimme geht gerade nicht:") + " " + e.message, 8000); }
-}
-let VSAYN = 0;
-async function say(text, here = false) {  // here: Stimme auf diesem PC (Live-Steuerung). Sie läuft durch den Browser, deshalb kann er sie aus dem Mikrofon herausrechnen.
-  const n = ++VSAYN, v = VOPT?.settings || get("voice") || {}, eng = v.tts || "browser"; VSAYING = text || "";
-  try { VAUDIO?.pause(); } catch (e) {}
-  if ((eng === "browser" && !here) || !text) {
-    if (NATIVE_TTS && text && await nativeSay(text)) return;
-    VSPEAKING = true;
-    return new Promise((res) => { const fin = () => { VSPEAKING = false; SAY_DONE = null; res(); }; SAY_DONE = fin; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(plain(text).slice(0, 3000)); u.lang = get("voice.language") || LANG; const vv = speechSynthesis.getVoices().find((x) => x.name === v.voice_browser) || speechSynthesis.getVoices().find((x) => x.lang?.startsWith(get("voice.language") || LANG)); if (vv) u.voice = vv; u.onend = fin; u.onerror = fin; speechSynthesis.speak(u); });
-  }
-  try {
-    const r = await fetch(here ? "/api/live/vorlesen" : "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: plain(text) }) });
-    if (!r.ok) throw new Error((await r.json()).detail);
-    const url = URL.createObjectURL(await r.blob()); if (n !== VSAYN) return;  // inzwischen gibt es etwas Neueres zu sagen, oder du hast unterbrochen
-    const VX = here ? LVMICS?.ear?.ac : VCTX; VAUDIO = new Audio(url);
-    VPLAY = null; VPHIST = []; VCOUP_NOW = 0;
-    if (VX && VX.state !== "closed") {  // Wiedergabe durch das Mikro-Audiosystem leiten → Flexano kann mithören
-      try { const node = VX.createMediaElementSource(VAUDIO); VPLAY = VX.createAnalyser(); VPLAY.fftSize = 1024; node.connect(VPLAY); VPLAY.connect(VX.destination); } catch (e) { VPLAY = null; }
-    }
-    VSPEAKING = true; VECHO = 0; VSAY_T0 = performance.now();
-    await new Promise((res) => { const fin = () => { if (VCOUP_NOW) VCOUP = VCOUP * 0.7 + VCOUP_NOW * 0.3; VSPEAKING = false; SAY_DONE = null; res(); }; SAY_DONE = fin; VAUDIO.onended = fin; VAUDIO.onerror = fin; VAUDIO.play().catch(fin); });
-  } catch (e) { toast(t("Stimme: {fehler} – nehme Browser-Stimme", { fehler: e.message })); const o = v.tts; v.tts = "browser"; await say(text); v.tts = o; }
 }
 function wavFrom(chunks, rate) {
   const len = chunks.reduce((a, c) => a + c.length, 0), step = rate / 16000, n = Math.floor(len / step), pcm = new Int16Array(n);
@@ -190,12 +172,10 @@ function listenOn(stream, { pause = 0.55, max = 15, shortest = () => 0.2, onChun
   L.stop = (use) => { proc.onaudioprocess = null; if (L.talking) cut(use); stream.getTracks().forEach((x) => x.stop()); ac.close().catch(() => {}); };
   return L;
 }
-let VSAYING = "", VLASTQ = "", VNOTYOU = false;
-let VPLAY = null, VPHIST = [], VCOUP = 0.15, VCOUP_NOW = 0, VSAY_T0 = 0;
-function playRms() { if (!VPLAY) return 0; const b = new Float32Array(VPLAY.fftSize); VPLAY.getFloatTimeDomainData(b); let r = 0; for (const x of b) r += x * x; return Math.sqrt(r / b.length); }
+let VLASTQ = "", VNOTYOU = false;
 let VPEAK = 0, VFORCE = false, VMIN = 1, VFAILS = 0;
 let VTALK = false;  // Dauer-Gespräch: einmal antippen, dann hört Flexano zu, bis du nochmal antippst
-let VSPEAKING = false, RUN_ACTIVE = false, RUN_ABORT = null, VCANCEL = false, VECHO = 0, VBARGED = false, VPENDING = [], SAY_DONE = null;
+let RUN_ACTIVE = false, RUN_ABORT = null, VCANCEL = false, VECHO = 0, VBARGED = false, VPENDING = [];
 const STOPWORDS = /^\s*(stopp|stop|halt|abbrechen|aufhören|hör auf|sei still|ruhe|lass es|vergiss es)\b/i;
 async function micOn() {
   if (VSTREAM) return;
@@ -252,12 +232,6 @@ async function micOn() {
 }
 window.lookState = () => ({ ...LOOK });
 window.voiceState = () => ({ running: RUN_ACTIVE, speaking: VSPEAKING, session: VSID, mode: VMODE, coup: VCOUP, coupNow: VCOUP_NOW, play: !!VPLAY });
-function stopSpeaking() {
-  VSAYN++;
-  try { VAUDIO?.pause(); } catch (e) {} try { speechSynthesis.cancel(); NATIVE_TTS?.stop(); } catch (e) {}
-  VSPEAKING = false; if (SAY_DONE) { const f = SAY_DONE; SAY_DONE = null; f(); }
-}
-function duck(on) { try { if (VAUDIO) VAUDIO.volume = on ? 0.2 : 1; } catch (e) {} }
 async function hearText(chunks, rate) {
   VBUSY = true; let text = "";
   VNOTYOU = false;
@@ -345,12 +319,15 @@ async function ask(text) {
   let final = "", pending = [], model = ""; VLASTQ = text;
   const callctx = CALLCTX; CALLCTX = "";  // Hinweis „du hast angerufen“ geht in die Anweisung, nicht in die Nachricht
   RUN_ACTIVE = true; VCANCEL = false; RUN_ABORT = new AbortController();
+  const laut = VOPT?.settings?.speak_answers !== false, sprich = () => vState("speak", t("Spreche …"), t("Du kannst mich jederzeit unterbrechen"));
+  const mit = laut ? new Mitleser({ beginn: () => { if (VMODE !== "speak") sprich(); }, warten: () => { if (RUN_ACTIVE && VMODE === "speak") vState("think", t("Denke nach …"), ""); } }) : null;
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: RUN_ABORT.signal,
       body: JSON.stringify({ message: text, session_id: VSID, voice: true, context: callctx || undefined, strength: curStrength() === "ultra" ? "stark" : curStrength() }) });
     const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
     while (true) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i;
       while ((i = buf.indexOf("\n\n")) >= 0) { const line = buf.slice(0, i).split("\n").find((l) => l.startsWith("data: ")); buf = buf.slice(i + 2); if (!line) continue; const ev = JSON.parse(line.slice(6));
+        if (!VCANCEL) mit?.ereignis(ev);
         if (ev.type === "session") VSID = ev.session; if (ev.type === "final" && !ev.depth) { final = ev.text; pending = ev.pending || []; model = ev.model || ""; }
         if (ev.type === "model" && !ev.depth && VMODE === "think" && get("chat.show_model") !== false) $("voiceHint").textContent = t("denkt mit") + " " + prettyModel(ev.model);
         if (ev.type === "status" && VMODE === "think") $("voiceHint").textContent = ev.text.slice(0, 80);
@@ -360,7 +337,7 @@ async function ask(text) {
   if (VCANCEL) return;
   const later = [...pending, ...VPENDING]; VPENDING = [];
   vLog("a", final, model);
-  if (VOPT?.settings?.speak_answers !== false && !later.length) { vState("speak", t("Spreche …"), t("Du kannst mich jederzeit unterbrechen")); await say(final); }
+  if (later.length) mit?.stopp(); else if (mit) await mit.ende(final);
   if (later.length && !VCANCEL) { vLog("u", later.join(" ")); return ask(later.join(" ")); }  // was du dazwischen gesagt hast, gleich weiter
 }
 function drawVoiceAccess() {

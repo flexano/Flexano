@@ -650,12 +650,13 @@ def test_stopp_ohne_laufenden_auftrag_startet_nichts(text):
 def test_transcribe_laesst_geister_weg(monkeypatch):
     from fastapi.testclient import TestClient
 
-    from flexano import voice
+    from flexano import speech
     said = ["Untertitel der Amara.org-Community", "Schalte die Untertitel ein"]
 
     async def stt(*a, **k):
         return said.pop(0)
-    monkeypatch.setattr(voice, "stt", stt)
+    monkeypatch.setattr(speech, "stt_chain", lambda: ["groq:whisper"])
+    monkeypatch.setattr(speech, "_stt_one", stt)
     c = TestClient(server.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5))
     got = [c.post("/api/transcribe", files={"file": ("a.wav", b"x")}).json()["text"] for _ in range(2)]
     assert got == ["", "Schalte die Untertitel ein"]

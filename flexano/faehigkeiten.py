@@ -157,8 +157,8 @@ async def auto_fix(include_downloads: bool = False) -> list[str]:
     if include_downloads:
         from . import voice
         if not voice.installed().get("faster_whisper"):
-            await voice.install("faster_whisper")
-            done.append(_t("Lokale Spracherkennung installiert"))
+            meldung = await voice.install("faster_whisper")
+            done.append(_t("Lokale Spracherkennung installiert") if voice.INSTALL_STATE.get("faster_whisper") == "fertig" else _t("Lokale Spracherkennung:") + " " + meldung)
     return done
 
 

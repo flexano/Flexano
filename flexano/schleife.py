@@ -85,6 +85,14 @@ class Schleife:
         self.fortgesetzt = 0
 
     # ---------------- Ablauf
+    async def nochmal(self) -> tuple[str, list]:
+        """Weiterarbeiten, obwohl schon eine Antwort dastand (Zuruf des Nutzers, Einwand der Endkontrolle): Die neue ersetzt sie."""
+        if self.zeige:
+            self.zeige._fest = ""
+            await self.zeige.zurueck()
+        self.anfang, self.fortgesetzt = "", 0
+        return await self.lauf()
+
     async def lauf(self) -> tuple[str, list]:
         ctx = self.ctx
         zeit_um = False

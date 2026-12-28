@@ -25,6 +25,7 @@ from .config import settings
 from .fehler import swallowed
 from .i18n import t as _t
 from .live_desk import Desk, Element, TakenOver
+from .speech import ghost
 from .tools import S, TOOLS, tool
 
 STAGES = {1: "Stufe 1 · ohne KI", 2: "Stufe 2 · Knopfliste", 3: "Stufe 3 · Bild", 4: "Gratis-KI denkt mit"}
@@ -67,17 +68,6 @@ YES = re.compile(r"^\W*(ja|ja bitte|erlauben|mach das|okay|ok|yes|allow)\W*$", r
 # Nur Füllwörter – vom Mikrofon kommt das oft, ohne dass jemand etwas will (Nicken, Telefonat, Fernseher)
 FILLER = re.compile(r"^\W*((ja|jo|jap|jep|jaja|äh+|ähm+|öh+m?|hm+|mhm+|m+hm+|aha|okay|ok|o\.k\.|gut|genau|so|also|na|naja|ach|oh|ah|tja|hallo|hey|"
                     r"danke|danke schön|bitte|super|toll|richtig|stimmt|klar|alles klar|cool|yes|yeah|yep|uh|uhm|um|right)\W*)+$", re.I)
-# Was die Spracherkennung bei Stille oder Rauschen gern erfindet
-GHOST = re.compile(r"^\W*untertitel(ung)?(\W*$|\s+(der amara|von|des (zdf|swr|wdr|ndr|br|mdr)|im auftrag|für funk)\b)|amara\.org|"
-                   r"vielen dank für(s| das) zu(schauen|hören)|thanks? for watching|^\W*bis zum nächsten mal\W*$|"
-                   r"abonnier(t|en) (den|meinen) kanal", re.I)
-
-
-def ghost(text: str) -> bool:
-    """Hat die Spracherkennung das nur erfunden (Stille, Rauschen)?"""
-    t = (text or "").strip()
-    return len(t) < 90 and bool(GHOST.search(t))
-
 
 def filler(text: str) -> bool:
     """Kein Auftrag, nur Füllsel oder Erkennungs-Geister."""
