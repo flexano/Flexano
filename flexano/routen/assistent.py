@@ -5,6 +5,7 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
+from .. import ablage
 from .. import assistent
 from .. import kalender as kal_mod
 from .. import notizen
@@ -282,12 +283,10 @@ async def auftrag_planen(body: dict):
     try:
         return await notizen.plan_job(body, broadcast)
     except ValueError as e:
-        raise HTTPException(400, _t(str(e)))
+        raise HTTPException(400, str(e))
 
-# Abgeschottet: eigener „leerer“ Ursprung → das Projekt-JavaScript kann Flexanos Schnittstelle nicht bedienen
-_PROJ_CSP = ("sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-pointer-lock "
-             "allow-downloads allow-orientation-lock allow-presentation")
 
+# ------------------------------------------------------------------ Eigene Projekte anzeigen (abgeschottet, siehe projekte.KOPF)
 
 @app.get("/projekte/{key}/{path:path}")
 async def projekt_datei(key: str, path: str = ""):
@@ -296,17 +295,15 @@ async def projekt_datei(key: str, path: str = ""):
     if not d:
         raise HTTPException(404)
     if path == "_speicher":
-        f = d / "_speicher.json"
-        data = f.read_text("utf-8") if f.exists() else "{}"
-        return Response(data, media_type="application/json", headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"})
+        return Response(json.dumps(ablage.read_json(d / "_speicher.json", {}, dict), ensure_ascii=False), media_type="application/json",
+                        headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"})
     f = (d / (path or projekte.start_file(d) or "index.html")).resolve()
     if f.is_dir():
         f = f / (projekte.start_file(f) or "index.html")
     rel = f.relative_to(d.resolve()).as_posix() if d.resolve() in f.parents else ""
-    if not rel or rel.startswith(".") or rel in ("projekt.json", "_speicher.json") or not f.is_file():
+    if not rel or rel.startswith(".") or "/." in rel or rel in projekte.INTERN or not f.is_file():
         raise HTTPException(404)
-    hdr = {"Content-Security-Policy": _PROJ_CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache",
-           "Referrer-Policy": "no-referrer"}
+    hdr = {**projekte.KOPF, "Cache-Control": "no-cache"}
     if f.suffix.lower() in (".html", ".htm"):
         return HTMLResponse(projekte.inject(f.read_text("utf-8", "replace")), headers=hdr)
     return FileResponse(f, headers=hdr)
@@ -332,8 +329,9 @@ async def projekt_speicher(key: str, request: Request):
         raise HTTPException(413)
     try:
         data = json.loads(body or b"{}")
-        assert isinstance(data, dict)
-    except Exception:
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
         raise HTTPException(400)
-    (d / "_speicher.json").write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    ablage.write_json(d / "_speicher.json", data, indent=None)
     return Response(status_code=204, headers={"Access-Control-Allow-Origin": "*"})

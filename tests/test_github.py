@@ -71,6 +71,9 @@ class FakeGH:
             return httpx.Response(404, json={"message": "Not Found"})
         if p == "/repos/octo/app/git/commits/base111":
             return httpx.Response(200, json={"tree": {"sha": "tree111"}})
+        if p == "/repos/octo/app/git/trees/tree111":
+            return httpx.Response(200, json={"tree": [{"path": "main.py", "mode": "100644", "sha": "x"}, {"path": "alt.txt", "mode": "100644", "sha": "y"},
+                                                      {"path": "start.sh", "mode": "100755", "sha": "z"}, {"path": "gleich.txt", "mode": "100644", "sha": "95d09f2b10159347eece71399a7e2e907ea3df4f"}]})
         if p == "/repos/octo/app/git/trees":
             return httpx.Response(201, json={"sha": "tree222"})
         if p == "/repos/octo/app/git/commits":
@@ -120,6 +123,97 @@ def test_change_ein_commit_und_pr(fake):
     assert any(e["path"] == "alt.txt" and e["sha"] is None for e in tree["tree"])
     pr = next(b for m, p, b in fake.calls if p.endswith("/pulls") and m == "POST")
     assert "Fixes #5" in pr["body"] and pr["base"] == "main" and pr["head"].startswith("flexano/")
+
+
+def test_change_nur_was_sich_aendert(fake):
+    """Skripte bleiben ausführbar, Gleiches wird nicht noch einmal geschrieben, Unbekanntes nicht „gelöscht“."""
+    f = {"start.sh": "echo neu", "gleich.txt": "hello world", "gibts-nicht.txt": None}
+    run(TOOLS["github"].fn({"action": "change", "repo": "octo/app", "files": f, "message": "x", "pr": False, "issue": 5}, None))
+    tree = next(b for m, p, b in fake.calls if p.endswith("/git/trees") and b)["tree"]
+    assert tree == [{"path": "start.sh", "mode": "100755", "type": "blob", "content": "echo neu"}]
+    assert "Fixes #5" in next(b for m, p, b in fake.calls if p.endswith("/git/commits") and b)["message"] and not any(p.endswith("/pulls") for m, p, b in fake.calls)
+    res = run(TOOLS["github"].fn({"action": "change", "repo": "octo/app", "files": {"gleich.txt": "hello world"}, "message": "x"}, None))
+    assert "nichts zu ändern" in res
+    assert "Ungültiger Pfad" in run(TOOLS["github"].fn({"action": "change", "repo": "octo/app", "files": {"../x": "a"}, "message": "x"}, None))
+
+
+def test_freigabe_zeigt_was_geschrieben_wird():
+    frage = TOOLS["github"].needs_approval({"action": "change", "repo": "octo/app", "message": "Absturz behoben", "branch": "main", "pr": False,
+                                            "files": {"main.py": "print('fix')", "alt.txt": None}})
+    assert "main.py" in frage and "print('fix')" in frage and "alt.txt wird GELÖSCHT" in frage and "„main“" in frage and "Pull Request" not in frage and "Absturz behoben" in frage
+    viel = TOOLS["github"].needs_approval({"action": "change", "repo": "o/r", "message": "x", "files": {f"d{i}.txt": "a" * 3000 for i in range(5)}})
+    assert "Nicht gezeigt: d2.txt" in viel and len(viel) < 9000
+    assert "ÖFFENTLICH" in TOOLS["github"].needs_approval({"action": "create_repo", "name": "x", "private": False})
+    assert "Hallo Welt" in TOOLS["github"].needs_approval({"action": "comment", "repo": "o/r", "number": 3, "body": "Hallo Welt"})
+
+
+def test_fremde_texte_sind_gekennzeichnet(fake):
+    assert run(TOOLS["github"].fn({"action": "issue", "repo": "octo/app", "number": 5}, None)).startswith("⟦Externer Inhalt von GitHub")
+    assert run(TOOLS["github"].fn({"action": "comment", "repo": "octo/app"}, None)).startswith("Es fehlt number")
+
+
+@pytest.mark.parametrize("antwort, wort", [
+    (httpx.Response(403, text="<html>gesperrt"), "Berechtigung"), (httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"}), "bremst"),
+    (httpx.Response(403, json={"message": "x"}, headers={"x-ratelimit-remaining": "0"}), "Limit"), (httpx.Response(422, json={"message": "Validation Failed", "errors": [{"code": "missing"}, "kurz"]}), "missing"),
+    (httpx.Response(500, text="kaputt"), "500"), (httpx.ConnectError("weg"), "nicht erreichbar")])
+def test_fehler_von_github_sind_verstaendlich(monkeypatch, antwort, wort):
+    def handler(req):
+        if isinstance(antwort, Exception):
+            raise antwort
+        return antwort
+    monkeypatch.setattr(gh, "HTTP_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(gh, "token", lambda: "ghp_test")
+    assert wort in run(TOOLS["github"].fn({"action": "repo", "repo": "octo/app"}, None))
+
+
+def test_waechter_meldet_nur_neues(monkeypatch):
+    from flexano import channels
+    liste, gemeldet, kaputt = [], [], []
+
+    async def holen(streng=False):
+        if kaputt:
+            raise gh.GHError("kein Netz")
+        return list(liste)
+
+    async def deliver(titel, text, *a):
+        gemeldet.append(text)
+    monkeypatch.setattr(gh, "token", lambda: "ghp_test")
+    monkeypatch.setattr(gh, "notifications", holen)
+    monkeypatch.setattr(channels, "deliver", deliver)
+    monkeypatch.setitem(gh.WATCH, "seen", None)
+    n = lambda i, reason="mention": {"id": str(i), "updated": "t1", "reason": reason, "title": f"Titel {i}", "repo": "o/r", "url": "u", "type": "Issue"}
+    run(gh.watch())  # beim Start ist der Eingang leer
+    liste.append(n(1))
+    run(gh.watch())
+    assert len(gemeldet) == 1 and "Titel 1" in gemeldet[0]  # … und schon die erste neue wird gemeldet
+    kaputt.append(1)
+    run(gh.watch())
+    kaputt.clear()
+    liste.append(n(2, "subscribed"))
+    run(gh.watch())
+    assert len(gemeldet) == 1  # nach einem Netzausfall nichts doppelt, Unwichtiges gar nicht
+
+
+def test_gleichnamige_projekte_verschiedener_leute(monkeypatch, tmp_path):
+    import io
+    import zipfile
+
+    def handler(req):
+        if req.url.path.startswith("/repos/") and "zipball" in req.url.path:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("wurzel-abc/README.md", req.url.path)
+            return httpx.Response(200, content=buf.getvalue())
+        return httpx.Response(200, json={"private": True, "default_branch": "main"})
+    monkeypatch.setattr(gh, "HTTP_TRANSPORT", httpx.MockTransport(handler))
+    alt = settings.get("tools.workdir")
+    settings.set("tools.workdir", str(tmp_path))
+    try:
+        a, b = run(gh.clone("anna", "app")), run(gh.clone("na", "app"))
+        assert a.endswith("GitHub/app") and b.endswith("GitHub/na-app") and "/na/app/" in (tmp_path / "GitHub" / "na-app" / "README.md").read_text("utf-8")
+        assert "war schon da" in run(gh.clone("anna", "app")) and not list((tmp_path / "GitHub").glob(".laden*"))
+    finally:
+        settings.set("tools.workdir", alt)
 
 
 def test_ci_doktor_findet_fehler(fake):

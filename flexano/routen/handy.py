@@ -5,6 +5,7 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
+from .. import papierkorb
 from .. import projekte
 from .. import remote as remote_mod
 from .. import widgets
@@ -231,7 +232,7 @@ async def tv_action(body: dict):
 
 @app.get("/api/projekte")
 async def projekte_liste():
-    return {"items": projekte.all_projects(), "lan": (settings.get("server.host") or "") in ("0.0.0.0", "::")}
+    return {"items": await asyncio.to_thread(projekte.all_projects), "lan": (settings.get("server.host") or "") in ("0.0.0.0", "::")}
 
 
 @app.get("/api/projekte/{name}/vorschau")
@@ -243,18 +244,36 @@ async def projekt_vorschau(name: str):
 
 
 @app.post("/api/projekte/{name}/{action}")
-async def projekt_aktion(name: str, action: str):
+async def projekt_aktion(name: str, action: str, pakete: bool = False):
     from ..tools import TOOLS
     d = projekte.pdir(name)
     if not (d / "projekt.json").exists():
         raise HTTPException(404)
     if action == "zurueck":
-        return {"text": _t(projekte.rollback(d.name))}
+        return {"text": await asyncio.to_thread(projekte.rollback, d.name)}
     if action == "zip":
-        return {"text": _t(await TOOLS["project_export"].fn({"name": d.name, "format": "zip"}, None))}
+        return {"text": await TOOLS["project_export"].fn({"name": d.name, "format": "zip"}, None)}
     if action == "ordner":
         from .. import apps
         return {"text": str(await apps.tool({"action": "open", "path": str(d)}))}
     if action == "link":
         return {"link": projekte.link(d.name), "lan": projekte.link(d.name, True)}
+    if action == "starten" and projekte.meta(d).get("kind") == "python":
+        from .. import featurebau
+        if fehlt := featurebau.missing_packages(projekte.anforderungen(d)):
+            if not pakete:
+                return {"pakete": fehlt}  # die Seite fragt nach und kommt dann wieder
+            ok, text = await featurebau.install_packages(fehlt)
+            if not ok:
+                return {"ok": False, "text": _t("Die Pakete ließen sich nicht installieren: {grund}", grund=text[-300:])}
+        ok, text = await projekte.starten(d)
+        return {"ok": ok, "text": text}
     raise HTTPException(400)
+
+
+@app.delete("/api/projekte/{name}")
+async def projekt_loeschen(name: str):
+    d = projekte.pdir(name)
+    if not (d / "projekt.json").exists():
+        raise HTTPException(404)
+    return {"ok": True, "papierkorb": await asyncio.to_thread(papierkorb.weg, d, "projekt", projekte.meta(d).get("title") or d.name)}

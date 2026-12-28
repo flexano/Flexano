@@ -11,26 +11,35 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
-from . import schutz, store
+from . import prozesse, schutz, store
 from .config import settings
-from .tools import S, tool
+from .fehler import swallowed
+from .i18n import t as _t
+from .tools import S, _int, tool
 
 API = "https://api.github.com"
 HTTP_TRANSPORT = None  # nur für Tests
 WRITE = {"issue_create", "comment", "close", "reopen", "label", "review", "merge", "change", "rerun", "release_create", "create_repo"}
-WATCH = {"last": 0.0, "seen": set()}
+WATCH = {"last": 0.0, "seen": None}  # seen: bereits gemeldete Benachrichtigungen (None = noch nie nachgesehen)
 
 
 class GHError(Exception):
-    pass
+    """GitHub hat abgelehnt. `status` ist die Nummer der Antwort (0 = kam gar nicht erst so weit)."""
+
+    def __init__(self, msg: str, status: int = 0):
+        super().__init__(msg)
+        self.status = status
 
 
 # ------------------------------------------------------------------ Verbindung
@@ -54,35 +63,53 @@ def gh_cli_token() -> str:
         return ""
 
 
-def _client():
+async def _holen(method: str, url: str, headers: dict, **kw):
+    """Eine Anfrage an GitHub. Läuft über die gemeinsame Verbindung – das spart bei der Übersicht zwanzigmal den Aufbau."""
     import httpx
-    h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Flexano"}
+
+    from . import providers
     t = token()
-    if t:
-        h["Authorization"] = f"Bearer {t}"
-    kw = {"transport": HTTP_TRANSPORT} if HTTP_TRANSPORT else {}
-    return httpx.AsyncClient(base_url=API, headers=h, timeout=30, follow_redirects=True, **kw)
+    kopf = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Flexano", **({"Authorization": f"Bearer {t}"} if t else {}), **headers}
+    kw = {"timeout": 30, **kw}
+    try:
+        if HTTP_TRANSPORT:
+            async with httpx.AsyncClient(transport=HTTP_TRANSPORT, follow_redirects=True) as c:
+                return await c.request(method, url, headers=kopf, **kw)
+        return await providers.http().request(method, url, headers=kopf, **kw)
+    except httpx.TransportError as e:
+        raise GHError(_t("GitHub ist gerade nicht erreichbar ({grund}).", grund=type(e).__name__)) from e
 
 
-async def call(method: str, path: str, raw: bool = False, **kw):
-    async with _client() as c:
-        r = await c.request(method, path, **kw)
-    if r.status_code == 401:
-        raise GHError("GitHub: Schlüssel ungültig oder abgelaufen – auf der GitHub-Seite neu verbinden.")
-    if r.status_code == 403 and r.headers.get("x-ratelimit-remaining") == "0":
-        raise GHError("GitHub: Abfrage-Limit erreicht" + ("" if token() else " (ohne Anmeldung nur 60 pro Stunde – verbinde GitHub für 5000)") + ".")
-    if r.status_code == 403:
-        raise GHError(f"GitHub: keine Berechtigung ({r.json().get('message', '')[:150] if r.content else ''}) – braucht der Schlüssel mehr Rechte?")
-    if r.status_code == 404:
-        raise GHError("GitHub: nicht gefunden" + ("" if token() else " (oder privat – dann GitHub verbinden)") + ".")
-    if r.status_code == 422:
-        j = r.json() if r.content else {}
-        raise GHError("GitHub lehnt ab: " + (j.get("message", "") + " " + "; ".join(str(e.get("message") or e) for e in j.get("errors") or []))[:300])
-    if r.status_code >= 400:
-        raise GHError(f"GitHub meldet {r.status_code}: {r.text[:200]}")
-    if raw:
-        return r.text
-    return r.json() if r.content else {}
+def _nachricht(r) -> str:
+    """Was GitHub zum Fehler schreibt, samt Einzelheiten."""
+    try:
+        j = r.json()
+        teile = [str(j.get("message") or "")] + [str((e.get("message") or e.get("code") or e) if isinstance(e, dict) else e) for e in j.get("errors") or []]
+        return "; ".join(t for t in teile if t)[:300]
+    except (ValueError, AttributeError, TypeError):
+        return r.text[:200]
+
+
+async def call(method: str, path: str, raw: bool = False, headers: dict | None = None, **kw):
+    r = await _holen(method, API + path, headers or {}, **kw)
+    s = r.status_code
+    if s < 400:
+        return r.text if raw else r.json() if r.content else {}
+    if s == 401:
+        text = _t("GitHub: Schlüssel ungültig oder abgelaufen – auf der GitHub-Seite neu verbinden.")
+    elif s in (403, 429) and r.headers.get("x-ratelimit-remaining") == "0":
+        text = _t("GitHub: Abfrage-Limit erreicht.") if token() else _t("GitHub: Abfrage-Limit erreicht (ohne Anmeldung nur 60 pro Stunde – verbinde GitHub für 5000).")
+    elif s == 429 or s == 403 and ("retry-after" in r.headers or "rate limit" in _nachricht(r).lower()):
+        text = _t("GitHub bremst gerade, weil zu viel auf einmal kam. Bitte in einer Minute noch einmal versuchen.")
+    elif s == 403:
+        text = _t("GitHub: keine Berechtigung ({grund}) – braucht der Schlüssel mehr Rechte?", grund=_nachricht(r)[:150])
+    elif s == 404:
+        text = _t("GitHub: nicht gefunden.") if token() else _t("GitHub: nicht gefunden (oder privat – dann GitHub verbinden).")
+    elif s == 422:
+        text = _t("GitHub lehnt ab: {grund}", grund=_nachricht(r))
+    else:
+        text = _t("GitHub meldet einen Fehler ({status}): {grund}", status=s, grund=_nachricht(r))
+    raise GHError(text, s)
 
 
 def split_repo(repo: str) -> tuple[str, str]:
@@ -91,7 +118,7 @@ def split_repo(repo: str) -> tuple[str, str]:
         return p["owner"], p["repo"]
     m = re.fullmatch(r"\s*([\w.-]+)/([\w.-]+?)(?:\.git)?\s*", repo or "")
     if not m:
-        raise GHError("Repository bitte als „besitzer/name“ oder GitHub-Link angeben.")
+        raise GHError(_t("Repository bitte als „besitzer/name“ oder GitHub-Link angeben."))
     return m.group(1), m.group(2)
 
 
@@ -136,7 +163,8 @@ def _issue(i: dict) -> dict:
 
 async def overview() -> dict:
     if not token():
-        raise GHError("Für die Übersicht bitte GitHub verbinden (GitHub-Seite → Verbinden).")
+        raise GHError(_t("Für die Übersicht bitte GitHub verbinden (GitHub-Seite → Verbinden)."))
+
     async def s(q):
         try:
             return [_issue(i) for i in (await call("GET", "/search/issues", params={"q": q, "per_page": 15, "sort": "updated"}))["items"]]
@@ -145,22 +173,28 @@ async def overview() -> dict:
     reviews, assigned, mine, notes, repos = await asyncio.gather(
         s("is:open is:pr review-requested:@me archived:false"), s("is:open is:issue assignee:@me archived:false"),
         s("is:open is:pr author:@me archived:false"), notifications(), my_repos())
-    for p in mine[:8]:  # CI-Status der eigenen PRs
+
+    async def ampel(p):  # CI-Status der eigenen PRs
         try:
             o, r = p["repo"].split("/")
-            pr = await call("GET", f"/repos/{o}/{r}/pulls/{p['number']}")
-            p["ci"] = await ci_state(o, r, pr["head"]["sha"])
+            p["ci"] = await ci_state(o, r, (await call("GET", f"/repos/{o}/{r}/pulls/{p['number']}"))["head"]["sha"])
         except Exception:
             p["ci"] = ""
+    await asyncio.gather(*(ampel(p) for p in mine[:8]))
     return {"reviews": reviews, "assigned": assigned, "mine": mine, "notifications": notes[:15], "repos": repos[:12]}
 
 
-async def notifications() -> list:
+async def notifications(streng: bool = False) -> list:
+    """Benachrichtigungen. streng: sagen, warum es nicht geht, statt einfach keine zu zeigen."""
     if not token():
+        if streng:
+            raise GHError(_t("Dafür bitte zuerst GitHub verbinden (GitHub-Seite → Verbinden)."))
         return []
     try:
         ns = await call("GET", "/notifications", params={"per_page": 30})
-    except GHError:
+    except GHError as e:
+        if streng:
+            raise GHError(_t("Benachrichtigungen gibt GitHub nur mit einem klassischen Schlüssel heraus (Recht „notifications“)."), 403) if e.status == 403 else e
         return []
     return [{"id": n["id"], "reason": n.get("reason"), "title": (n.get("subject") or {}).get("title"), "type": (n.get("subject") or {}).get("type"),
              "repo": (n.get("repository") or {}).get("full_name"), "updated": n.get("updated_at"),
@@ -206,7 +240,8 @@ async def repo_info(o: str, r: str) -> dict:
 
 
 async def read(o: str, r: str, path: str = "", ref: str = "") -> dict:
-    j = await call("GET", f"/repos/{o}/{r}/contents/{path.strip('/')}", params={"ref": ref} if ref else None)
+    wo, bei = f"/repos/{o}/{r}/contents/{quote(path.strip('/'))}", {"params": {"ref": ref}} if ref else {}
+    j = await call("GET", wo, **bei)
     if isinstance(j, list):
         return {"dir": path or "/", "items": sorted(({"name": f["name"], "type": f["type"], "size": f.get("size", 0), "path": f["path"]} for f in j),
                                                     key=lambda x: (x["type"] != "dir", x["name"].lower()))}
@@ -216,7 +251,11 @@ async def read(o: str, r: str, path: str = "", ref: str = "") -> dict:
             return {"file": j["path"], "size": j.get("size"), "text": data.decode("utf-8"), "sha": j.get("sha")}
         except UnicodeDecodeError:
             return {"file": j["path"], "size": j.get("size"), "binary": True, "url": j.get("html_url")}
-    return {"file": j.get("path"), "size": j.get("size"), "binary": True, "url": j.get("html_url"), "note": "zu groß zum Anzeigen"}
+    if j.get("encoding") == "none" and (j.get("size") or 0) < 5_000_000:  # über 1 MB schickt GitHub den Inhalt nur noch roh
+        text = await call("GET", wo, raw=True, headers={"Accept": "application/vnd.github.raw+json"}, **bei)
+        if "\0" not in text[:4000]:
+            return {"file": j["path"], "size": j.get("size"), "text": text, "sha": j.get("sha")}
+    return {"file": j.get("path"), "size": j.get("size"), "binary": True, "url": j.get("html_url"), "note": _t("zu groß zum Anzeigen")}
 
 
 async def issues(o: str, r: str, state: str = "open", kind: str = "issue", labels: str = "") -> list:
@@ -282,7 +321,7 @@ async def ci_doctor(o: str, r: str, run_id: int = 0) -> dict:
     if not run_id:
         rs = [x for x in await runs(o, r) if x["result"] in ("failure", "timed_out", "cancelled")]
         if not rs:
-            return {"ok": True, "text": "Kein fehlgeschlagener Lauf in letzter Zeit. 🎉"}
+            return {"ok": True, "text": _t("Kein fehlgeschlagener Lauf in letzter Zeit.") + " 🎉"}
         run_id = rs[0]["id"]
     run = await call("GET", f"/repos/{o}/{r}/actions/runs/{run_id}")
     jobs = (await call("GET", f"/repos/{o}/{r}/actions/runs/{run_id}/jobs", params={"per_page": 50})).get("jobs") or []
@@ -324,37 +363,75 @@ async def search(q: str, kind: str = "code") -> list:
 
 
 # ------------------------------------------------------------------ Schreiben
+async def _stand(o: str, r: str, branch: str, warten: bool = False) -> str:
+    """Letzter Commit eines Zweigs. warten: Das Repository ist gerade erst entstanden, da dauert es ein paar Sekunden."""
+    for versuch in range(8):
+        try:
+            return (await call("GET", f"/repos/{o}/{r}/git/ref/heads/{quote(branch)}"))["object"]["sha"]
+        except GHError as e:
+            if not warten or e.status not in (404, 409) or versuch == 7:
+                raise
+            await asyncio.sleep(0 if HTTP_TRANSPORT else 1)
+    raise AssertionError  # pragma: no cover
+
+
+async def commit(o: str, r: str, branch: str, files: dict[str, str | bytes | None], message: str, von: str = "") -> str:
+    """Mehrere Dateien in EINEM Commit schreiben (None = löschen) → Nummer des Commits, '' wenn alles schon so ist.
+    von: Diesen Zweig als Anfang nehmen und `branch` neu anlegen."""
+    kopf = await _stand(o, r, von or branch, warten=not von)
+    baum = (await call("GET", f"/repos/{o}/{r}/git/commits/{kopf}"))["tree"]["sha"]
+    try:
+        da = {e["path"]: e for e in (await call("GET", f"/repos/{o}/{r}/git/trees/{baum}", params={"recursive": "1"})).get("tree") or []}
+    except GHError:
+        da = {}
+    tree = []
+    for path, inhalt in files.items():
+        path = str(path).strip().strip("/")
+        if not path or any(t in ("", ".", "..") for t in path.split("/")):
+            raise GHError(_t("Ungültiger Pfad: {pfad}", pfad=path))
+        alt = da.get(path) or {}
+        if inhalt is None:
+            if alt or not da:
+                tree.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
+            continue
+        roh = inhalt if isinstance(inhalt, bytes) else str(inhalt).encode()
+        if alt.get("sha") == hashlib.sha1(b"blob %d\0" % len(roh) + roh).hexdigest():
+            continue  # steht dort schon genau so
+        eintrag = {"path": path, "mode": "100755" if alt.get("mode") == "100755" else "100644", "type": "blob"}  # Skripte bleiben ausführbar
+        if isinstance(inhalt, bytes):
+            eintrag["sha"] = (await call("POST", f"/repos/{o}/{r}/git/blobs", json={"content": base64.b64encode(roh).decode(), "encoding": "base64"}, timeout=180))["sha"]
+        else:
+            eintrag["content"] = str(inhalt)
+        tree.append(eintrag)
+    if not tree:
+        return ""
+    t = await call("POST", f"/repos/{o}/{r}/git/trees", json={"base_tree": baum, "tree": tree}, timeout=90)
+    cm = await call("POST", f"/repos/{o}/{r}/git/commits", json={"message": message, "tree": t["sha"], "parents": [kopf]})
+    if von:
+        await call("POST", f"/repos/{o}/{r}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": cm["sha"]})
+    else:
+        await call("PATCH", f"/repos/{o}/{r}/git/refs/heads/{quote(branch)}", json={"sha": cm["sha"]})
+    return cm["sha"]
+
+
 async def change(o: str, r: str, files: dict, message: str, branch: str = "", base: str = "", open_pr: bool = True,
                  title: str = "", body: str = "", issue_no: int = 0) -> dict:
     """Mehrere Dateien in EINEM Commit ändern (Inhalt = None → Datei löschen), auf neuem Branch, optional PR."""
     if not files:
-        raise GHError("Keine Dateien angegeben.")
-    info = await call("GET", f"/repos/{o}/{r}")
-    base = base or info["default_branch"]
+        raise GHError(_t("Keine Dateien angegeben."))
+    base = base or (await call("GET", f"/repos/{o}/{r}"))["default_branch"]
     branch = branch or ("flexano/" + re.sub(r"[^\w-]+", "-", (title or message).lower())[:40].strip("-") + "-" + time.strftime("%m%d%H%M"))
-    head_sha = None
     try:  # Branch gibt es schon? → darauf weiter committen
-        head_sha = (await call("GET", f"/repos/{o}/{r}/git/ref/heads/{branch}"))["object"]["sha"]
-        new_branch = False
-    except GHError:
-        head_sha = (await call("GET", f"/repos/{o}/{r}/git/ref/heads/{base}"))["object"]["sha"]
-        new_branch = True
-    base_tree = (await call("GET", f"/repos/{o}/{r}/git/commits/{head_sha}"))["tree"]["sha"]
-    tree = []
-    for path, content in files.items():
-        path = str(path).strip("/")
-        if not path or ".." in path.split("/"):
-            raise GHError(f"Ungültiger Pfad: {path}")
-        tree.append({"path": path, "mode": "100644", "type": "blob", "sha": None} if content is None
-                    else {"path": path, "mode": "100644", "type": "blob", "content": str(content)})
-    t = await call("POST", f"/repos/{o}/{r}/git/trees", json={"base_tree": base_tree, "tree": tree})
-    msg = message + (f"\n\nFixes #{issue_no}" if issue_no and open_pr is False else "")
-    cm = await call("POST", f"/repos/{o}/{r}/git/commits", json={"message": msg, "tree": t["sha"], "parents": [head_sha]})
-    if new_branch:
-        await call("POST", f"/repos/{o}/{r}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": cm["sha"]})
-    else:
-        await call("PATCH", f"/repos/{o}/{r}/git/refs/heads/{branch}", json={"sha": cm["sha"]})
-    out = {"branch": branch, "commit": cm["sha"][:7], "commit_url": f"https://github.com/{o}/{r}/commit/{cm['sha']}", "pr": None}
+        await _stand(o, r, branch)
+        von = ""
+    except GHError as e:
+        if e.status != 404:
+            raise
+        von = base
+    sha = await commit(o, r, branch, files, message + (f"\n\nFixes #{issue_no}" if issue_no and not open_pr else ""), von)
+    if not sha:
+        raise GHError(_t("Auf GitHub steht schon genau das. Es gibt nichts zu ändern."))
+    out = {"branch": branch, "commit": sha[:7], "commit_url": f"https://github.com/{o}/{r}/commit/{sha}", "pr": None}
     if open_pr and branch != base:
         try:
             p = await call("POST", f"/repos/{o}/{r}/pulls", json={"title": title or message.split("\n")[0][:120], "head": branch, "base": base,
@@ -367,31 +444,42 @@ async def change(o: str, r: str, files: dict, message: str, branch: str = "", ba
     return out
 
 
+def _gehoert_zu(dest: Path, o: str, r: str) -> bool:
+    """Liegt in diesem Ordner wirklich o/r – und nicht ein gleichnamiges Projekt von jemand anderem?"""
+    git = dest / ".git" / "config"
+    try:
+        text = (git if git.is_file() else dest / ".flexano-herkunft").read_text("utf-8", "replace")
+    except OSError:
+        return False
+    return bool(re.search(rf"(?:^|[/:]){re.escape(o)}/{re.escape(r)}(?:\.git)?/?\s*$", text, re.M | re.I))
+
+
 async def clone(o: str, r: str, ref: str = "") -> str:
-    dest_root = Path(settings.get("tools.workdir") or Path.home()) / "GitHub"
-    dest_root.mkdir(parents=True, exist_ok=True)
-    dest = dest_root / r
+    ordner = Path(settings.get("tools.workdir") or Path.home()) / "GitHub"
+    ordner.mkdir(parents=True, exist_ok=True)
+    dest = ordner / r
+    if dest.exists() and not _gehoert_zu(dest, o, r):
+        dest = ordner / f"{o}-{r}"
     if dest.exists():
-        return str(dest) + " (war schon da)"
+        return _t("{pfad} (war schon da)", pfad=dest)
     info = await call("GET", f"/repos/{o}/{r}")
-    if shutil.which("git") and not info.get("private"):
-        from .features import _run
-        code, out = await _run(shutil.which("git"), "clone", "--depth", "50", f"https://github.com/{o}/{r}.git", str(dest), timeout=600)
-        if code == 0:
+    if (git := shutil.which("git")) and not info.get("private") and not HTTP_TRANSPORT and not ref.startswith("-"):
+        res = await prozesse.run([git, "clone", "--depth", "50", *(["--branch", ref] if ref else []), f"https://github.com/{o}/{r}.git", str(dest)], timeout=600)
+        if res.code == 0:
             return str(dest)
-    import httpx
-    kw = {"transport": HTTP_TRANSPORT} if HTTP_TRANSPORT else {}
-    h = {"User-Agent": "Flexano", **({"Authorization": f"Bearer {token()}"} if token() else {})}
-    async with httpx.AsyncClient(timeout=300, follow_redirects=True, headers=h, **kw) as c:
-        z = await c.get(f"{API}/repos/{o}/{r}/zipball/{ref or info.get('default_branch')}")
+        shutil.rmtree(dest, ignore_errors=True)  # halb geladen; ref kann auch ein einzelner Commit sein → als Archiv holen
+    z = await _holen("GET", f"{API}/repos/{o}/{r}/zipball/{quote(ref or info.get('default_branch') or '')}", {}, timeout=300)
     if z.status_code != 200:
-        raise GHError(f"Herunterladen ging nicht ({z.status_code}).")
-    with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
-        tmp = dest_root / f".tmp-{r}"
-        zf.extractall(tmp)
-        inner = next(tmp.iterdir())
-        inner.rename(dest)
-        shutil.rmtree(tmp, ignore_errors=True)
+        raise GHError(_t("Herunterladen ging nicht ({status}).", status=z.status_code), z.status_code)
+
+    def auspacken():
+        with tempfile.TemporaryDirectory(prefix=".laden-", dir=ordner) as tmp:
+            with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+                zf.extractall(tmp)
+            innen = next(p for p in Path(tmp).iterdir() if p.is_dir())
+            (innen / ".flexano-herkunft").write_text(f"{o}/{r}\n", "utf-8")
+            innen.rename(dest)
+    await asyncio.to_thread(auspacken)
     return str(dest)
 
 
@@ -400,17 +488,21 @@ async def watch(broadcast=None):
     if not token() or not settings.get("github.watch", True):
         return
     WATCH["last"] = time.time()
-    important = {"review_requested": "👀 Review-Anfrage", "mention": "💬 Erwähnt", "assign": "📌 Zugewiesen", "ci_activity": "🔴 Build",
-                 "security_alert": "🛡 Sicherheit", "team_mention": "💬 Team erwähnt"}
-    new = [n for n in await notifications() if n["reason"] in important and f"{n['id']}|{n['updated']}" not in WATCH["seen"]]
-    first = not WATCH["seen"]
-    for n in await notifications():
-        WATCH["seen"].add(f"{n['id']}|{n['updated']}")
-    if first or not new:  # beim Start nicht alles Alte melden
+    wichtig = {"review_requested": "👀 " + _t("Review-Anfrage"), "mention": "💬 " + _t("Erwähnt"), "assign": "📌 " + _t("Zugewiesen"), "ci_activity": "🔴 " + _t("Build"),
+               "security_alert": "🛡 " + _t("Sicherheit"), "team_mention": "💬 " + _t("Team erwähnt")}
+    try:
+        alle = await notifications(streng=True)
+    except GHError:
+        swallowed()  # kein Netz oder kein Recht: beim nächsten Mal wieder, ohne etwas für gesehen zu halten
         return
-    from . import channels
-    text = "\n".join(f"{important[n['reason']]}: {n['title']} ({n['repo']})\n{n['url']}" for n in new[:6])
-    await channels.deliver("🐙 GitHub", text, settings.get("github.watch_target") or "dashboard", "", broadcast)
+    bekannt, WATCH["seen"] = WATCH["seen"], {f"{n['id']}|{n['updated']}" for n in alle}
+    if bekannt is None:  # beim Start nicht alles Alte melden
+        return
+    neu = [n for n in alle if n["reason"] in wichtig and f"{n['id']}|{n['updated']}" not in bekannt]
+    if neu:
+        from . import channels
+        text = "\n".join(f"{wichtig[n['reason']]}: {n['title']} ({n['repo']})\n{n['url']}" for n in neu[:6])
+        await channels.deliver("🐙 GitHub", text, settings.get("github.watch_target") or "dashboard", "", broadcast)
 
 
 def watch_due() -> bool:
@@ -423,18 +515,42 @@ def _fmt_issue(i: dict) -> str:
             + (f" · {i['repo']}" if i.get("repo") else "") + (f" · CI {i['ci']}" if i.get("ci") else ""))
 
 
+def _inhalte(files) -> str:
+    """Was „change“ auf GitHub schreibt – Datei für Datei, damit man weiß, was man erlaubt."""
+    if not isinstance(files, dict):
+        return schutz.sichtbar(files, 2000)
+    platz, zeilen, texte = 6000, [], []
+    for pfad, inhalt in files.items():
+        if inhalt is None:
+            zeilen.append("🗑 " + _t("{datei} wird GELÖSCHT", datei=pfad))
+            continue
+        text = str(inhalt)
+        zeilen.append(f"• {pfad} (" + _t("{n} Zeichen", n=len(text)) + ")")
+        if platz > 200:
+            texte.append(f"── {pfad} ──\n{schutz.sichtbar(text, platz)}")
+            platz -= len(text)
+    rest = [k for k, v in files.items() if v is not None][len(texte):]
+    return "\n".join(zeilen) + ("\n\n" + "\n\n".join(texte) if texte else "") + ("\n\n" + _t("Nicht gezeigt: {liste}", liste=", ".join(rest)) if rest else "")
+
+
 def _approval(a):
-    act = str(a.get("action") or "").lower()
+    act = str(a.get("action") or "").lower().strip()
     if act not in WRITE:
         return None
-    where = a.get("repo") or a.get("url") or ""
-    what = {"issue_create": f"Issue anlegen: {a.get('title')}", "comment": f"Kommentar zu #{a.get('number')} schreiben",
-            "close": f"#{a.get('number')} schließen", "reopen": f"#{a.get('number')} wieder öffnen", "label": f"Labels an #{a.get('number')}: {a.get('labels')}",
-            "review": f"PR #{a.get('number')} bewerten: {a.get('event') or 'COMMENT'}", "merge": f"PR #{a.get('number')} MERGEN ({a.get('method') or 'squash'})",
-            "change": f"{len(a.get('files') or {})} Datei(en) committen auf Branch „{a.get('branch') or 'neu'}“" + (" + PR öffnen" if a.get("pr", True) else ""),
-            "rerun": f"Fehlgeschlagene Jobs von Lauf {a.get('run')} neu starten", "release_create": f"Release {a.get('tag')} veröffentlichen",
-            "create_repo": f"Repository „{a.get('name')}“ anlegen ({'privat' if a.get('private', True) else 'öffentlich'})"}[act]
-    return f"GitHub {where}: {what}" + (f"\n\n{schutz.sichtbar(a['body'], 4000)}" if a.get("body") else "")
+    n, name = a.get("number"), str(a.get("name") or "")
+    if act == "change":
+        zweig = f"„{a['branch']}“" if a.get("branch") else _t("neuer Zweig")
+        was = _t("{n} Datei(en) schreiben auf {zweig}", n=len(a.get("files") or {}), zweig=zweig) + (" + " + _t("Pull Request öffnen") if a.get("pr", True) is not False else "")
+        was += "\n" + _t("Nachricht: {text}", text=a.get("message") or a.get("title") or "–") + "\n\n" + _inhalte(a.get("files"))
+    else:
+        was = {"issue_create": _t("Issue anlegen: {titel}", titel=a.get("title")), "comment": _t("Kommentar zu #{n} schreiben", n=n),
+               "close": _t("#{n} schließen", n=n), "reopen": _t("#{n} wieder öffnen", n=n), "label": _t("Labels an #{n}: {labels}", n=n, labels=a.get("labels")),
+               "review": _t("PR #{n} bewerten: {art}", n=n, art=a.get("event") or "COMMENT"), "merge": _t("PR #{n} MERGEN ({art})", n=n, art=a.get("method") or "squash"),
+               "rerun": _t("Fehlgeschlagene Jobs von Lauf {n} neu starten", n=a.get("run")),
+               "release_create": _t("Release {tag} ÖFFENTLICH herausgeben", tag=a.get("tag")) + (f" „{name}“" if name else ""),
+               "create_repo": _t("Repository „{name}“ anlegen ({art})", name=name, art=_t("privat") if a.get("private", True) is not False else _t("ÖFFENTLICH"))}[act]
+    wo = a.get("repo") or a.get("url") or ""
+    return f"GitHub {wo}: {was}" + (f"\n\n{schutz.sichtbar(a['body'], 4000)}" if a.get("body") else "")
 
 
 @tool("github", "apps",
@@ -456,116 +572,126 @@ def _approval(a):
        "issue": S("Für change: Issue-Nummer, die damit erledigt ist", "integer"), "run": S("Actions-Lauf-ID", "integer"), "tag": S("Tag"),
        "name": S("Name"), "private": S("privat", "boolean")}, ["action"], _approval)
 async def t_github(a, ctx):
+    from .features import untrusted
     act = str(a.get("action") or "").lower().strip()
     try:
-        if act == "open":
-            p = parse_url(str(a.get("url") or a.get("repo") or ""))
-            if not p:
-                return "Das ist kein GitHub-Link."
-            a = {**a, "repo": f"{p['owner']}/{p['repo']}", "number": p.get("number"), "path": p.get("path"), "ref": p.get("ref"), "run": p.get("run")}
-            act = {"repo": "repo", "issue": "issue", "pr": "pr", "file": "read", "run": "ci", "releases": "releases", "commit": "commit"}[p["kind"]]
-            if act == "commit":
-                c = await call("GET", f"/repos/{p['owner']}/{p['repo']}/commits/{p['sha']}")
-                files = "\n".join(f"- {f['filename']} (+{f['additions']}/-{f['deletions']})\n{(f.get('patch') or '')[:3000]}" for f in c.get("files") or [])
-                return f"Commit {c['sha'][:7]} von {c['commit']['author']['name']}: {c['commit']['message']}\n{files[:20000]}"
-        if act == "overview":
-            ov = await overview()
-            parts = []
-            for key, label in (("reviews", "👀 Warten auf dein Review"), ("assigned", "📌 Dir zugewiesen"), ("mine", "🔀 Deine offenen PRs")):
-                if ov[key]:
-                    parts.append(label + ":\n" + "\n".join("- " + _fmt_issue(i) for i in ov[key][:10]))
-            if ov["notifications"]:
-                parts.append("🔔 Benachrichtigungen:\n" + "\n".join(f"- [{n['reason']}] {n['title']} ({n['repo']})" for n in ov["notifications"][:10]))
-            return "\n\n".join(parts) or "Nichts offen – alles erledigt. 🎉"
-        if act == "notifications":
-            ns = await notifications()
-            return "\n".join(f"- [{n['reason']}] {n['type']}: {n['title']} ({n['repo']}) {n['url']}" for n in ns) or "Keine Benachrichtigungen."
-        if act == "repos":
-            rs = await my_repos(str(a.get("query") or ""))
-            return "\n".join(f"- {x['full']}{' 🔒' if x['private'] else ''} ⭐{x['stars']} {x['lang'] or ''} – {x['desc'][:100]}" for x in rs) or "Keine Repositories."
-        if act == "search":
-            res = await search(str(a.get("query") or ""), str(a.get("kind") or "code"))
-            return "\n".join("- " + (_fmt_issue(x) if "number" in x else " ".join(str(v) for v in x.values())) for x in res) or "Nichts gefunden."
-        if act == "create_repo":
-            j = await call("POST", "/user/repos", json={"name": a.get("name"), "private": bool(a.get("private", True)), "description": a.get("body") or "",
-                                                        "auto_init": True})
-            return f"✅ Repository angelegt: {j['html_url']}"
-        o, r = split_repo(str(a.get("repo") or a.get("url") or ""))
-        n = int(a.get("number") or 0)
-        if act == "repo":
-            d = await repo_info(o, r)
-            return (f"{d['full']}{' 🔒' if d['private'] else ''} – {d['desc']}\n⭐{d['stars']} · Forks {d['forks']} · offene Issues/PRs {d['issues']} · "
-                    f"Haupt-Branch {d['branch']} · Sprachen {', '.join(d['langs'])}\nDateien: {', '.join(f['name'] + ('/' if f['type'] == 'dir' else '') for f in d['files'])}\n"
-                    "Letzte Commits:\n" + "\n".join(f"- {c['sha']} {c['msg']} ({c['who']})" for c in d["commits"]) + f"\n\nREADME:\n{d['readme'][:3000]}")
-        if act == "read":
-            d = await read(o, r, str(a.get("path") or ""), str(a.get("ref") or ""))
-            if "items" in d:
-                return f"{o}/{r}/{d['dir']}:\n" + "\n".join(f"- {x['name']}{'/' if x['type'] == 'dir' else ''}" for x in d["items"])
-            if d.get("binary"):
-                return f"{d['file']}: Binärdatei/zu groß ({d.get('size')} Bytes) – {d.get('url')}"
-            return f"{d['file']} ({d['size']} Bytes):\n{d['text'][:25000]}"
-        if act == "issues":
-            items = await issues(o, r, str(a.get("state") or "open"), str(a.get("kind") or "issue"), str(a.get("labels") or ""))
-            return "\n".join("- " + _fmt_issue(i) for i in items) or "Keine."
-        if act == "issue":
-            d = await issue(o, r, n)
-            return (f"{'PR' if d['pr'] else 'Issue'} #{n}: {d['title']} [{d['state']}] von {d['user']} {d['labels']}\n{d['url']}\n\n{d['body']}\n\n"
-                    + "\n\n".join(f"— {c['user']}: {c['body']}" for c in d["thread"]))
-        if act == "pr":
-            d = await pr(o, r, n)
-            files = "\n\n".join(f"### {f['file']} ({f['status']}, +{f['add']}/-{f['del']})\n{f['patch']}" + (" …(gekürzt)" if f["cut"] else "") for f in d["files"])
-            return (f"PR #{n}: {d['title']} [{d['state']}{', Entwurf' if d['draft'] else ''}] von {d['user']} · {d['head']} → {d['base']} · CI: {d['ci'] or '–'} · "
-                    f"mergebar: {d['mergeable']}\n{d['url']}\nReviews: {', '.join(v['user'] + '=' + v['state'] for v in d['reviews']) or 'keine'}\n\n{d['body']}\n\n"
-                    f"GEÄNDERTE DATEIEN:\n{files}")
-        if act == "ci":
-            d = await ci_doctor(o, r, int(a.get("run") or 0))
-            if d.get("ok"):
-                return d["text"]
-            return (f"🔴 Lauf {d['run']} „{d['name']}“ auf {d['branch']} ({d['commit']})\n{d['url']}\n\n" +
-                    "\n\n".join(f"Job „{j['job']}“ – fehlgeschlagen bei: {', '.join(j['steps']) or '?'}\n```\n{j['log']}\n```" for j in d["jobs"]))
-        if act == "runs":
-            return "\n".join(f"- {x['id']} {x['name']}: {x['title']} [{x['status']}/{x['result'] or '…'}] {x['branch']}" for x in await runs(o, r)) or "Keine Läufe."
-        if act == "releases":
-            return "\n".join(f"- {x['tag']} {x['name'] or ''}{' (Entwurf)' if x['draft'] else ''} {x['date'] or ''} {x['assets']}" for x in await releases(o, r)) or "Keine Releases."
-        if act == "clone":
-            return "✅ Liegt jetzt in: " + await clone(o, r, str(a.get("ref") or ""))
-        if act == "issue_create":
-            labels = [l.strip() for l in str(a.get("labels") or "").split(",") if l.strip()]
-            j = await call("POST", f"/repos/{o}/{r}/issues", json={"title": a.get("title"), "body": a.get("body") or "", **({"labels": labels} if labels else {})})
-            return f"✅ Issue #{j['number']} angelegt: {j['html_url']}"
-        if act == "comment":
-            j = await call("POST", f"/repos/{o}/{r}/issues/{n}/comments", json={"body": a.get("body") or ""})
-            return f"✅ Kommentiert: {j['html_url']}"
-        if act in ("close", "reopen"):
-            await call("PATCH", f"/repos/{o}/{r}/issues/{n}", json={"state": "closed" if act == "close" else "open"})
-            return f"✅ #{n} {'geschlossen' if act == 'close' else 'wieder offen'}."
-        if act == "label":
-            await call("POST", f"/repos/{o}/{r}/issues/{n}/labels", json={"labels": [l.strip() for l in str(a.get("labels") or "").split(",") if l.strip()]})
-            return f"✅ Labels an #{n} gesetzt."
-        if act == "review":
-            ev = str(a.get("event") or "COMMENT").upper()
-            await call("POST", f"/repos/{o}/{r}/pulls/{n}/reviews", json={"event": ev, "body": a.get("body") or ""})
-            return f"✅ Review für PR #{n} abgegeben ({ev})."
-        if act == "merge":
-            j = await call("PUT", f"/repos/{o}/{r}/pulls/{n}/merge", json={"merge_method": str(a.get("method") or "squash")})
-            return f"✅ PR #{n} gemergt ({j.get('sha', '')[:7]})."
-        if act == "change":
-            files = a.get("files") or {}
-            if not isinstance(files, dict):
-                return "files muss ein Objekt {pfad: inhalt} sein."
-            res = await change(o, r, files, str(a.get("message") or a.get("title") or "Änderung von Flexano"), str(a.get("branch") or ""),
-                               str(a.get("base") or ""), a.get("pr", True) is not False, str(a.get("title") or ""), str(a.get("body") or ""), int(a.get("issue") or 0))
-            return (f"✅ Commit {res['commit']} auf Branch „{res['branch']}“: {res['commit_url']}" +
-                    (f"\nPR #{res['pr']['number']}: {res['pr']['url']}" if res["pr"] else ""))
-        if act == "rerun":
-            await call("POST", f"/repos/{o}/{r}/actions/runs/{int(a.get('run') or 0)}/rerun-failed-jobs")
-            return "✅ Fehlgeschlagene Jobs laufen neu."
-        if act == "release_create":
-            j = await call("POST", f"/repos/{o}/{r}/releases", json={"tag_name": a.get("tag"), "name": a.get("name") or a.get("tag"), "body": a.get("body") or "",
-                                                                    "generate_release_notes": not a.get("body")})
-            return f"✅ Release veröffentlicht: {j['html_url']}"
-        return "Unbekannte Aktion."
+        text = await _aktion(act, a)
     except GHError as e:
         return str(e)
     except KeyError as e:
         return f"Unbekannte Art von Link/Aktion ({e})."
+    return text if act in WRITE or act == "clone" else untrusted(text, "GitHub")  # Issues, Kommentare und Code schreiben andere Leute
+
+
+async def _aktion(act: str, a: dict) -> str:
+    if act == "open":
+        p = parse_url(str(a.get("url") or a.get("repo") or ""))
+        if not p:
+            raise GHError(_t("Das ist kein GitHub-Link."))
+        a = {**a, "repo": f"{p['owner']}/{p['repo']}", "number": p.get("number"), "path": p.get("path"), "ref": p.get("ref"), "run": p.get("run")}
+        act = {"repo": "repo", "issue": "issue", "pr": "pr", "file": "read", "run": "ci", "releases": "releases", "commit": "commit"}[p["kind"]]
+        if act == "commit":
+            c = await call("GET", f"/repos/{p['owner']}/{p['repo']}/commits/{p['sha']}")
+            files = "\n".join(f"- {f['filename']} (+{f['additions']}/-{f['deletions']})\n{(f.get('patch') or '')[:3000]}" for f in c.get("files") or [])
+            return f"Commit {c['sha'][:7]} von {c['commit']['author']['name']}: {c['commit']['message']}\n{files[:20000]}"
+    if act == "overview":
+        ov = await overview()
+        parts = []
+        for key, label in (("reviews", "👀 Warten auf dein Review"), ("assigned", "📌 Dir zugewiesen"), ("mine", "🔀 Deine offenen PRs")):
+            if ov[key]:
+                parts.append(label + ":\n" + "\n".join("- " + _fmt_issue(i) for i in ov[key][:10]))
+        if ov["notifications"]:
+            parts.append("🔔 Benachrichtigungen:\n" + "\n".join(f"- [{n['reason']}] {n['title']} ({n['repo']})" for n in ov["notifications"][:10]))
+        return "\n\n".join(parts) or "Nichts offen – alles erledigt. 🎉"
+    if act == "notifications":
+        ns = await notifications(streng=True)
+        return "\n".join(f"- [{n['reason']}] {n['type']}: {n['title']} ({n['repo']}) {n['url']}" for n in ns) or "Keine Benachrichtigungen."
+    if act == "repos":
+        rs = await my_repos(str(a.get("query") or ""))
+        return "\n".join(f"- {x['full']}{' 🔒' if x['private'] else ''} ⭐{x['stars']} {x['lang'] or ''} – {x['desc'][:100]}" for x in rs) or "Keine Repositories."
+    if act == "search":
+        res = await search(str(a.get("query") or ""), str(a.get("kind") or "code"))
+        return "\n".join("- " + (_fmt_issue(x) if "number" in x else " ".join(str(v) for v in x.values())) for x in res) or "Nichts gefunden."
+    if act == "create_repo":
+        j = await call("POST", "/user/repos", json={"name": a.get("name"), "private": a.get("private", True) is not False, "description": a.get("body") or "",
+                                                    "auto_init": True})
+        return f"✅ Repository angelegt: {j['html_url']}"
+    o, r = split_repo(str(a.get("repo") or a.get("url") or ""))
+    n = _int(a.get("number"), 0, 0)
+    if not n and act in ("issue", "pr", "comment", "close", "reopen", "label", "review", "merge"):
+        raise GHError("Es fehlt number: die Nummer des Issues oder Pull Requests (steht in issues bzw. im Link).")
+    if act == "rerun" and not _int(a.get("run"), 0, 0):
+        raise GHError("Es fehlt run: die Nummer des Laufs (steht in runs).")
+    if act == "repo":
+        d = await repo_info(o, r)
+        return (f"{d['full']}{' 🔒' if d['private'] else ''} – {d['desc']}\n⭐{d['stars']} · Forks {d['forks']} · offene Issues/PRs {d['issues']} · "
+                f"Haupt-Branch {d['branch']} · Sprachen {', '.join(d['langs'])}\nDateien: {', '.join(f['name'] + ('/' if f['type'] == 'dir' else '') for f in d['files'])}\n"
+                "Letzte Commits:\n" + "\n".join(f"- {c['sha']} {c['msg']} ({c['who']})" for c in d["commits"]) + f"\n\nREADME:\n{d['readme'][:3000]}")
+    if act == "read":
+        d = await read(o, r, str(a.get("path") or ""), str(a.get("ref") or ""))
+        if "items" in d:
+            return f"{o}/{r}/{d['dir']}:\n" + "\n".join(f"- {x['name']}{'/' if x['type'] == 'dir' else ''}" for x in d["items"])
+        if d.get("binary"):
+            return f"{d['file']}: Binärdatei/zu groß ({d.get('size')} Bytes) – {d.get('url')}"
+        return f"{d['file']} ({d['size']} Bytes):\n{d['text'][:25000]}"
+    if act == "issues":
+        items = await issues(o, r, str(a.get("state") or "open"), str(a.get("kind") or "issue"), str(a.get("labels") or ""))
+        return "\n".join("- " + _fmt_issue(i) for i in items) or "Keine."
+    if act == "issue":
+        d = await issue(o, r, n)
+        return (f"{'PR' if d['pr'] else 'Issue'} #{n}: {d['title']} [{d['state']}] von {d['user']} {d['labels']}\n{d['url']}\n\n{d['body']}\n\n"
+                + "\n\n".join(f"— {c['user']}: {c['body']}" for c in d["thread"]))
+    if act == "pr":
+        d = await pr(o, r, n)
+        files = "\n\n".join(f"### {f['file']} ({f['status']}, +{f['add']}/-{f['del']})\n{f['patch']}" + (" …(gekürzt)" if f["cut"] else "") for f in d["files"])
+        return (f"PR #{n}: {d['title']} [{d['state']}{', Entwurf' if d['draft'] else ''}] von {d['user']} · {d['head']} → {d['base']} · CI: {d['ci'] or '–'} · "
+                f"mergebar: {d['mergeable']}\n{d['url']}\nReviews: {', '.join(v['user'] + '=' + v['state'] for v in d['reviews']) or 'keine'}\n\n{d['body']}\n\n"
+                f"GEÄNDERTE DATEIEN:\n{files}")
+    if act == "ci":
+        d = await ci_doctor(o, r, _int(a.get("run"), 0, 0))
+        if d.get("ok"):
+            return d["text"]
+        return (f"🔴 Lauf {d['run']} „{d['name']}“ auf {d['branch']} ({d['commit']})\n{d['url']}\n\n" +
+                "\n\n".join(f"Job „{j['job']}“ – fehlgeschlagen bei: {', '.join(j['steps']) or '?'}\n```\n{j['log']}\n```" for j in d["jobs"]))
+    if act == "runs":
+        return "\n".join(f"- {x['id']} {x['name']}: {x['title']} [{x['status']}/{x['result'] or '…'}] {x['branch']}" for x in await runs(o, r)) or "Keine Läufe."
+    if act == "releases":
+        return "\n".join(f"- {x['tag']} {x['name'] or ''}{' (Entwurf)' if x['draft'] else ''} {x['date'] or ''} {x['assets']}" for x in await releases(o, r)) or "Keine Releases."
+    if act == "clone":
+        return "✅ Liegt jetzt in: " + await clone(o, r, str(a.get("ref") or ""))
+    if act == "issue_create":
+        labels = [l.strip() for l in str(a.get("labels") or "").split(",") if l.strip()]
+        j = await call("POST", f"/repos/{o}/{r}/issues", json={"title": a.get("title"), "body": a.get("body") or "", **({"labels": labels} if labels else {})})
+        return f"✅ Issue #{j['number']} angelegt: {j['html_url']}"
+    if act == "comment":
+        j = await call("POST", f"/repos/{o}/{r}/issues/{n}/comments", json={"body": a.get("body") or ""})
+        return f"✅ Kommentiert: {j['html_url']}"
+    if act in ("close", "reopen"):
+        await call("PATCH", f"/repos/{o}/{r}/issues/{n}", json={"state": "closed" if act == "close" else "open"})
+        return f"✅ #{n} {'geschlossen' if act == 'close' else 'wieder offen'}."
+    if act == "label":
+        await call("POST", f"/repos/{o}/{r}/issues/{n}/labels", json={"labels": [l.strip() for l in str(a.get("labels") or "").split(",") if l.strip()]})
+        return f"✅ Labels an #{n} gesetzt."
+    if act == "review":
+        ev = str(a.get("event") or "COMMENT").upper()
+        await call("POST", f"/repos/{o}/{r}/pulls/{n}/reviews", json={"event": ev, "body": a.get("body") or ""})
+        return f"✅ Review für PR #{n} abgegeben ({ev})."
+    if act == "merge":
+        j = await call("PUT", f"/repos/{o}/{r}/pulls/{n}/merge", json={"merge_method": str(a.get("method") or "squash")})
+        return f"✅ PR #{n} gemergt ({j.get('sha', '')[:7]})."
+    if act == "change":
+        files = a.get("files") or {}
+        if not isinstance(files, dict):
+            return "files muss ein Objekt {pfad: inhalt} sein."
+        res = await change(o, r, files, str(a.get("message") or a.get("title") or "Änderung von Flexano"), str(a.get("branch") or ""),
+                           str(a.get("base") or ""), a.get("pr", True) is not False, str(a.get("title") or ""), str(a.get("body") or ""), _int(a.get("issue"), 0, 0))
+        return (f"✅ Commit {res['commit']} auf Branch „{res['branch']}“: {res['commit_url']}" +
+                (f"\nPR #{res['pr']['number']}: {res['pr']['url']}" if res["pr"] else ""))
+    if act == "rerun":
+        await call("POST", f"/repos/{o}/{r}/actions/runs/{_int(a.get('run'), 0, 0)}/rerun-failed-jobs")
+        return "✅ Fehlgeschlagene Jobs laufen neu."
+    if act == "release_create":
+        j = await call("POST", f"/repos/{o}/{r}/releases", json={"tag_name": a.get("tag"), "name": a.get("name") or a.get("tag"), "body": a.get("body") or "",
+                                                                "generate_release_notes": not a.get("body")})
+        return f"✅ Release veröffentlicht: {j['html_url']}"
+    raise GHError("Unbekannte Aktion.")

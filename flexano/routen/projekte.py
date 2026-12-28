@@ -13,6 +13,7 @@ from ..server import (  # noqa: E402
     HTTPException,
     _t,
     app,
+    asyncio,
     settings,
 )
 
@@ -25,7 +26,7 @@ async def _gh(coro):
     try:
         return await coro
     except github_hub.GHError as e:
-        raise HTTPException(400, _t(str(e)))
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/github/status")
@@ -37,7 +38,7 @@ async def gh_status():
 
 @app.post("/api/github/connect")
 async def gh_connect(body: dict):
-    tok = github_hub.gh_cli_token() if body.get("from_cli") else str(body.get("token") or "").strip()
+    tok = await asyncio.to_thread(github_hub.gh_cli_token) if body.get("from_cli") else str(body.get("token") or "").strip()
     if not tok:
         raise HTTPException(400, _t("Kein Schlüssel – bei der GitHub-CLI erst „gh auth login“ ausführen.") if body.get("from_cli") else _t("Bitte den Schlüssel einfügen."))
     old = settings.secret("github_token")

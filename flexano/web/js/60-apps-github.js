@@ -186,19 +186,19 @@ let PLANDATA = null;
 async function loadProjekte() {
   const r = await api("GET", "/api/projekte");
   $("projList").innerHTML = (r.items || []).map((p) => `<div class="card">
-    ${p.preview ? `<img src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="window.open(${js(p.link)},'_blank')">` : ""}
-    <div class="row between"><b>${p.kind === "python" ? "🐍" : "🌐"} ${esc(p.title)}</b><span class="small muted">${fmtTime(p.updated)}</span></div>
-    <p class="small muted">${esc((p.request || "").slice(0, 160))}</p>
+    ${p.preview ? `<img class="pbild" src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="" loading="lazy" onclick="window.open(${js(p.link)},'_blank')">` : `<div class="pbild ohne">${ic(p.kind === "python" ? "laptop" : "globe")}</div>`}
+    <div class="row between fest"><b>${p.kind === "python" ? "💻" : "🌐"} ${esc(p.title)}</b><span class="small muted">${fmtTime(p.updated)}</span></div>
+    <p class="small muted">${esc((p.request || "").slice(0, 160))}${p.aenderung ? `<br>${t("Zuletzt geändert:")} ${esc(p.aenderung.slice(0, 160))}` : ""}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
-      ${p.kind === "python" ? "" : `<a class="btn sm pri" href="${esc(p.link)}" target="_blank">▶ ${t("Öffnen")}</a>`}
+      ${p.kind === "python" ? `<button class="btn sm pri" onclick="projRun(${js(p.name)})">▶ ${t("Starten")}</button>` : `<a class="btn sm pri" href="${esc(p.link)}" target="_blank">▶ ${t("Öffnen")}</a>`}
       <button class="btn sm" onclick="projChange(${js(p.name)})">✏️ ${t("Ändern")}</button>
       <button class="btn sm" onclick="projAct(${js(p.name)},'ordner')">📁 ${t("Ordner")}</button>
       <button class="btn sm" onclick="projAct(${js(p.name)},'zip')">📦 ZIP</button>
       ${p.kind !== "python" && r.lan ? `<button class="btn sm" onclick="projLan(${js(p.name)})">📱 ${t("Handy-Link")}</button>` : ""}
       ${p.versions ? `<button class="btn sm" onclick="projAct(${js(p.name)},'zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
       ${p.kind !== "python" ? `<button class="btn sm" onclick="projPublish(${js(p.name)})">🌍 ${t("Online stellen")}</button>` : ""}
-    </div>${Object.entries(p.online || {}).filter(([k, v]) => !k.endsWith("_site") && v).map(([k, v]) => `<div class="small" style="margin-top:6px">🌍 ${esc(k)}: <a href="${esc(v)}" target="_blank">${esc(v)}</a></div>`).join("")}<div>
-    </div></div>`).join("") || `<p class="small muted">${t("Noch keine Projekte – schreib oben, was Flexano bauen soll.")}</p>`;
+      <button class="btn sm bad" onclick="projDel(${js(p.name)},${js(p.title)})" title="${t("Löschen")}">🗑</button>
+    </div>${Object.entries(p.online || {}).map(([k, v]) => `<div class="small ell" style="margin-top:6px">🌍 ${k === "github" ? "GitHub Pages" : "Netlify"}: <a href="${esc(v)}" target="_blank" rel="noopener">${esc(v)}</a></div>`).join("")}</div>`).join("") || `<p class="small muted">${t("Noch keine Projekte – schreib oben, was Flexano bauen soll.")}</p>`;
 }
 function projBuild() {
   const w = $("projWish").value.trim(); if (!w) return;
@@ -217,6 +217,17 @@ async function projAct(name, action) {
   const r = await api("POST", `/api/projekte/${encodeURIComponent(name)}/${action}`);
   if (r.text) toast(r.text); loadProjekte();
 }
+async function projRun(name) {
+  const weg = `/api/projekte/${encodeURIComponent(name)}/starten`; toast(t("Startet …"));
+  let r = await api("POST", weg);
+  if (r.pakete) {
+    if (!await fxConfirm(t("Das Programm braucht diese Python-Pakete. Installieren (in Flexanos eigene Umgebung)?") + "\n\n• " + r.pakete.join("\n• "), { ok: t("Installieren") })) return;
+    toast(t("Installiere …"), 60000); r = await api("POST", weg + "?pakete=true");
+  }
+  if (r.ok) { toast(r.text, 6000); return; }
+  if (await fxConfirm(r.text.slice(0, 1500), { ok: t("Beheben lassen") })) { show("chat"); $("input").value = t("Mein Programm „{name}“ bricht mit einem Fehler ab. Bitte beheben:", { name }) + "\n" + r.text.slice(-1500); send(); }
+}
+const projDel = (name, titel) => wegDamit(t("Projekt „{name}“ löschen?", { name: titel }), "/api/projekte/" + encodeURIComponent(name), loadProjekte);
 async function projLan(name) {
   const r = await api("POST", `/api/projekte/${encodeURIComponent(name)}/link`);
   copyText(r.lan, t("Link kopiert – im WLAN auf dem Handy öffnen"));
@@ -348,8 +359,8 @@ async function loadM3d() {
   const r = await api("GET", "/api/modelle3d");
   $("m3dMeshy").textContent = r.meshy ? "✨ " + t("Meshy verbunden – für Tiere/Figuren sagen: „mit Meshy“") : "";
   $("m3dList").innerHTML = (r.items || []).map((m) => `<div class="card">
-    ${m.preview ? `<img src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:8px;cursor:pointer" onclick="m3dAct(${js(m.name)},'zeigen')">` : ""}
-    <div class="row between"><b>🧊 ${esc(m.title)}</b><span class="small muted">${fmtTime(m.updated)}</span></div>
+    ${m.preview ? `<img class="pbild" src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="" loading="lazy" onclick="m3dAct(${js(m.name)},'zeigen')">` : `<div class="pbild ohne">${ic("box")}</div>`}
+    <div class="row between fest"><b>🧊 ${esc(m.title)}</b><span class="small muted">${fmtTime(m.updated)}</span></div>
     <p class="small muted">${m.size ? esc(m.size.join(" × ")) + " mm · " : ""}${m.triangles ? m.triangles + " " + t("Dreiecke") : ""}${m.source === "meshy" ? " · Meshy" : ""}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
       <button class="btn sm pri" onclick="m3dAct(${js(m.name)},'zeigen')">🔄 ${t("Ansehen & drehen")}</button>
@@ -357,15 +368,18 @@ async function loadM3d() {
       ${m.files.map((f) => `<a class="btn sm" href="/api/modelle3d/${encodeURIComponent(m.name)}/datei/${f.split(".").pop()}" download>⬇ ${f.split(".").pop().toUpperCase()}</a>`).join("")}
       <button class="btn sm" onclick="m3dAct(${js(m.name)},'ordner')">📁 ${t("Ordner")}</button>
       ${m.versions ? `<button class="btn sm" onclick="m3dAct(${js(m.name)},'zurueck')">↩️ ${t("Vorige Version")}</button>` : ""}
+      <button class="btn sm bad" onclick="m3dDel(${js(m.name)},${js(m.title)})" title="${t("Löschen")}">🗑</button>
     </div></div>`).join("") || `<p class="small muted">${t("Noch keine 3D-Modelle – beschreib oben, was Flexano bauen soll.")}</p>`;
 }
 function m3dBuild() { const w = $("m3dWish").value.trim(); if (!w) return; $("m3dWish").value = ""; show("chat"); $("input").value = t("Erstelle ein 3D-Modell: ") + w; send(); }
 async function m3dChange(name) { const w = await fxPrompt(t("Was soll sich am Modell ändern?")); if (!w) return; show("chat"); $("input").value = t("Ändere mein 3D-Modell „{name}“: {w}", { name, w }); send(); }
 async function m3dAct(name, action) {
+  if (action === "zeigen") show("show");  // erst die Seite, dann das Modell: So erscheint es dort von selbst
   const r = await api("POST", `/api/modelle3d/${encodeURIComponent(name)}/${action}`);
-  if (action === "zeigen") show("show"); else if (r.text) toast(r.text);
+  if (r.text) toast(r.text);
   if (action === "zurueck") loadM3d();
 }
+const m3dDel = (name, titel) => wegDamit(t("3D-Modell „{name}“ löschen?", { name: titel }), "/api/modelle3d/" + encodeURIComponent(name), loadM3d);
 // ---------------- GitHub
 let GH = { st: null, repo: "", tab: "overview", path: "" };
 const ghBadge = (ci) => ci ? `<span class="ghbadge ${ci === "grün" ? "gruen" : ci === "rot" ? "rot" : "laeuft"}">${ci === "grün" ? "✓ CI" : ci === "rot" ? "✗ CI" : "… CI"}</span>` : "";
