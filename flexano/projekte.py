@@ -771,9 +771,9 @@ async def publish_netlify(name: str, token: str) -> str:
 
 def _publish_approval(a):
     d = pdir(str(a.get("name") or ""))
-    ziel = "Netlify" if str(a.get("where") or "").lower().startswith("netlify") else "GitHub Pages"
+    ziel, dateien = "Netlify" if str(a.get("where") or "").lower().startswith("netlify") else "GitHub Pages", list(files_of(d))
     return (f"Projekt „{meta(d).get('title') or d.name}“ ÖFFENTLICH ins Internet stellen ({ziel})?\n"
-            f"Jeder mit dem Link kann es sehen. Dateien: {', '.join(list(files_of(d))[:8])}")
+            f"Jeder mit dem Link kann es sehen. Dateien ({len(dateien)}): {', '.join(dateien[:40])}" + (f" … und {len(dateien) - 40} weitere" if len(dateien) > 40 else ""))
 
 
 @tool("project_publish", "plugins",

@@ -2450,7 +2450,7 @@ def own_click(seconds: float = 1.5) -> bool:
       "Nutzer zuschaut (mode=machen), oder markiert ihm auf dem Bildschirm, wo er klicken muss (mode=zeigen). Nur, wenn der Nutzer das ausdrücklich "
       "will. Läuft danach eigenständig weiter; du musst nicht warten.",
       {"task": S("Der Auftrag in einem Satz"), "mode": S("machen oder zeigen", enum=list(MODES))}, ["task"],
-      lambda a: f"Bildschirm live {'zeigen/erklären' if a.get('mode') == 'zeigen' else 'steuern'} (Bildschirmfotos gehen an dein Bild-Modell): {str(a.get('task'))[:200]}")
+      lambda a: f"Bildschirm live {'zeigen/erklären' if a.get('mode') == 'zeigen' else 'steuern'} (Bildschirmfotos gehen an dein Bild-Modell): {schutz.sichtbar(a.get('task'))}")
 async def t_live(a, ctx):
     why = await get().start(str(a["task"]), str(a.get("mode") or "machen"))
     return why or "Die Live-Steuerung läuft. Der Nutzer sieht sie unter „Live-Steuerung“ und kann mit Esc stoppen."

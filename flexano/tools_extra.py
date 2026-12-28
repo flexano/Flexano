@@ -534,20 +534,17 @@ def _pc_approval(a):
 
 @tool("pc", "system",
       "Steuert den kompletten PC wie ein Mitarbeiter: "
-      "devices (alle Geräte & Systemzustand), battery, volume (value +10/-10/50/mute/unmute), mic, audio_outputs, audio_output (value=Ausgang), "
-      "brightness (value 70 oder +10/-10), wifi_status, wifi_list, wifi (value on/off ODER target=SSID + text=Passwort/{{tresor:…}}), "
-      "bluetooth_status, bluetooth_list, bluetooth (value on/off/connect/disconnect, target=Gerät), monitors, monitor_set (value=xrandr-Argumente), lock, "
+      "devices (alle Geräte & Systemzustand), battery, volume (value +10/-10/50/mute/unmute), mic (ebenso), audio_outputs, audio_output (value=Ausgang), "
+      "brightness (value 70 oder +10/-10), wifi_status, wifi_list, wifi (value on/off/disconnect ODER target=SSID + text=Passwort/{{tresor:…}}), "
+      "bluetooth_status, bluetooth_list, bluetooth (value on/off/connect/disconnect/pair/remove, target=Gerät), monitors, monitor_set (value=xrandr-Argumente), lock, "
       "power (value suspend/reboot/shutdown/logout/screen_off), windows, focus/close_window/maximize/minimize (target=Fenstertitel), processes, "
-      "kill (target=Name/PID), look (Bildschirm ansehen + Koordinaten, text=Frage), screenshot, click/double/move (x,y, button), scroll (value up/down, amount), "
-      "type (text tippen, auch Umlaute), key (value z. B. ctrl+s, alt+tab, enter), media (value play/next/prev), camera (Foto), record (value=Sekunden, Mikrofon → Text), "
-      "printers, print (target=Datei), settings_get/settings_set (gsettings, value='schema key wert'), install (value=Paket; Flatpak-IDs mit Punkten), "
+      "kill (target=genauer Name/PID; value=hart erzwingt), look (Bildschirm ansehen + Koordinaten, text=Frage), screenshot, click/double/move (x,y, button), scroll (value up/down, amount), "
+      "type (text tippen, auch Umlaute), key (value z. B. ctrl+s, alt+tab, enter; mehrere mit Leerzeichen: ctrl+a delete), media (value play/next/prev), camera (Foto), record (value=Sekunden, Mikrofon → Text), "
+      "printers, print (target=Datei, amount=Anzahl), settings_get/settings_set (gsettings, value='schema key wert'), install (value=Paket; Flatpak-IDs mit Punkten), "
       "admin (text=Befehl mit Admin-Rechten). Für Programme öffnen: open_with. Für Bedienen fremder Programme: erst look, dann click/type/key.",
       {"action": S("Aktion"), "value": S("Wert (je nach Aktion)"), "target": S("Ziel (Fenster, Gerät, SSID, Datei …)"), "text": S("Text / Frage / Befehl"),
        "x": S("x-Koordinate", t="integer"), "y": S("y-Koordinate", t="integer"), "button": S("Maustaste 1=links 3=rechts", t="integer"),
-       "amount": S("Scroll-Schritte", t="integer")}, ["action"], _pc_approval)
+       "amount": S("Scroll-Schritte bzw. Anzahl Ausdrucke", t="integer")}, ["action"], _pc_approval)
 async def t_pc(a, ctx):
     from . import pc
-    try:
-        return await pc.act(a, ctx)
-    except Exception as e:
-        return f"PC-Aktion fehlgeschlagen: {type(e).__name__}: {str(e)[:300]}"
+    return await pc.act(a, ctx)

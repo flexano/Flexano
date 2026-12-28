@@ -8,9 +8,10 @@ import asyncio
 import queue
 import threading
 import time
+from contextlib import asynccontextmanager
 
 from . import osapi
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 HOLD = 15.0   # so lange gilt eine Meldung
 _seen: dict[str, float] = {}
@@ -118,6 +119,22 @@ async def _watch():
         s, _sign = _sign, None
         if s:
             await asyncio.to_thread(s.close)
+
+
+@asynccontextmanager
+async def waehrend(who: str):
+    """Schild zeigen, solange der Block läuft (für Aufnahmen, die nicht aus dem Dashboard kommen)."""
+    async def melden():
+        while True:
+            await report(who, True)
+            await asyncio.sleep(HOLD / 3)
+    await report(who, True)  # erst das Schild, dann das Mikrofon
+    uhr = nebenbei(melden())
+    try:
+        yield
+    finally:
+        uhr.cancel()
+        await report(who, False)
 
 
 async def report(who: str, on: bool) -> None:

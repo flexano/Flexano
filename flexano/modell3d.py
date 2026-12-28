@@ -19,8 +19,9 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import store
+from . import schutz, store
 from .config import settings
+from .i18n import t as _t
 from .tools import S, tool
 
 WEB = Path(__file__).parent / "web"
@@ -363,7 +364,7 @@ async def convert(path: Path, fmt: str, out: Path) -> str:
 # ------------------------------------------------------------------ Werkzeuge für die KI
 def _approval(a):
     if str(a.get("mode") or "").lower() == "meshy":
-        return "Den Wunsch an Meshy (externer KI-3D-Dienst, kostet Meshy-Guthaben) schicken?\n" + str(a.get("request") or "")[:300]
+        return _t("Den Wunsch an Meshy (externer KI-3D-Dienst, kostet Meshy-Guthaben) schicken?") + "\n" + schutz.sichtbar(a.get("request"))
     return None
 
 

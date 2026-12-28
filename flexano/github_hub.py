@@ -19,7 +19,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import store
+from . import schutz, store
 from .config import settings
 from .tools import S, tool
 
@@ -434,7 +434,7 @@ def _approval(a):
             "change": f"{len(a.get('files') or {})} Datei(en) committen auf Branch „{a.get('branch') or 'neu'}“" + (" + PR öffnen" if a.get("pr", True) else ""),
             "rerun": f"Fehlgeschlagene Jobs von Lauf {a.get('run')} neu starten", "release_create": f"Release {a.get('tag')} veröffentlichen",
             "create_repo": f"Repository „{a.get('name')}“ anlegen ({'privat' if a.get('private', True) else 'öffentlich'})"}[act]
-    return f"GitHub {where}: {what}" + (f"\n\n{str(a.get('body') or '')[:400]}" if a.get("body") else "")
+    return f"GitHub {where}: {what}" + (f"\n\n{schutz.sichtbar(a['body'], 4000)}" if a.get("body") else "")
 
 
 @tool("github", "apps",

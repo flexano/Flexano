@@ -221,6 +221,27 @@ def windows() -> list[tuple[Win, tuple[int, int, int, int]]]:
         d.close()
 
 
+def alle() -> list[tuple[Win, bool]]:
+    """Wirklich alle Programmfenster, auch minimierte und auf anderen Arbeitsflächen → (Fenster, minimiert?), das zuletzt benutzte zuerst."""
+    if os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+        raise OSError("Fenster lassen sich unter Wayland nicht auflisten")
+    d = _display()
+    try:
+        root, out = d.screen().root, []
+        for wid in reversed(list(_prop(d, root, "_NET_CLIENT_LIST_STACKING") or [])):
+            win = d.create_resource_object("window", int(wid))
+            try:
+                art = list(_prop(d, win, "_NET_WM_WINDOW_TYPE") or [])
+                if art and art[0] in (_atom(d, "_NET_WM_WINDOW_TYPE_DESKTOP"), _atom(d, "_NET_WM_WINDOW_TYPE_DOCK")):
+                    continue  # Schreibtisch und Leisten
+                out.append((_describe(d, int(wid)), _hidden(d, win)))
+            except Exception:
+                continue  # gerade geschlossen
+        return out
+    finally:
+        d.close()
+
+
 SHELLS = {"cinnamon", "gnome-shell", "plasmashell", "xfce4-panel", "mate-panel", "lxpanel", "lxqt-panel", "budgie-panel", "wf-panel"}
 
 

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from . import osapi, schutz, store
 from .config import DATA, settings
+from .i18n import t as _t
 from .tools import S, tool
 
 TOOLS_DIR = DATA / "tools"
@@ -326,7 +327,10 @@ def _http_approval(a):
     m = str(a.get("method") or "GET").upper()
     if m in SAFE_METHODS:
         return None
-    return f"Web-Anfrage {m} an {a.get('url')}\n(kann dort etwas verändern, z. B. Daten senden oder ein Gerät schalten)"
+    inhalt = a.get("json") if a.get("json") is not None else a.get("body")
+    text = "" if inhalt in (None, "") else inhalt if isinstance(inhalt, str) else json.dumps(inhalt, ensure_ascii=False, indent=1)
+    return _t("Web-Anfrage {methode} an {url}", methode=m, url=schutz.sichtbar(a.get("url"), 1000)) + "\n" + _t("(kann dort etwas verändern, z. B. Daten senden oder ein Gerät schalten)") \
+        + (f"\n\n{schutz.sichtbar(text, 4000)}" if text else "")
 
 
 @tool("http_request", "system",
@@ -399,7 +403,7 @@ def _ssh_approval(a):
     user, host, port = _ssh_target(a)
     who = f"{user + '@' if user else ''}{host}{':' + str(port) if port != 22 else ''}"
     if act == "run":
-        return f"Befehl per SSH auf {who} ausführen:\n{a.get('command')}"
+        return _t("Befehl per SSH auf {wo} ausführen:", wo=who) + "\n" + schutz.sichtbar(a.get("command"), 6000)
     if act == "upload":
         return f"Datei per SSH hochladen: {a.get('local')} → {who}:{a.get('remote')}"
     if act == "download":
@@ -608,7 +612,7 @@ async def install_adb() -> str:
 def _adb_approval(a):
     act = str(a.get("action") or "").lower()
     if act == "shell":
-        return f"Befehl auf dem Fire TV/Android-Gerät ausführen:\n{a.get('command')}"
+        return _t("Befehl auf dem Fire TV/Android-Gerät ausführen:") + "\n" + schutz.sichtbar(a.get("command"), 6000)
     if act == "install":
         return f"App auf dem Fire TV/Android-Gerät installieren: {a.get('target')}"
     if act == "uninstall":

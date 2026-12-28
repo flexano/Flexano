@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import sys
 import tempfile
 import threading
@@ -20,6 +19,7 @@ from . import dateien, osapi, prozesse, rechner, takt, zeit
 from .config import settings
 from . import schutz, store
 from .fehler import swallowed
+from .i18n import t as _t
 from .suche import UA  # noqa: F401 – wird auch von anderen Modulen benutzt
 from .webtext import html_to_text  # noqa: F401
 
@@ -108,7 +108,7 @@ _QUIET = {"PAGER": "cat", "GIT_PAGER": "cat", "SYSTEMD_PAGER": "cat", "GIT_TERMI
 
 def _shell_approval(a: dict) -> str | None:
     cmd = str(a.get("command", ""))
-    return None if schutz.auto_ok(cmd, settings.get("tools.auto_allow", [])) else f"Befehl ausführen: {cmd}"
+    return None if schutz.auto_ok(cmd, settings.get("tools.auto_allow", [])) else _t("Befehl ausführen:") + " " + schutz.sichtbar(cmd, 6000)
 
 
 def _forbidden(cmd: str) -> str:
@@ -152,7 +152,14 @@ async def t_shell(a, ctx):
 # ------------------------------------------------------------------ Dateien
 def _write_approval(a):
     p = _path(a.get("path", ""))
-    return None if _inside_workdir(p) else f"Datei außerhalb des Arbeitsordners ändern: {p}"
+    if _inside_workdir(p):
+        return None
+    if "new" in a or "old" in a:  # edit_file
+        neu = str(a.get("new") or "")
+        was = _t("Alt:") + "\n" + schutz.sichtbar(a.get("old"), 1500) + "\n\n" + (_t("Neu:") + "\n" + schutz.sichtbar(neu, 1500) if neu else _t("(wird gelöscht)"))
+        return _t("Datei außerhalb des Arbeitsordners ändern:") + f" {schutz.sichtbar(p)}\n\n{was}"
+    kopf = _t("Datei außerhalb des Arbeitsordners überschreiben:") if p.exists() and not a.get("append") else _t("Datei außerhalb des Arbeitsordners schreiben:")
+    return f"{kopf} {schutz.sichtbar(p)}\n\n{schutz.sichtbar(a.get('content'), 2500)}"
 
 
 def _limit() -> int:
@@ -271,8 +278,7 @@ _start()
 
 
 def _code_reason(a: dict) -> str:
-    code = str(a.get("code", ""))  # Wer etwas erlaubt, muss sehen, dass noch mehr kommt
-    return "Python-Code ausführen:\n" + (code if len(code) <= 6000 else code[:6000] + f"\n… und noch {len(code) - 6000} Zeichen, die hier nicht zu sehen sind")
+    return _t("Python-Code ausführen:") + "\n" + schutz.sichtbar(a.get("code"), 6000)
 
 
 @tool("python", "python", "Führt Python-Code aus (eigener Prozess, im Arbeitsordner). Ergebnisse mit print() ausgeben; der Wert der letzten Zeile wird auch so gezeigt. "
@@ -588,8 +594,14 @@ async def t_tg(a, ctx):
 
 
 # ------------------------------------------------------------------ PC / Desktop
+_DESK_FRAGE = {"open": "Datei oder Programm öffnen", "clipboard_set": "In die Zwischenablage kopieren", "type_text": "Text tippen", "key": "Tasten drücken"}
+
+
 def _desk_approval(a):
-    return None if a.get("action") in ("open_url", "notify", "clipboard_get", "screenshot", "info", "volume") else f"PC-Aktion: {a.get('action')} {a.get('value', '')[:200]}"
+    act = str(a.get("action") or "")
+    if act in ("open_url", "notify", "clipboard_get", "screenshot", "info", "volume"):
+        return None
+    return _t(_DESK_FRAGE.get(act, act)) + ":\n" + schutz.sichtbar(a.get("value"), 6000)
 
 
 @tool("desktop", "desktop",
@@ -614,114 +626,26 @@ async def t_desktop(a, ctx):
             val = str(p)
         await asyncio.to_thread(osapi.open_path, val)
         return f"Geöffnet: {val}"
-    if not osapi.IS_LINUX:
-        return await _desktop_other(act, val)
-
-    async def run(*args, inp: bytes | None = None):
-        r = await prozesse.run(list(args), timeout=30, stdin=inp)
-        if r.timed_out:
-            raise RuntimeError(f"{args[0]} antwortet nicht")
-        return prozesse.sauber(r.out).strip()
-
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    from . import pc
+    tun = asyncio.to_thread
     try:
         if act == "notify":
-            await run("notify-send", settings.get("general.name", "Flexano"), val)
-            return "Benachrichtigung gezeigt."
+            return "Benachrichtigung gezeigt." if await tun(osapi.notify, settings.get("general.name", "Flexano"), val) else "Benachrichtigungen gehen auf diesem PC nicht (notify-send fehlt)."
         if act == "screenshot":
-            f = _path(f"screenshot_{int(time.time())}.png")
-            for cmd in (["gnome-screenshot", "-f", str(f)], ["grim", str(f)], ["scrot", str(f)], ["import", "-window", "root", str(f)]):
-                if shutil.which(cmd[0]):
-                    await run(*cmd)
-                    if f.exists():
-                        from . import live_privat
-                        await asyncio.to_thread(live_privat.hide_in_file, f)
-                        return f"Screenshot gespeichert: {f}"
-            return "Kein Screenshot-Programm gefunden (gnome-screenshot, grim oder scrot installieren)."
+            return f"Screenshot gespeichert: {await pc.screenshot()}"
         if act == "clipboard_get":
-            return await run(*(["wl-paste"] if wayland and shutil.which("wl-paste") else ["xclip", "-o", "-selection", "clipboard"])) or "Die Zwischenablage ist leer."
+            return await tun(osapi.clipboard_get) or "Die Zwischenablage ist leer (oder enthält ein Bild)."
         if act == "clipboard_set":
-            await run(*(["wl-copy"] if wayland and shutil.which("wl-copy") else ["xclip", "-selection", "clipboard"]), inp=val.encode())
+            await tun(osapi.clipboard_set, val)
             return "In Zwischenablage kopiert."
         if act == "type_text":
-            tool_ = "wtype" if wayland and shutil.which("wtype") else "xdotool"
-            await run(*([tool_, val] if tool_ == "wtype" else [tool_, "type", "--", val]))
+            await pc.tippen(val)
             return "Getippt."
-        if act == "key":
-            if wayland and shutil.which("wtype"):
-                return "Unter Wayland bitte ydotool/wtype manuell nutzen."
-            await run("xdotool", "key", "--", val)
-            return f"Taste gedrückt: {val}"
         if act == "info":
-            return await run("sh", "-c", "uname -a; echo; free -h; echo; df -h / | tail -1; echo; uptime")
-        if act == "volume":
-            return await _volume(val, run)
-    except FileNotFoundError as e:
-        return f"Programm fehlt: {e.filename}. Installieren mit: sudo apt install {e.filename}"
-    except Exception as e:
-        return f"Fehler: {e}"
-    return "Unbekannte Aktion."
-
-
-async def _volume(val: str, run) -> str:
-    """Lautstärke unter Linux: +10, -10, 50, mute, unmute; leer = nur ansehen."""
-    v = val.strip().lower().replace("%", "").replace(" ", "")
-    if not v or v in ("mute", "stumm", "aus", "unmute", "an", "ton"):
-        pass
-    elif not re.fullmatch(r"[+-]?\d{1,3}", v):
-        return "Wert verstehe ich nicht. Beispiele: +10, -10, 50, mute, unmute."
-    if shutil.which("pactl"):
-        sink = "@DEFAULT_SINK@"
-
-        async def level() -> tuple[int | None, bool]:
-            m = re.search(r"(\d+)%", await run("pactl", "get-sink-volume", sink))
-            return int(m.group(1)) if m else None, bool(re.search(r"\b(?:yes|ja)\b", await run("pactl", "get-sink-mute", sink)))
-        if v in ("mute", "stumm", "aus"):
-            await run("pactl", "set-sink-mute", sink, "1")
-        elif v:
-            await run("pactl", "set-sink-mute", sink, "0")
-            if v[-1].isdigit():
-                now = (await level())[0] or 0
-                await run("pactl", "set-sink-volume", sink, f"{max(0, min(150, now + int(v) if v[0] in '+-' else int(v)))}%")
-        pct, mute = await level()
-        return f"Lautstärke jetzt: {'?' if pct is None else pct} %" + (" (stumm)" if mute else "")
-    if shutil.which("amixer"):
-        arg = {"mute": "mute", "stumm": "mute", "aus": "mute", "unmute": "unmute", "an": "unmute", "ton": "unmute"}.get(v) or \
-            (f"{v.lstrip('+-')}%{v[0]}" if v[:1] in "+-" else f"{v}%") if v else ""
-        return await run("amixer", "-q", "set", "Master", arg) or "Lautstärke geändert." if arg else await run("amixer", "get", "Master")
-    return "Kein Lautstärke-Programm gefunden (pactl oder amixer)."
-
-
-async def _desktop_other(act: str, val: str) -> str:
-    """desktop-Werkzeug unter Windows und macOS."""
-    T = asyncio.to_thread
-    try:
-        if act == "notify":
-            await T(osapi.notify, settings.get("general.name", "Flexano"), val)
-            return "Benachrichtigung gezeigt."
-        if act == "screenshot":
-            f = _path(f"screenshot_{int(time.time())}.png")
-            await T(osapi.screenshot, str(f))
-            from . import live_privat
-            await T(live_privat.hide_in_file, f)
-            return f"Screenshot gespeichert: {f}"
-        if act == "clipboard_get":
-            return await T(osapi.clipboard_get)
-        if act == "clipboard_set":
-            await T(osapi.clipboard_set, val)
-            return "In Zwischenablage kopiert."
-        if act == "type_text":
-            await T(osapi.type_text, val)
-            return "Getippt."
-        if act == "key":
-            await T(osapi.key_combo, val)
-            return f"Taste gedrückt: {val}"
-        if act == "info":
-            return json.dumps(await T(osapi.system_info), ensure_ascii=False, indent=1)
-        if act == "volume":
-            from .pc_other import act_other
-            return await act_other({"action": "volume", "value": str(val or "").strip().lower().replace("%", "").replace(" ", "")})
-    except osapi.Unsupported as e:
+            return await tun(pc._system)
+        if act in ("key", "volume"):
+            return await pc.act({"action": act, "value": val}, ctx)
+    except (osapi.Unsupported, pc.Hinweis) as e:
         return f"⚠️ {e}"
     except Exception as e:
         return f"Fehler: {e}"
@@ -1134,10 +1058,10 @@ def access_check(name: str, args: dict) -> tuple[str, str]:
     if lvl == "aus" and name in PC_TOOLS:
         return "Datei- und PC-Zugriff ist ausgeschaltet (Einstellung „Zugriff: Aus“). Sag dem Nutzer, dass du dafür Zugriff brauchst.", ""
     if name == "pc":
-        from .pc import SAFE
+        from . import pc
         if lvl == "aus":
             return "PC-Steuerung ist ausgeschaltet (Einstellung „Zugriff: Aus“).", ""
-        if lvl == "nur_lesen" and args.get("action") not in SAFE - {"lock"}:
+        if lvl == "nur_lesen" and not pc.nur_ansehen(args):
             return "Nur-Lesen-Modus: Ich darf am PC nur nachsehen, nichts verändern.", ""
     if lvl == "aus" and name in ("ssh", "adb"):
         return "Zugriff auf andere Geräte ist ausgeschaltet (Einstellung „Zugriff: Aus“).", ""

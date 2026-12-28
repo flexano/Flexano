@@ -79,6 +79,20 @@ def auto_ok(cmd: str, allow) -> bool:
     return True
 
 
+# ------------------------------------------------------------------ Was in einer Rückfrage steht
+_UNSICHTBAR = re.compile("[\x00-\x08\x0b-\x1f\x7f\u00ad\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]")
+
+
+def sichtbar(text, grenze: int = 3000) -> str:
+    """Text für eine Rückfrage: Wer etwas erlaubt, muss alles sehen – oder lesen, dass noch mehr kommt.
+    Unsichtbare Zeichen und große Lücken, mit denen sich etwas verstecken ließe, stehen als Hinweis da."""
+    t = str(text if text is not None else "").replace("\r\n", "\n")
+    t = _UNSICHTBAR.sub(lambda m: f"⟨U+{ord(m.group()):04X}⟩", t)
+    t = re.sub(r"\n(?:[ \t]*\n){4,}", lambda m: f"\n… {m.group().count(chr(10)) - 1} leere Zeilen …\n", t)
+    t = re.sub(r"[ \t]{60,}", lambda m: f" … {len(m.group())} Leerzeichen … ", t)
+    return t if len(t) <= grenze else t[:grenze] + f"\n… und noch {len(t) - grenze} Zeichen, die hier nicht zu sehen sind"
+
+
 # ------------------------------------------------------------------ Private Dateien
 def private_path(p: Path) -> bool:
     """Schlüssel, Tresor, Anmeldungen, Browser-Cookies … – darf die KI nie lesen oder ändern."""

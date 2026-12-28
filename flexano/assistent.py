@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from email.utils import parseaddr
 
-from . import ablage, store
+from . import ablage, schutz, store
 from .config import DATA, settings
 from .i18n import t as _t
 from .tools import S, TOOLS, tool
@@ -638,7 +638,7 @@ async def t_assistant(a, ctx):
 
 def _send_approval(a):
     it = get(str(a.get("id") or "")) or {}
-    return f"Antwort IN DEINEM NAMEN an {((it.get('meta') or {}).get('reply_to')) or it.get('sender') or '?'} senden:\n\n{str(a.get('text') or '')[:800]}"
+    return _t("Antwort IN DEINEM NAMEN an {wen} senden:", wen=schutz.sichtbar((it.get("meta") or {}).get("reply_to") or it.get("sender") or "?", 300)) + "\n\n" + schutz.sichtbar(a.get("text"), 6000)
 
 
 @tool("assistant_send", "calendar",

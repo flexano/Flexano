@@ -32,8 +32,9 @@ def has(cmd: str) -> bool:
 
 
 def run(args, timeout: float = 20, input: str | None = None) -> str:
-    """Programm ohne Shell starten, Ausgabe zurück (Fehler → RuntimeError mit Meldung)."""
-    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, input=input, encoding="utf-8", errors="replace",
+    """Programm ohne Shell starten, Ausgabe zurück (Fehler → RuntimeError mit Meldung). Unter Linux antwortet es auf Englisch, damit wir es sicher lesen können."""
+    env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en"} if IS_LINUX else None
+    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, input=input, encoding="utf-8", errors="replace", env=env,
                        **hidden())
     if p.returncode != 0:
         raise RuntimeError((p.stderr or p.stdout or f"Fehlercode {p.returncode}").strip()[:400])
@@ -142,10 +143,19 @@ def clipboard_get() -> str:
         return ps("Get-Clipboard -Raw")
     if IS_MAC:
         return run(["pbpaste"])
-    for args in (["wl-paste", "-n"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-ob"]):
-        if has(args[0]):
+    for args in _ablage_programme(["wl-paste", "-n"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-ob"]):
+        try:
             return run(args)
+        except RuntimeError as e:
+            if "not available" in str(e) or "Nothing is copied" in str(e) or "No suitable type" in str(e):
+                return ""  # leer oder ein Bild
+            raise
     nope("Zwischenablage lesen (xclip fehlt)")
+
+
+def _ablage_programme(*moeglich: list[str]):
+    """wl-… geht nur unter Wayland, auch wenn es unter X11 installiert ist."""
+    return [a for a in moeglich if has(a[0]) and (not a[0].startswith("wl-") or os.environ.get("WAYLAND_DISPLAY"))]
 
 
 def clipboard_set(text: str):
@@ -154,10 +164,12 @@ def clipboard_set(text: str):
     elif IS_MAC:
         run(["pbcopy"], input=text)
     else:
-        for args in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
-            if has(args[0]):
-                run(args, input=text)
-                return
+        for args in _ablage_programme(["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "-ib"]):
+            # Diese Programme bleiben im Hintergrund, solange der Text gilt. Ihre Ausgabe nicht mitlesen, sonst wartet man mit
+            p = subprocess.run(args, input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            if p.returncode:
+                raise RuntimeError(f"{args[0]} konnte den Text nicht kopieren")
+            return
         nope("Zwischenablage schreiben (xclip fehlt)")
 
 
@@ -245,13 +257,26 @@ def volume_get() -> int | None:
             return int(float(ps(_WIN_VOL + "[Audio]::Volume")) * 100)
         if IS_MAC:
             return int(osa("output volume of (get volume settings)"))
-        if has("pactl"):
+        if has("pactl") or has("amixer"):
             import re
-            m = re.search(r"(\d+)%", run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"]))
+            m = re.search(r"(\d+)%", run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"] if has("pactl") else ["amixer", "get", "Master"]))
             return int(m.group(1)) if m else None
     except Exception:
         return None
     return None
+
+
+def volume_muted() -> bool:
+    try:
+        if IS_WIN:
+            return ps(_WIN_VOL + "[Audio]::Mute").strip().lower() == "true"
+        if IS_MAC:
+            return osa("output muted of (get volume settings)").strip() == "true"
+        if has("pactl"):
+            return "yes" in run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"])
+        return has("amixer") and "[off]" in run(["amixer", "get", "Master"])
+    except Exception:
+        return False
 
 
 def volume_set(pct: int | None = None, mute: bool | None = None):
@@ -317,10 +342,14 @@ def lock():
     elif IS_MAC:
         run(["pmset", "displaysleepnow"])
     else:
-        for args in (["loginctl", "lock-session"], ["cinnamon-screensaver-command", "-l"], ["xdg-screensaver", "lock"]):
+        cinnamon = "cinnamon" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+        for args in sorted((["loginctl", "lock-session"], ["cinnamon-screensaver-command", "-l"], ["xdg-screensaver", "lock"]), key=lambda x: not (cinnamon and x[0].startswith("cinnamon"))):
             if has(args[0]):
-                run(args)
-                return
+                try:
+                    run(args)
+                    return
+                except (RuntimeError, subprocess.TimeoutExpired):
+                    continue
         nope("Bildschirm sperren")
 
 
@@ -337,8 +366,10 @@ def power(action: str):
                "shutdown": ["osascript", "-e", 'tell app "System Events" to shut down'],
                "logout": ["osascript", "-e", 'tell app "System Events" to log out']}
     else:
+        abmelden = next((c for c in (["cinnamon-session-quit", "--logout", "--no-prompt"], ["gnome-session-quit", "--logout", "--no-prompt"], ["xfce4-session-logout", "--logout"],
+                                     ["mate-session-save", "--force-logout"]) if has(c[0])), ["loginctl", "terminate-user", os.environ.get("USER", "")])  # erst die höfliche Art der Oberfläche
         cmd = {"sleep": ["systemctl", "suspend"], "restart": ["systemctl", "reboot"], "shutdown": ["systemctl", "poweroff"],
-               "logout": ["loginctl", "terminate-user", os.environ.get("USER", "")], "screen_off": ["xset", "dpms", "force", "off"]}
+               "logout": abmelden, "screen_off": ["xset", "dpms", "force", "off"]}
     if action not in cmd:
         nope(f"„{action}“")
     run(cmd[action])
@@ -349,14 +380,22 @@ def battery() -> dict | None:
     try:
         import psutil
         b = psutil.sensors_battery()
-        return {"percent": round(b.percent), "plugged": bool(b.power_plugged)} if b else None
+        return {"percent": round(b.percent), "plugged": bool(b.power_plugged), "minuten": int(b.secsleft // 60) if b.secsleft and b.secsleft > 0 else 0} if b else None
     except Exception:
         return None
 
 
 def processes(limit: int = 25) -> list[dict]:
+    import time
+
     import psutil
     rows = []
+    for p in psutil.process_iter():  # die erste Messung ist immer 0 – einmal ansetzen, kurz warten, dann lesen
+        try:
+            p.cpu_percent()
+        except psutil.Error:
+            continue
+    time.sleep(0.4)
     for p in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent", "username"]):
         i = p.info
         rows.append({"pid": i["pid"], "name": i["name"] or "", "cpu": round(i["cpu_percent"] or 0, 1),
@@ -364,19 +403,53 @@ def processes(limit: int = 25) -> list[dict]:
     return sorted(rows, key=lambda r: (r["cpu"], r["mem"]), reverse=True)[:limit]
 
 
-def kill(pid: int | None = None, name: str = "", force: bool = False) -> int:
+# Ohne diese läuft die Oberfläche oder die Anmeldung nicht mehr – die beendet Flexano nie
+SYSTEM = {"systemd", "init", "xorg", "xwayland", "cinnamon", "cinnamon-session", "cinnamon-session-binary", "gnome-shell", "gnome-session-binary", "plasmashell", "kwin_x11", "kwin_wayland", "xfce4-session",
+          "mate-session", "lightdm", "gdm3", "gdm-x-session", "sddm", "dbus-daemon", "dbus-broker", "pipewire", "wireplumber", "pulseaudio", "login", "sshd", "networkmanager",
+          "explorer.exe", "winlogon.exe", "csrss.exe", "services.exe", "lsass.exe", "svchost.exe", "dwm.exe", "system", "launchd", "windowserver", "loginwindow", "finder", "dock"}
+
+
+_SYSTEM_TEILE = ("cinnamon", "csd-", "gsd-", "gnome-session", "gnome-shell", "gnome-keyring", "systemd", "dbus-", "at-spi", "xdg-", "gvfs", "kwin", "plasma", "kded", "ksmserver", "polkit", "pipewire",
+                 "ibus-", "xfce4-session", "xfce4-panel", "xfwm", "mate-session", "mate-panel", "marco", "muffin", "mutter", "nemo-desktop", "nm-applet", "gdm", "lightdm")
+
+
+def gehoert_zum_system(name: str) -> bool:
+    n = (name or "").lower()
+    return n in SYSTEM or n.startswith(_SYSTEM_TEILE)
+
+
+def beenden(ziel: str, hart: bool = False) -> tuple[list[str], list[str]]:
+    """Programm nach Nummer oder Namen beenden → (beendet, reagiert nicht). Erst der genaue Name, dann ein Teil davon – der muss eindeutig sein.
+    Nie das System selbst oder die Oberfläche, nie Flexano, nie Programme anderer Benutzer."""
     import psutil
-    n = 0
-    for p in psutil.process_iter(["pid", "name", "cmdline"]):
+    z, eigene, ich = str(ziel).strip().lower(), own_family(), psutil.Process().username()
+    genau, teil = [], []
+    for p in psutil.process_iter(["pid", "name", "exe", "cmdline", "username"]):
+        i = p.info
+        name = (i["name"] or "").lower()
+        if p.pid in eigene or gehoert_zum_system(name) or i["username"] != ich:
+            continue
+        cmd = i["cmdline"] or []
+        skript = next((Path(c).name.lower() for c in cmd[1:3] if not c.startswith("-")), "") if name.startswith(("python", "node", "bash", "sh", "java", "electron")) else ""
+        namen = {name, name.removesuffix(".exe"), Path(i["exe"] or "").name.lower(), skript}
+        if z == str(p.pid) or z in namen:
+            genau.append(p)
+        elif len(z) > 2 and not z.isdigit() and any(z in n for n in namen if n):
+            teil.append(p)
+    if not genau and len(verschieden := sorted({p.info["name"] or "" for p in teil})) > 1:
+        raise RuntimeError("Mehrere Programme passen: " + ", ".join(verschieden[:12]) + ". Bitte den genauen Namen angeben.")
+    wen, name_von = genau or teil, {}
+    for p in wen:
         try:
-            if (pid and p.pid == pid) or (name and name.lower() in ((p.info["name"] or "") + " " + " ".join(p.info["cmdline"] or [])).lower()):
-                if p.pid == os.getpid():
-                    continue
-                p.kill() if force else p.terminate()
-                n += 1
-        except Exception:
-            swallowed()
-    return n
+            name_von[p.pid] = p.info["name"] or str(p.pid)
+            p.kill() if hart else p.terminate()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            name_von.pop(p.pid, None)
+    _weg, noch = psutil.wait_procs([p for p in wen if p.pid in name_von], timeout=4)
+    zaeh = {p.pid for p in noch}
+    return sorted({n for pid, n in name_von.items() if pid not in zaeh}), sorted({n for pid, n in name_von.items() if pid in zaeh})
 
 
 def system_info() -> dict:
