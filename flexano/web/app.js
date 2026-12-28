@@ -334,7 +334,7 @@ async function boot() {
   document.querySelectorAll(".deliverSel").forEach((s) => (s.innerHTML = DELIVER.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")));
   try { SPEAK = localStorage.getItem("flexano-speak") === "1"; } catch (e) {}
   $("speakBtn").classList.toggle("on", SPEAK);
-  await loadProjects(); await loadSessions(); renderEmpty(); updateNav(); listenEvents(); buildExtNav(); loadPendingQuestions();
+  await loadProjects(); await loadSessions(); renderEmpty(); updateNav(); listenEvents(); buildExtNav(); nachholen();
   try { if (localStorage.getItem("flexano-wake") === "1") { $("wakeOn").checked = true; wakeToggle(true); } } catch (e) {}
   show(location.hash.slice(1) || "home");
   setInterval(updateNav, 30000);
@@ -409,6 +409,8 @@ async function setLevel(n) { await setSetting("regler.level", n); $("chatRegler"
 const DONE_AP = new Set();  // schon beantwortete Rückfragen (die Antwort kann schneller da sein als die Karte)
 function listenEvents() {
   const es = new EventSource("/api/events");
+  let war = false;
+  es.onopen = () => { if (war) nachholen(); war = true; };  // nach einer Unterbrechung (Ruhezustand, Neustart): Verpasstes holen
   es.onmessage = (e) => {
     const ev = JSON.parse(e.data);
     if (ev.type === "push") showPush(ev);
@@ -430,7 +432,7 @@ function listenEvents() {
       if ($("p-browser").classList.contains("on")) { bwState({ running: !!ev.img, tabs: ev.tabs }); if (ev.img) { $("bwImg").src = "data:image/jpeg;base64," + ev.img; $("bwImg").style.display = ""; $("bwEmpty").style.display = "none"; } }
       $("cntBrowser").classList.toggle("hide", !ev.img);
     }
-    if (ev.type === "question") setTimeout(() => { if (!document.getElementById("q-" + ev.id)) { $("qDock").insertAdjacentHTML("beforeend", ev.secret ? `<div class="question" id="q-${ev.id}"><b>🔐 ${t("Flexano braucht „{name}“", { name: esc(ev.secret.name) })}</b><div class="small muted">${esc(ev.secret.why || "")}</div><div class="row" style="margin-top:8px"><button class="btn pri sm" onclick='show("chat");openSecretBox(${JSON.stringify(ev).replace(/'/g, "&#39;")})'>${t("Sicher eingeben")}</button></div></div>` : questionHtml(ev)); toast("❓ " + t("Flexano hat eine Frage an dich")); } }, 400);
+    if (ev.type === "question") setTimeout(() => { if (!document.getElementById("q-" + ev.id)) { $("qDock").insertAdjacentHTML("beforeend", questionDock(ev)); toast("❓ " + t("Flexano hat eine Frage an dich")); } }, 400);
     if (ev.type === "calendar_changed" && $("p-calendar").classList.contains("on")) loadCalendar();
     if (ev.type === "assistent_changed" && $("p-assistent").classList.contains("on")) loadAssistent();
     if (ev.type === "widgets_changed" && $("p-handy").classList.contains("on")) handyWidgets();
@@ -445,6 +447,17 @@ function listenEvents() {
     if (ev.type === "ext_reloaded") { toast(ev.error ? "🧩 " + t("{name}: Fehler – {fehler}", { name: ev.name, fehler: ev.error }) : "🧩 " + t("{name} neu geladen", { name: ev.name }), ev.error ? 9000 : 3000); if ($("p-plugins").classList.contains("on")) loadExtList(); buildExtNav(); }
     if (ev.type === "job_done") jobDone(ev);
   };
+}
+
+/** Was während einer Unterbrechung passiert ist: offene Rückfragen zeigen, erledigte wegräumen. */
+async function nachholen() {
+  try {
+    const [ap, qu] = await Promise.all([api("GET", "/api/approvals"), api("GET", "/api/questions")]), da = new Set([...ap.map((x) => "ap-" + x.id), ...qu.map((x) => "q-" + x.id)]);
+    document.querySelectorAll(".question[id]").forEach((e) => { if (!da.has(e.id)) e.remove(); });
+    ap.forEach((x) => { if (!DONE_AP.has(x.id) && !document.getElementById("ap-" + x.id)) $("qDock").insertAdjacentHTML("beforeend", approvalHtml(x)); });
+    qu.forEach((x) => { if (!document.getElementById("q-" + x.id)) $("qDock").insertAdjacentHTML("beforeend", questionDock(x)); });
+    loadSessions();
+  } catch (e) {}
 }
 
 // ================================================================ ÜBERSICHT

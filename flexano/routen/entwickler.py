@@ -5,8 +5,10 @@ Wird am Ende von server.py geladen und hängt seine Routen an dieselbe App.
 from __future__ import annotations
 
 # ruff: noqa: F401  (gemeinsame Namen aus dem Server)
-from .. import team
+import os
 import shutil
+
+from .. import team
 from ..server import (  # noqa: E402
     File,
     FileResponse,
@@ -147,7 +149,7 @@ async def ext_settings(name: str, body: dict):
 
 @app.post("/api/extensions/{name}/open")
 async def ext_open(name: str):
-    return {"msg": devkit.open_folder(extensions.EXT_DIR / extensions.slug(name))}
+    return {"msg": await asyncio.to_thread(devkit.open_folder, extensions.EXT_DIR / extensions.slug(name))}
 
 
 @app.get("/api/extensions/{name}/export")
@@ -208,7 +210,7 @@ async def dev_tool_save(body: dict):
 @app.post("/api/devkit/open")
 async def dev_open(body: dict):
     target = {"plugins": features.PDIR, "extensions": extensions.EXT_DIR, "skills": SKILLS_DIR}.get(body.get("what"), extensions.EXT_DIR)
-    return {"msg": devkit.open_folder(target)}
+    return {"msg": await asyncio.to_thread(devkit.open_folder, target)}
 
 
 @app.get("/api/skillgallery")
@@ -216,43 +218,41 @@ async def skills_gallery(path: str):
     base = Path(path).expanduser()
     if not base.is_dir():
         raise HTTPException(400, _t("Ordner gibt es nicht"))
-    have = {s["name"] for s in store.skills_all()}
-    out = []
-    for p in sorted(base.rglob("SKILL.md"))[:800]:
-        s = store._parse_skill(p)
-        if s:
-            out.append({"path": str(p.parent), "name": s["name"], "description": s["description"][:300],
-                        "category": p.parent.parent.name if p.parent.parent != base else "", "installed": s["name"] in have})
-    return out
+
+    def suchen() -> list[dict]:
+        have, out, ende = {s["name"] for s in store.skills_all()}, [], _time.time() + 20
+        for ort, ordner, dateien in os.walk(base):  # ohne versteckte Ordner und Paket-Ablagen; ein riesiger Ordner hält nichts auf
+            ordner[:] = sorted(o for o in ordner if not o.startswith(".") and o not in ("node_modules", "__pycache__", "venv", "site-packages"))
+            if "SKILL.md" in dateien and (s := store._parse_skill(p := Path(ort) / "SKILL.md")):
+                out.append({"path": str(p.parent), "name": s["name"], "description": s["description"][:300],
+                            "category": p.parent.parent.name if p.parent.parent != base else "", "installed": s["name"] in have})
+            if len(out) >= 800 or _time.time() > ende:
+                break
+        return out
+    return await asyncio.to_thread(suchen)
 
 
 @app.post("/api/skillgallery/import")
 async def skills_gallery_import(body: dict):
-    n = 0
-    for src in body.get("paths") or []:
-        src = Path(src)
-        if not (src / "SKILL.md").exists():
-            continue
-        dest = SKILLS_DIR / "importiert" / (store._slug(src.name) or "skill")
-        if dest.exists():
-            continue
-        shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "node_modules", ".git"))
-        n += 1
-    return {"count": n}
+    def kopieren() -> int:
+        n = 0
+        for src in map(Path, body.get("paths") or []):
+            dest = SKILLS_DIR / "importiert" / (store._slug(src.name) or "skill")
+            if (src / "SKILL.md").exists() and not dest.exists():
+                shutil.copytree(src, dest, ignore=shutil.ignore_patterns("*.pyc", "__pycache__", "node_modules", ".git"), ignore_dangling_symlinks=True)
+                n += 1
+        return n
+    return {"count": await asyncio.to_thread(kopieren)}
 
 
 
 # ================================================================== Entwickeln mit jedem Werkzeug
 @app.get("/api/devkit/info")
 async def dev_info():
-    import socket
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-    except Exception:
-        ip = "127.0.0.1"
-    return {"editors": devkit.detect_editors(), "editor": settings.get("devkit.editor") or "auto", "editor_cmd": settings.get("devkit.editor_cmd") or "",
+    from ..remote import lan_ip
+    return {"editors": await asyncio.to_thread(devkit.detect_editors), "editor": settings.get("devkit.editor") or "auto", "editor_cmd": settings.get("devkit.editor_cmd") or "",
             "dev_token_set": bool(settings.secret("dev_token")), "root": str(Path(__file__).resolve().parent.parent.parent),
-            "ext_dir": str(extensions.EXT_DIR), "port": settings.get("server.port"), "host": settings.get("server.host"), "ip": ip}
+            "ext_dir": str(extensions.EXT_DIR), "port": settings.get("server.port"), "host": settings.get("server.host"), "ip": lan_ip()}
 
 
 @app.post("/api/devkit/editor")
@@ -412,12 +412,12 @@ async def mig_settings(kind: str, body: dict):
 # ================================================================== Team-Stammbaum
 @app.get("/api/team")
 async def team_state():
-    from ..tools import namen
+    from ..tools import TOOLS, namen
     return {"agents": [{**a, "tools": namen(a.get("tools"))[0]} for a in store.agents_all()], "stats": team.stats(), "models": team.model_catalog(),
             "templates": {k: v["label"] for k, v in team.TEMPLATES.items()},
             "root": {"name": settings.get("general.name"), "model": (settings.get("models.free_main") or [""])[0],
                      "premium": (settings.get("models.premium") or [""])[0], "level": settings.get("regler.level")},
-            "tools": sorted({t.name for t in __import__("flexano.tools", fromlist=["TOOLS"]).TOOLS.values()})}
+            "tools": sorted(TOOLS)}
 
 
 @app.post("/api/team/save")

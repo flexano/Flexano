@@ -22,7 +22,6 @@ from ..server import (  # noqa: E402
     _via_tunnel,
     app,
     asyncio,
-    os,
     push_mod,
     settings,
     store,

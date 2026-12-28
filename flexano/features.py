@@ -1,6 +1,6 @@
 """Zusatzfunktionen: Budget-Wächter, Wissensbasis, Rückgängig, Aufgabenliste, eigene Werkzeuge, Bilder verstehen."""
 from __future__ import annotations
-from .fehler import nebenbei, swallowed
+from .fehler import Eingabefehler, nebenbei, swallowed
 
 import asyncio
 import base64
@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import ablage, dokumente, prozesse, store
 from .config import DATA, settings
+from .i18n import t as _t
 
 # ================================================================== Budget-Wächter
 def is_free_model(ref: str) -> bool:
@@ -246,7 +247,7 @@ def _todos_changed():
 def todo_add(text: str, due: str = "", note: str = "") -> int:
     text = str(text or "").strip()
     if not text:
-        raise ValueError("Die Aufgabe ist leer")
+        raise Eingabefehler(_t("Die Aufgabe ist leer."))
     tid = store.insert("INSERT INTO todos(text,status,created,due,note) VALUES(?,?,?,?,?)", (text, "offen", time.time(), due or "", note or ""))
     _todos_changed()
     return tid

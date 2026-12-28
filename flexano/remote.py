@@ -13,10 +13,13 @@ import time
 from pathlib import Path
 
 from .config import DATA, settings
-from . import neustart, providers, store
+from . import ablage, neustart, osapi, providers, store
+from .i18n import t as _t
 
 BIN = DATA / "bin"
-STATE = {"proc": None, "url": "", "started": 0, "error": ""}
+STATE = {"proc": None, "url": "", "started": 0, "error": "", "gewollt": False}
+GUELTIG = 825  # Tage; mehr erlauben Browser nicht
+PAUSEN = (3, 10, 30, 120, 300, 600)  # Sekunden bis zum nächsten Versuch, wenn der Tunnel abreißt
 WORDS = ["sonne", "wolke", "baum", "fluss", "berg", "stern", "apfel", "kater", "vogel", "blume", "regen", "wind", "insel", "licht", "garten", "fuchs"]
 
 
@@ -53,7 +56,7 @@ def vpn_ip() -> str:
 
 def tls_files() -> tuple[str, str]:
     """Eigenes Zertifikat fürs WLAN (https), damit Mikrofon & Kamera auch auf dem Handy gehen.
-    Wird bei neuer WLAN-Adresse automatisch neu erstellt. Der Browser warnt einmal (selbst ausgestellt) – danach geht es."""
+    Wird bei neuer WLAN-Adresse und kurz vor dem Ablauf automatisch neu erstellt. Der Browser warnt einmal (selbst ausgestellt) – danach geht es."""
     import datetime
     import ipaddress
     from cryptography import x509
@@ -64,11 +67,14 @@ def tls_files() -> tuple[str, str]:
     d.mkdir(parents=True, exist_ok=True)
     crt, key, mark = d / "flexano.crt", d / "flexano.key", d / "fuer-ip.txt"
     ip, vip = lan_ip(), vpn_ip()
-    if crt.exists() and key.exists() and mark.exists() and mark.read_text().strip() == f"{ip}|{vip}":
-        return str(crt), str(key)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        if key.exists() and mark.read_text().strip() == f"{ip}|{vip}" and x509.load_pem_x509_certificate(crt.read_bytes()).not_valid_after_utc > now + datetime.timedelta(days=30):
+            return str(crt), str(key)
+    except (OSError, ValueError):
+        pass  # fehlt oder beschädigt → neu
     k = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, f"Flexano {ip}")])
-    now = datetime.datetime.now(datetime.timezone.utc)
     alt = [x509.DNSName("localhost"), x509.DNSName(socket.gethostname()), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
     for a in (ip, vip):
         try:
@@ -77,12 +83,11 @@ def tls_files() -> tuple[str, str]:
         except ValueError:
             pass
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=825))
+            .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=GUELTIG))
             .add_extension(x509.SubjectAlternativeName(alt), critical=False).sign(k, hashes.SHA256()))
-    key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    key.chmod(0o600)
-    crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    mark.write_text(f"{ip}|{vip}")
+    ablage.write_bytes(key, k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), private=True)
+    ablage.write_bytes(crt, cert.public_bytes(serialization.Encoding.PEM))
+    ablage.write_text(mark, f"{ip}|{vip}")
     return str(crt), str(key)
 
 
@@ -121,18 +126,18 @@ def status() -> dict:
     port = int(settings.get("server.port", 8765))
     lan = settings.get("server.host") == "0.0.0.0"
     url_lan = f"https://{lan_ip()}:{port + 1}" if lan else ""  # sicher (Mikrofon geht); http-Adresse bleibt zusätzlich
-    running = bool(STATE["proc"] and STATE["proc"].returncode is None)
+    running = _laeuft() and bool(STATE["url"])
     vip = vpn_ip()
     return {"lan": lan, "lan_url": url_lan, "lan_url_http": f"http://{lan_ip()}:{port}" if lan else "", "lan_qr": qr_svg(url_lan) if url_lan else "", "tunnel": running, "tunnel_url": STATE["url"] if running else "",
             "tunnel_qr": qr_svg(STATE["url"]) if running and STATE["url"] else "", "password_set": bool(settings.get("server.password")),
-            "cloudflared": _cf().exists(), "error": STATE["error"],
+            "cloudflared": _cf().exists(), "error": STATE["error"], "tunnel_wartet": STATE["gewollt"] and not running,
             "vpn_ip": vip, "vpn_url": f"https://{vip}:{port + 1}" if lan and vip else ""}
 
 
 def adresse() -> tuple[str, bool]:
     """Unter welcher Adresse erreicht ein anderes Gerät Flexano? → (Adresse, nur auf diesem PC?)"""
     port = int(settings.get("server.port", 8765))
-    if STATE["proc"] and STATE["proc"].returncode is None and STATE["url"]:
+    if _laeuft() and STATE["url"]:
         return STATE["url"].rstrip("/"), False
     lan = settings.get("server.host") == "0.0.0.0"
     return f"http://{lan_ip() if lan else '127.0.0.1'}:{port}", not lan
@@ -185,52 +190,90 @@ async def _download_cloudflared() -> None:
         import tarfile
         with tarfile.open(fileobj=io.BytesIO(r.content)) as tf:
             m = next(x for x in tf.getmembers() if x.isfile() and x.name.endswith("cloudflared"))
-            f.write_bytes(tf.extractfile(m).read())
+            ablage.write_bytes(f, tf.extractfile(m).read())
     else:
-        f.write_bytes(r.content)
+        ablage.write_bytes(f, r.content)
     if sys.platform != "win32":
         os.chmod(f, 0o755)
 
 
+_SPERRE = asyncio.Lock()
+
+
+def _laeuft() -> bool:
+    return bool(STATE["proc"] and STATE["proc"].returncode is None)
+
+
 async def start_tunnel() -> dict:
-    if STATE["proc"] and STATE["proc"].returncode is None:
-        return status()
-    ensure_password()
-    STATE.update(error="", url="")
-    try:
-        if not _cf().exists():
-            await _download_cloudflared()
-        port = int(settings.get("server.port", 8765))
-        p = await asyncio.create_subprocess_exec(str(_cf()), "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}",
-                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        STATE.update(proc=p, started=time.time())
-        t_end = time.time() + 45
-        while time.time() < t_end:
-            line = await asyncio.wait_for(p.stdout.readline(), 45)
-            if not line:
-                break
-            m = re.search(rb"https://[a-z0-9-]+\.trycloudflare\.com", line)
-            if m:
-                STATE["url"] = m.group().decode()
-                break
-        if not STATE["url"]:
-            raise RuntimeError("Tunnel hat keine Adresse geliefert")
-        nebenbei(_drain(p))
+    """Tunnel einschalten. Reißt er später ab, baut Flexano ihn von selbst wieder auf."""
+    STATE["gewollt"] = True
+    if await _verbinden():
         settings.set("remote.tunnel_auto", True)  # nach einem Neustart automatisch wieder an
-        store.log(f"Fernzugriff: Tunnel aktiv {STATE['url']}")
-        nebenbei(_tunnel_changed())
-    except Exception as e:
-        STATE["error"] = str(e)[:200]
-        await stop_tunnel()
+    else:
+        STATE["gewollt"] = False
     return status()
 
 
-async def _drain(p):
+async def _verbinden() -> bool:
+    """Tunnel-Programm starten und auf die Adresse warten. Klappt es nicht, steht der Grund in STATE["error"]."""
+    async with _SPERRE:
+        if _laeuft():
+            return True
+        ensure_password()
+        STATE.update(error="", url="")
+        p = None
+        try:
+            if not _cf().exists():
+                await _download_cloudflared()
+            port = int(settings.get("server.port", 8765))
+            p = await asyncio.create_subprocess_exec(str(_cf()), "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}",
+                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **osapi.hidden())
+            STATE.update(proc=p, started=time.time())
+            url = await asyncio.wait_for(_adresse_lesen(p), 45)
+            if not url:
+                raise RuntimeError(_t("Der Tunnel hat keine Adresse bekommen. Ist das Internet da?"))
+            STATE["url"] = url
+            store.log(f"Fernzugriff: Tunnel aktiv {url}")
+            nebenbei(_tunnel_changed())
+            nebenbei(_waechter(p))
+            return True
+        except asyncio.TimeoutError:
+            STATE["error"] = _t("Der Tunnel antwortet nicht. Ist das Internet da?")
+        except Exception as e:
+            STATE["error"] = str(e)[:200]
+        await _beenden(p)
+        return False
+
+
+async def _adresse_lesen(p) -> str:
+    while line := await p.stdout.readline():
+        if m := re.search(rb"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com", line):
+            return m.group().decode()
+    return ""
+
+
+async def _waechter(p) -> None:
+    """Liest mit (sonst bliebe das Programm stehen). Endet es, obwohl der Tunnel an sein soll, wird er neu aufgebaut."""
     try:
         while await p.stdout.readline():
             pass
+        await p.wait()
     except Exception:
         swallowed()
+    if STATE["gewollt"] and STATE["proc"] is p:
+        STATE.update(proc=None, url="")
+        store.log("Fernzugriff: Tunnel abgerissen – wird neu aufgebaut", "warn")
+        await _aufbauen()
+
+
+async def _aufbauen() -> None:
+    """Mit wachsenden Pausen versuchen, bis der Tunnel steht oder ihn jemand ausschaltet."""
+    versuch = 0
+    while STATE["gewollt"] and not _laeuft():
+        await asyncio.sleep(PAUSEN[min(versuch, len(PAUSEN) - 1)])
+        versuch += 1
+        if STATE["gewollt"] and await _verbinden():
+            return
 
 
 async def _tunnel_changed():
@@ -243,20 +286,33 @@ async def _tunnel_changed():
 
 
 async def autostart_tunnel():
+    """Beim Start: War der Tunnel an, kommt er wieder – auch wenn das WLAN gerade erst hochfährt."""
     if settings.get("remote.tunnel_auto") and _cf().exists():
-        await asyncio.sleep(3)
-        await start_tunnel()
+        STATE["gewollt"] = True
+        await _aufbauen()
 
 
-async def stop_tunnel() -> dict:
-    p = STATE.get("proc")
-    if p and p.returncode is None:
-        settings.set("remote.tunnel_auto", False)  # bewusst ausgeschaltet
+async def _beenden(p) -> None:
     if p and p.returncode is None:
         p.terminate()
         try:
             await asyncio.wait_for(p.wait(), 5)
-        except Exception:
+        except asyncio.TimeoutError:
             p.kill()
-    STATE.update(proc=None, url="")
+    if STATE["proc"] is p:
+        STATE.update(proc=None, url="")
+
+
+async def stop_tunnel() -> dict:
+    """Bewusst ausschalten: bleibt auch nach einem Neustart aus."""
+    STATE.update(gewollt=False, error="")
+    settings.set("remote.tunnel_auto", False)
+    await _beenden(STATE["proc"])
     return status()
+
+
+def zumachen() -> None:
+    """Flexano endet: Tunnel mitnehmen, ohne ihn abzuschalten (beim nächsten Start kommt er wieder)."""
+    STATE["gewollt"] = False
+    if _laeuft():
+        STATE["proc"].terminate()

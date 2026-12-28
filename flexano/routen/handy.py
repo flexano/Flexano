@@ -15,7 +15,9 @@ from ..server import (  # noqa: E402
     StreamingResponse,
     BREMSE,
     _LOGIN_FAILS,
+    _am_pc,
     _client_id,
+    _fehlversuch,
     _global_fail,
     _global_locked,
     _load_sessions,
@@ -49,10 +51,10 @@ def _security_alert(*a, **k):  # beim Aufruf nachschlagen
 
 
 @app.get("/api/remote")
-async def remote_status():
-    st = remote_mod.status()
-    st["password"] = settings.get("server.password") or ""
-    st["password_weak"] = remote_mod.weak_password(st["password"]) if st["password"] else False
+async def remote_status(request: Request):
+    st, pw = remote_mod.status(), settings.get("server.password") or ""
+    st["password"] = pw if _am_pc(request) else ""  # im Klartext nur an diesem PC, nie auf einem Handy (das kann verloren gehen)
+    st["password_weak"] = remote_mod.weak_password(pw) if pw else False
     st["tunnel_password"] = _tunnel_password_allowed()
     st["devices"] = len(handy.devices())
     return st
@@ -78,7 +80,7 @@ async def remote_password(body: dict):
         settings.set("server.password", pw)
     else:
         raise HTTPException(400, _t("Mindestens 6 Zeichen"))
-    return {"password": pw}
+    return {"password": pw}  # wer es ändert, muss es auch sehen
 
 
 
@@ -101,7 +103,7 @@ async def handy_verbinden(body: dict, request: Request):
     if len(fails) >= 10 or _global_locked():
         raise HTTPException(429, _t("Zu viele Versuche. Bitte in 15 Minuten nochmal."))
     if not _token() or not handy.take_pair_code(str(body.get("code") or "")):
-        _LOGIN_FAILS["handy:" + who] = fails + [now]
+        _fehlversuch("handy:" + who)
         _global_fail("Kopplungs-Code", request)
         await asyncio.sleep(BREMSE)
         raise HTTPException(401, _t("Der Kopplungs-Code ist ungültig oder abgelaufen – bitte am PC einen neuen QR-Code zeigen."))

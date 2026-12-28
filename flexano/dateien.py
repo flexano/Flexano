@@ -10,6 +10,7 @@ from __future__ import annotations
 from .fehler import swallowed
 
 import ast
+import codecs
 import difflib
 import fnmatch
 import json
@@ -50,12 +51,11 @@ def _encoding(raw: bytes, whole: bool = True) -> str:
         return "utf-16"
     if raw[:3] == b"\xef\xbb\xbf":
         return "utf-8-sig"
-    for cut in range(1 if whole else 4):  # eine Probe kann mitten in einem Zeichen enden
-        try:
-            raw[:len(raw) - cut].decode("utf-8")
-            return "utf-8"
-        except UnicodeDecodeError:
-            continue
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(raw, whole)  # eine Probe darf mitten in einem Zeichen enden
+        return "utf-8"
+    except UnicodeDecodeError:
+        pass
     try:
         raw.decode("cp1252")
         return "cp1252"

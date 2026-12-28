@@ -3976,5 +3976,18 @@
  "Mit dem Mikrofon aufnehmen (Sekunden)": "Record with the microphone (seconds)",
  "Drucken": "Print",
  "Systemeinstellung ändern": "Change a system setting",
- "Software installieren": "Install software"
+ "Software installieren": "Install software",
+ "(hier gekürzt, die Datei ist länger)": "(shortened here, the file is longer)",
+ "Der Tunnel antwortet nicht. Ist das Internet da?": "The tunnel is not responding. Is the internet working?",
+ "Der Tunnel hat keine Adresse bekommen. Ist das Internet da?": "The tunnel did not get an address. Is the internet working?",
+ "Die Aufgabe ist leer.": "The task is empty.",
+ "Die Datei gibt es nicht mehr.": "The file no longer exists.",
+ "Die Umwandlung hat zu lange gedauert.": "The conversion took too long.",
+ "Diese Datei ist geschützt.": "This file is protected.",
+ "Für die Vorschau von Office-Dateien wird LibreOffice gebraucht (kostenlos). Öffne die Datei sonst oben mit einem Programm.": "Previewing Office files needs LibreOffice (free). Otherwise open the file with a program above.",
+ "Gesetzt. Ansehen geht nur direkt am PC.": "Set. It can only be viewed directly on the PC.",
+ "Im Befehl fehlt ein Anführungszeichen.": "A quotation mark is missing in the command.",
+ "LibreOffice konnte die Datei nicht umwandeln. Ist sie mit einem Passwort geschützt oder beschädigt?": "LibreOffice could not convert the file. Is it password-protected or damaged?",
+ "Verbindung weg – der Tunnel wird von selbst neu aufgebaut.": "Connection lost – the tunnel is being rebuilt automatically.",
+ "… und {n} weitere": "… and {n} more"
 }

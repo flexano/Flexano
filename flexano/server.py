@@ -8,7 +8,6 @@ import hmac
 import ipaddress
 import json
 import secrets as _secrets
-import os
 import shutil
 import tempfile
 import time
@@ -37,8 +36,10 @@ async def broadcast(ev: dict):
     for q in list(_listeners):
         try:
             q.put_nowait(ev)
-        except Exception:
-            swallowed()
+        except asyncio.QueueFull:  # dieses Fenster liest seit Langem nicht mehr mit: Verbindung schließen, es meldet sich dann neu und holt alles nach
+            _listeners.discard(q)
+            q.get_nowait()
+            q.put_nowait(None)
 
 
 push_mod.BROADCAST = broadcast
@@ -69,9 +70,7 @@ async def lifespan(app):
     store.log("Flexano gestartet")
     yield
     try:  # Tunnel beim Beenden mitnehmen (startet beim nächsten Start von selbst wieder, wenn er an war)
-        p = _rem.STATE.get("proc")
-        if p and p.returncode is None:
-            p.terminate()
+        _rem.zumachen()
     except Exception:
         swallowed()
     for t in tasks:
@@ -97,22 +96,13 @@ BREMSE = 1.0  # Sekunden Wartezeit nach einem falschen Passwort oder Kopplungs-C
 
 
 def _load_sessions() -> dict:
-    try:
-        d = json.loads(SESSIONS_FILE.read_text("utf-8"))
-    except Exception:
-        return {}
+    d = ablage.read_json(SESSIONS_FILE, {})
     now, pw = time.time(), _token()
     return {k: v for k, v in d.items() if isinstance(v, dict) and v.get("exp", 0) > now and pw and v.get("pw") == pw}
 
 
 def _save_sessions(d: dict):
-    tmp = SESSIONS_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d), "utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except Exception:
-        swallowed()
-    tmp.replace(SESSIONS_FILE)
+    ablage.write_json(SESSIONS_FILE, d, private=True, indent=None)
 
 
 def _new_session(request: Request | None, kind: str = "password") -> str:
@@ -181,6 +171,15 @@ def _global_fail(what: str, request: Request):
                                                   f"eine Stunde gesperrt. Letzter Versuch von {_client_id(request)}.")
 
 
+def _fehlversuch(who: str) -> None:
+    """Merken, wer sich gerade vertan hat (für die Sperre nach zehn Versuchen in 15 Minuten)."""
+    now = time.time()
+    for k, zeiten in list(_LOGIN_FAILS.items()):  # Altes vergessen – sonst wächst die Liste mit jeder neuen Adresse
+        if all(now - t > 900 for t in zeiten):
+            _LOGIN_FAILS.pop(k, None)
+    _LOGIN_FAILS[who] = [t for t in _LOGIN_FAILS.get(who, []) if now - t < 900] + [now]
+
+
 def _security_alert(title: str, text: str):
     """Sofort Bescheid geben (PC + Handy-App + eingestellte Kanäle)."""
     store.log(f"{title}: {text}", "warn")
@@ -193,6 +192,12 @@ def _security_alert(title: str, text: str):
 
 def _client_id(request: Request) -> str:
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
+
+
+def _am_pc(request: Request) -> bool:
+    """Kommt die Anfrage wirklich von diesem PC (nicht über Tunnel, WLAN oder einen fremden Namen)?"""
+    return bool(request.client and request.client.host in ("127.0.0.1", "::1") and _host_ok(request)
+                and not (request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")))
 
 
 def _host_ok(request: Request) -> bool:
@@ -266,7 +271,7 @@ async def auth(request: Request, call_next):
         return JSONResponse({"error": _t("Anfrage von einer fremden Webseite blockiert.")}, status_code=403)
     loopback = bool(request.client and request.client.host in ("127.0.0.1", "::1"))
     proxied = bool(request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for"))
-    here = loopback and not proxied and _host_ok(request)  # wirklich dieser PC (nicht über Tunnel oder fremden Namen)
+    here = _am_pc(request)
     if p.startswith("/api/dev/"):
         dev = settings.secret("dev_token")
         given = request.headers.get("x-flexano-dev-token", "")
@@ -294,6 +299,15 @@ async def auth(request: Request, call_next):
     return await call_next(request)
 
 
+def _einbetten() -> str:
+    """Wer darf Flexano in einer eigenen Seite zeigen? Nur Flexano selbst, Telegram (Mini-App), VS Code und freigegebene Adressen.
+    Sonst könnte eine fremde Webseite das Dashboard unsichtbar über einen Knopf legen und den Klick umlenken."""
+    extra = settings.get("server.allowed_hosts") or []
+    namen = extra.replace(";", ",").split(",") if isinstance(extra, str) else extra
+    frei = [n for n in (str(x).strip().lower() for x in namen) if n and n.isascii() and all(z.isalnum() or z in ".-" for z in n)]
+    return " ".join(["frame-ancestors 'self' https://web.telegram.org https://*.telegram.org vscode-webview:", *(f"http://{n}:* https://{n}:*" for n in frei)])
+
+
 @app.middleware("http")
 async def sicherheits_kopfzeilen(request: Request, call_next):
     """Browser-Schutz für jede Antwort (als letzte Schicht registriert = gilt auch für Ablehnungen der Anmelde-Prüfung); über den Tunnel zusätzlich: nur noch verschlüsselt (HSTS)."""
@@ -301,6 +315,7 @@ async def sicherheits_kopfzeilen(request: Request, call_next):
     r.headers.setdefault("X-Content-Type-Options", "nosniff")
     r.headers.setdefault("Referrer-Policy", "no-referrer")
     r.headers.setdefault("Permissions-Policy", "geolocation=(), payment=(), usb=()")
+    r.headers.setdefault("Content-Security-Policy", _einbetten())
     if _via_tunnel(request):
         r.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         r.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
@@ -322,8 +337,7 @@ async def login(body: dict, request: Request):
         raise HTTPException(429, _t("Zu viele Versuche. Bitte in 15 Minuten nochmal."))
     given = str(body.get("password") or "")
     if not pw or not hmac.compare_digest(given.encode(), pw.encode()):
-        fails.append(now)
-        _LOGIN_FAILS[who] = fails
+        _fehlversuch(who)
         if tunnel or not (request.client and request.client.host in ("127.0.0.1", "::1")):
             _global_fail("Passwort", request)
         await asyncio.sleep(BREMSE)
@@ -383,7 +397,7 @@ async def index(request: Request):
     tr = json.dumps(i18n.merged(lang), ensure_ascii=False).replace("</", "<\\/")
     html = html.replace('<html lang="de">', f'<html lang="{lang}">', 1)
     html = html.replace("</head>", f"<script>window.LANG={json.dumps(lang)};window.I18N={tr};window.LANGS={json.dumps(i18n.LANGS, ensure_ascii=False)};</script>\n</head>", 1)
-    look = json.dumps(settings.get("appearance") or {})
+    look = json.dumps(settings.get("appearance") or {}).replace("</", "<\\/")
     html = html.replace("</head>", f"<script>window.__LOOK={look};</script>\n</head>", 1)
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
@@ -514,11 +528,14 @@ async def test_model(body: dict):
 
 @app.post("/api/providers/custom")
 async def add_provider(body: dict):
-    name = "".join(c for c in body.get("name", "").lower() if c.isalnum() or c in "-_")
+    name = "".join(c for c in str(body.get("name") or "").lower() if c.isalnum() or c in "-_")
     if not name or name in PROVIDERS:
         raise HTTPException(400, _t("Ungültiger oder schon vergebener Name"))
+    url = str(body.get("base_url") or "").strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, _t("Die Adresse muss mit http:// oder https:// beginnen."))
     cp = settings.get("custom_providers", {})
-    cp[name] = {"label": body.get("label") or name, "base_url": body["base_url"], "kind": body.get("kind", "openai"),
+    cp[name] = {"label": body.get("label") or name, "base_url": url, "kind": body.get("kind", "openai"),
                 "free": bool(body.get("free", True)), "no_key": bool(body.get("no_key", False)), "enabled": True}
     settings.set("custom_providers", cp)
     return {"ok": True}
@@ -527,7 +544,10 @@ async def add_provider(body: dict):
 @app.delete("/api/providers/custom/{name}")
 async def del_provider(name: str):
     cp = settings.get("custom_providers", {})
-    cp.pop(name, None)
+    if cp.pop(name, None) is not None:
+        for i in reversed(range(len(settings.api_keys(name)))):  # sonst ginge der Schlüssel später an eine andere Adresse mit demselben Namen
+            settings.remove_api_key(name, i)
+        settings.set_secret(f"{name}_api_key", "")
     settings.set("custom_providers", cp)
     return {"ok": True}
 
@@ -596,17 +616,20 @@ async def cancel(body: dict):
 
 @app.get("/api/events")
 async def events():
-    q: asyncio.Queue = asyncio.Queue(maxsize=500)
-    _listeners.add(q)
-
     async def stream():
+        q: asyncio.Queue = asyncio.Queue(maxsize=500)
+        _listeners.add(q)  # erst hier: Bricht jemand vor dem ersten Zeichen ab, bliebe die Schlange sonst für immer
         try:
+            yield ": hallo\n\n"  # der Browser weiß so sofort, dass die Verbindung steht
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), 20)
-                    yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": ping\n\n"
+                    continue
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
         finally:
             _listeners.discard(q)
 
@@ -633,7 +656,7 @@ async def sessions(archived: int = 0, project: str | None = None):
 
 @app.patch("/api/sessions/{sid}")
 async def session_patch(sid: str, body: dict):
-    store.session_update(sid, **body)
+    store.session_update(sid, **{k: body[k] for k in ("title", "pinned", "archived", "project") if k in body})
     if body.get("project"):
         nebenbei(agent_mod.summarize_session(sid))
     return store.session_get(sid)
@@ -668,12 +691,6 @@ async def project_learn(pid: str):
 @app.get("/api/sessions/{sid}")
 async def session(sid: str):
     return [m for m in store.get_messages(sid) if m["role"] in ("user", "assistant")]
-
-
-@app.patch("/api/sessions/{sid}")
-async def rename(sid: str, body: dict):
-    store.rename_session(sid, body.get("title", ""))
-    return {"ok": True}
 
 
 @app.delete("/api/sessions/{sid}")
@@ -941,7 +958,10 @@ async def apps_custom(body: dict):
             conf["headers"]["Authorization"] = "Bearer ${token}"
             secrets["token"] = str(body["token"])
     elif cmd:
-        parts = shlex.split(cmd, posix=sys.platform != "win32")
+        try:
+            parts = shlex.split(cmd, posix=sys.platform != "win32")
+        except ValueError:
+            raise HTTPException(400, _t("Im Befehl fehlt ein Anführungszeichen."))
         conf.update(command=parts[0], args=parts[1:], env={})
     else:
         raise HTTPException(400, _t("Bitte ein Programm (Befehl) oder eine Adresse angeben."))
@@ -1106,18 +1126,13 @@ async def share_in(request: Request):
     form = await request.form()
     parts = [str(form.get(k) or "").strip() for k in ("title", "text", "url")]
     text = "\n".join(dict.fromkeys(p for p in parts if p))[:8000]  # doppelte (z. B. Link in Text und URL) nur einmal
-    d = Path(settings.get("tools.workdir")) / "uploads"
-    d.mkdir(parents=True, exist_ok=True)
-    files = []
+    d, files = Path(settings.get("tools.workdir")) / "uploads", []
     for f in form.getlist("files")[:10]:
         if not getattr(f, "filename", None):
             continue
-        name = Path(f.filename).name or "geteilt"
-        dest = d / name
-        if dest.exists():
-            dest = d / f"{dest.stem}_{int(_time.time())}{dest.suffix}"
-        dest.write_bytes(await f.read())
-        files.append({"path": str(dest), "name": name, "mime": getattr(f, "content_type", "") or ""})
+        dest = ablage.freier_platz(d, f.filename)
+        await _empfangen(f, dest)
+        files.append({"path": str(dest), "name": dest.name, "mime": getattr(f, "content_type", "") or ""})
     sid = _secrets.token_urlsafe(9)
     for k, v in list(_SHARES.items()):
         if _time.time() - v["ts"] > 3600:
@@ -1174,9 +1189,18 @@ def _safe_file(path: str) -> Path:
     return p
 
 
+def _datei(p, **kopf) -> FileResponse:
+    """Eine Datei ausliefern. Webseiten und Zeichnungen (SVG) können Programme enthalten: Sie laufen eingesperrt und kommen nicht an das Dashboard."""
+    p = Path(p)
+    kopf = {k.replace("_", "-"): v for k, v in kopf.items()}
+    if p.suffix.lower() in (".html", ".htm", ".xhtml", ".xht", ".svg", ".svgz", ".xml", ".xsl", ".mht", ".mhtml"):
+        kopf["Content-Security-Policy"] = "sandbox allow-scripts allow-forms allow-popups allow-modals; " + _einbetten()
+    return FileResponse(p, headers=kopf)
+
+
 @app.get("/api/file")
 async def get_file(path: str):
-    return FileResponse(_safe_file(path))
+    return _datei(_safe_file(path))
 
 
 async def _empfangen(file: UploadFile, ziel: Path) -> None:
@@ -1646,7 +1670,7 @@ async def show_add(body: dict):
 
 @app.delete("/api/show")
 async def show_clear():
-    viewer_mod._save([])
+    viewer_mod.leeren()
     return {"ok": True}
 
 
@@ -1664,7 +1688,7 @@ async def show_get(i: str):
 
 @app.delete("/api/show/{i}")
 async def show_del(i: str):
-    viewer_mod._save([x for x in viewer_mod._load() if x["id"] != i])
+    viewer_mod.vergessen(i)
     return {"ok": True}
 
 
@@ -1672,14 +1696,23 @@ async def show_del(i: str):
 async def show_file(i: str):
     it = _show_item(i)
     if not it.get("path") or not Path(it["path"]).is_file():
-        raise HTTPException(404)
-    return FileResponse(it["path"], headers={"Cache-Control": "no-store"})
+        raise HTTPException(404, _t("Die Datei gibt es nicht mehr."))
+    return _datei(it["path"], Cache_Control="no-store")
+
+
+@app.get("/api/show/{i}/seite")
+async def show_seite(i: str):
+    """Eine Webseite samt ihren Bildern, Farben und Skripten aus demselben Ordner – eingesperrt, ohne Zugriff auf das Dashboard."""
+    html = await asyncio.to_thread(viewer_mod.seite, _show_item(i))
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-popups allow-modals; " + _einbetten()})
 
 
 @app.get("/api/show/{i}/text")
 async def show_text(i: str):
     it = _show_item(i)
-    return {"text": viewer_mod.text_of(it)}
+    if not it.get("path") or not Path(it["path"]).is_file():
+        raise HTTPException(404, _t("Die Datei gibt es nicht mehr."))
+    return {"text": await asyncio.to_thread(viewer_mod.text_of, it)}
 
 
 @app.get("/api/show/{i}/pdf")
@@ -1688,7 +1721,7 @@ async def show_pdf(i: str):
     try:
         return FileResponse(await viewer_mod.office_pdf(it), media_type="application/pdf")
     except Exception as e:
-        raise HTTPException(500, str(e))
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/show/{i}/{sub:path}")
@@ -1699,7 +1732,7 @@ async def show_sibling(i: str, sub: str):
     f = (base / sub).resolve()
     if base not in f.parents or not f.is_file() or viewer_mod._forbidden(f):
         raise HTTPException(404)
-    return FileResponse(f)
+    return _datei(f)
 
 
 # ------------------------------------------------------------------ Programme

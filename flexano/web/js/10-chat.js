@@ -582,9 +582,9 @@ async function showSelect(id, quiet) {
     case "pdf": body = `<iframe src="${f}"></iframe>`; break;
     case "office": body = `<p class="small muted" id="offNote">${t("Wird mit LibreOffice zur Vorschau umgewandelt …")}</p><iframe src="/api/show/${id}/pdf" onload="$('offNote')?.remove()"></iframe>`; break;
     case "model3d": body = `<iframe class="v3d" src="/web/viewer3d.html?src=${encodeURIComponent(f)}&ext=${it.ext}&theme=${theme}"></iframe>`; break;
-    case "html": body = `<iframe sandbox="allow-scripts allow-forms allow-popups" srcdoc="${esc(it.html)}"></iframe>`; break;
-    case "url": body = `<div class="row" style="margin-bottom:8px"><button class="btn sm pri" onclick="show('browser');bw({kind:'goto',url:${js(it.url)}})">🌐 ${t("Im Flexano-Browser öffnen")}</button><a class="btn sm" href="${esc(it.url)}" target="_blank">↗ ${t("In deinem Browser")}</a></div><iframe src="${esc(it.url)}"></iframe><p class="small muted">${t("Manche Seiten erlauben keine Vorschau – dann einen der Knöpfe oben nehmen.")}</p>`; break;
-    case "folder": body = `<div class="fold">${it.files.map((x) => `<div title="${esc(x.name)}" onclick="showOpen(${js(it.path + "/" + x.name)})">${x.dir ? "📁" : KIND_ICON[x.kind] || "📄"} ${esc(x.name)}${x.dir ? "" : `<div class="small muted">${fmtSize(x.size)}</div>`}</div>`).join("") || `<p class="muted">${t("Leer.")}</p>`}</div>`; break;
+    case "html": body = `<iframe sandbox="allow-scripts allow-forms allow-popups allow-modals" src="/api/show/${id}/seite"></iframe>`; break;
+    case "url": body = `<div class="row" style="margin-bottom:8px"><button class="btn sm pri" onclick="show('browser');bw({kind:'goto',url:${js(it.url)}})">🌐 ${t("Im Flexano-Browser öffnen")}</button><a class="btn sm" href="${esc(it.url)}" target="_blank">↗ ${t("In deinem Browser")}</a></div><iframe sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer" src="${esc(it.url)}"></iframe><p class="small muted">${t("Manche Seiten erlauben keine Vorschau – dann einen der Knöpfe oben nehmen.")}</p>`; break;
+    case "folder": body = `<div class="fold">${it.files.map((x) => `<div title="${esc(x.name)}" onclick="showOpen(${js(it.path + "/" + x.name)})">${x.dir ? "📁" : KIND_ICON[x.kind] || "📄"} ${esc(x.name)}${x.dir ? "" : `<div class="small muted">${fmtSize(x.size)}</div>`}</div>`).join("") || `<p class="muted">${t("Leer.")}</p>`}</div>${it.mehr ? `<p class="small muted">${t("… und {n} weitere", { n: it.mehr })}</p>` : ""}`; break;
     case "markdown": case "text": case "table": {
       const txt = (await api("GET", `/api/show/${id}/text`)).text;
       if (it.kind === "markdown") body = `<div class="md">${md(txt)}</div>`;
@@ -655,8 +655,11 @@ async function answerQ(id, val) {
   await api("POST", "/api/questions/" + id, { answer: val });
   document.querySelectorAll("#q-" + id).forEach((e) => e.remove());
 }
-async function loadPendingQuestions() {
-  try { const st = await api("GET", "/api/questions"); st.forEach((q) => { if (!document.getElementById("q-" + q.id)) $("qDock").insertAdjacentHTML("beforeend", questionHtml(q)); }); } catch (e) {}
+/** Rückfrage am Rand (wenn das Gespräch dazu nicht offen ist). Geheimes wird nur im geschützten Feld eingegeben. */
+function questionDock(ev) {
+  if (!ev.secret) return questionHtml(ev);
+  return `<div class="question" id="q-${ev.id}"><b>🔐 ${t("Flexano braucht „{name}“", { name: esc(ev.secret.name) })}</b><div class="small muted">${esc(ev.secret.why || "")}</div>
+    <div class="row" style="margin-top:8px"><button class="btn pri sm" onclick="show('chat');openSecretBox(${esc(JSON.stringify(ev))})">${t("Sicher eingeben")}</button></div></div>`;
 }
 
 // ================================================================ MITHILFE

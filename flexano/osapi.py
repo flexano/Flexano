@@ -31,6 +31,17 @@ def has(cmd: str) -> bool:
     return bool(shutil.which(cmd))
 
 
+def libreoffice() -> str:
+    """Programmdatei von LibreOffice („“ = nicht installiert)."""
+    for name in ("soffice", "libreoffice"):
+        if p := shutil.which(name):
+            return p
+    for p in (Path(os.environ.get("PROGRAMFILES") or "C:/Program Files") / "LibreOffice/program/soffice.exe", Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")):
+        if p.is_file():
+            return str(p)
+    return ""
+
+
 def run(args, timeout: float = 20, input: str | None = None) -> str:
     """Programm ohne Shell starten, Ausgabe zurück (Fehler → RuntimeError mit Meldung). Unter Linux antwortet es auf Englisch, damit wir es sicher lesen können."""
     env = {**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "en"} if IS_LINUX else None
