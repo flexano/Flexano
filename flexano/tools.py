@@ -756,11 +756,12 @@ def active_tools(allowed: list | None = None) -> list[Tool]:
     from . import extensions
     out += extensions.tools()
     out += mcp.tools()
-    out = [t for t in out if not extras.tool_off(t.name)]
-    if allowed:
-        al = set(allowed)
-        out = [t for t in out if t.name in al or t.group in al]
-    return out
+    al, gesehen, eindeutig = set(allowed or ()), set(), []
+    for t in out:  # jeder Name nur einmal (die mitgelieferten zuerst) – doppelte lehnen die Anbieter mit der ganzen Anfrage ab
+        if t.name not in gesehen and not extras.tool_off(t.name) and (not al or t.name in al or t.group in al):
+            gesehen.add(t.name)
+            eindeutig.append(t)
+    return eindeutig
 
 
 def namen(liste) -> tuple[list[str], list[str]]:

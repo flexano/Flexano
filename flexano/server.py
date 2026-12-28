@@ -24,6 +24,7 @@ from .config import PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS
 from . import i18n, push as push_mod
 from .i18n import t as _t
 from . import agent as agent_mod, ausloeser, automatisch, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, schlafen, scheduler, store, takt, telegram
+from . import papierkorb
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
 from . import extras, live
@@ -92,6 +93,7 @@ def _token():
 SESSIONS_FILE = DATA / "sessions.json"
 SESSION_DAYS = 90
 _LOGIN_FAILS: dict[str, list[float]] = {}
+BREMSE = 1.0  # Sekunden Wartezeit nach einem falschen Passwort oder Kopplungs-Code (bremst Durchprobieren)
 
 
 def _load_sessions() -> dict:
@@ -324,7 +326,7 @@ async def login(body: dict, request: Request):
         _LOGIN_FAILS[who] = fails
         if tunnel or not (request.client and request.client.host in ("127.0.0.1", "::1")):
             _global_fail("Passwort", request)
-        await asyncio.sleep(1)  # bremst Durchprobieren
+        await asyncio.sleep(BREMSE)
         raise HTTPException(401, _t("Falsches Passwort"))
     _LOGIN_FAILS.pop(who, None)
     r = JSONResponse({"ok": True})
@@ -714,7 +716,8 @@ async def toggle_skill(name: str, body: dict):
 
 @app.delete("/api/skills/{name}")
 async def del_skill(name: str):
-    return {"ok": True, "msg": store.skill_delete(name)}
+    kid = store.skill_weg(name)
+    return {"ok": kid is not None, "papierkorb": kid or ""}
 
 
 @app.get("/api/skillkatalog")
@@ -776,8 +779,7 @@ async def save_agent(body: dict):
 
 @app.delete("/api/agents/{name}")
 async def del_agent(name: str):
-    store.agent_delete(name)
-    return {"ok": True}
+    return {"ok": True, "papierkorb": store.agent_delete(name)}
 
 
 # ------------------------------------------------------------------ Zeitplan
@@ -1237,6 +1239,22 @@ async def checkpoint_restore(cid: str):
     return {"msg": features.checkpoint_restore(cid)}
 
 
+@app.get("/api/papierkorb")
+async def papierkorb_liste():
+    return {"items": papierkorb.liste()}
+
+
+@app.post("/api/papierkorb/{kid}/zurueck")
+async def papierkorb_zurueck(kid: str):
+    ziel = await asyncio.to_thread(papierkorb.zurueck, kid)
+    return {"ok": True, "name": ziel.name, "pfad": str(ziel)}
+
+
+@app.delete("/api/papierkorb/{kid}")
+async def papierkorb_endgueltig(kid: str):
+    return {"ok": await asyncio.to_thread(papierkorb.endgueltig, kid)}
+
+
 # ---- Aufgabenliste
 @app.get("/api/todos")
 async def todos():
@@ -1271,8 +1289,7 @@ async def plugin_approve(body: dict):
 
 @app.delete("/api/plugins/{file}")
 async def plugin_del(file: str):
-    features.plugin_delete(file)
-    return {"ok": True}
+    return {"ok": True, "papierkorb": features.plugin_delete(file)}
 
 
 @app.post("/api/plugins/test")

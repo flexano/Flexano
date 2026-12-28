@@ -364,8 +364,11 @@ def plugin_approve(file: str, ok: bool):
         p.unlink()
 
 
-def plugin_delete(file: str):
-    (PDIR / Path(file).name).unlink(missing_ok=True)
+def plugin_delete(file: str) -> str:
+    """Selbstgebautes Werkzeug in den Papierkorb legen."""
+    from . import papierkorb
+    p = PDIR / Path(file).name
+    return papierkorb.weg(p, "werkzeug", p.name.split(".")[0]) if p.is_file() else ""
 
 
 async def plugin_run(name: str, args: dict) -> str:

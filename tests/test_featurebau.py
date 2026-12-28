@@ -88,7 +88,8 @@ TOOLS = [{{"name": "schreiben", "description": "", "parameters": {{}}, "run": sc
     assert featurebau.problems(rep) == []  # gesperrt ist kein Programmfehler
 
 
-def test_testlauf_haengt_nicht_ewig():
+def test_testlauf_haengt_nicht_ewig(monkeypatch):
+    monkeypatch.setattr(featurebau, "GEDULD", 1)
     code = 'import time\nTOOLS=[{"name":"schlaf","description":"","parameters":{},"run":lambda a: time.sleep(60)}]\n'
     rep = run(featurebau.selftest({"main.py": code}))
     assert any("hängt" in t.get("error", "") for t in rep["tools"])
@@ -99,7 +100,7 @@ def test_testlauf_haengt_nicht_ewig():
 def ki(monkeypatch):
     calls = []
 
-    async def generate(kind, description, current=None, error=""):
+    async def generate(kind, description, current=None, error="", hinweise=""):
         calls.append({"current": current, "error": error})
         code = KAPUTT if len(calls) == 1 else GUT  # erster Versuch fehlerhaft, zweiter richtig
         return {"files": {"main.py": code, "extension.json": MANIFEST}}
@@ -156,7 +157,7 @@ def test_aenderung_fasst_laufende_version_erst_nach_ok_an(ki, monkeypatch):
     run(TOOLS["feature_build"].fn({"request": "Verdopple Zahlen"}, Ctx(True)))  # Version 1 läuft
     live = (extensions.EXT_DIR / "rechner" / "main.py").read_text("utf-8")
 
-    async def gen2(kind, description, current=None, error=""):
+    async def gen2(kind, description, current=None, error="", hinweise=""):
         assert current and "verdoppeln" in current["main.py"]  # Änderung baut auf dem Vorhandenen auf
         return {"files": {"main.py": GUT.replace("* 2", "* 3").replace("Verdoppelt", "Verdreifacht"), "extension.json": MANIFEST}}
     monkeypatch.setattr(devkit, "generate", gen2)

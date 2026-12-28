@@ -13,6 +13,7 @@ from ..server import (  # noqa: E402
     HTTPException,
     Request,
     StreamingResponse,
+    BREMSE,
     _LOGIN_FAILS,
     _client_id,
     _global_fail,
@@ -102,7 +103,7 @@ async def handy_verbinden(body: dict, request: Request):
     if not _token() or not handy.take_pair_code(str(body.get("code") or "")):
         _LOGIN_FAILS["handy:" + who] = fails + [now]
         _global_fail("Kopplungs-Code", request)
-        await asyncio.sleep(1)
+        await asyncio.sleep(BREMSE)
         raise HTTPException(401, _t("Der Kopplungs-Code ist ungültig oder abgelaufen – bitte am PC einen neuen QR-Code zeigen."))
     tok = _new_session(request, "device")
     dev = handy.add_device(str(body.get("device") or ""), hashlib.sha256(tok.encode()).hexdigest(), request.headers.get("user-agent", ""))

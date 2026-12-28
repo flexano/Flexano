@@ -41,11 +41,20 @@ async function api(method, path, body, raw = false) {
   return data;
 }
 async function doLogin() { try { await api("POST", "/api/login", { password: $("pw").value }); $("login").style.display = "none"; boot(); } catch (e) {} }
-function toast(text, ms = 4500, tap = null) {
+function toast(text, ms = 4500, tap = null, knopf = "") {
   const box = $("toast"), d = document.createElement("div");
-  d.textContent = text; d.title = text; d.onclick = () => { d.remove(); if (tap) tap(); };
+  d.textContent = text; d.title = text; d.onclick = () => { d.remove(); if (tap && !knopf) tap(); };
+  if (knopf) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = knopf; b.onclick = tap; d.append(b); }
   box.appendChild(d); while (box.children.length > 3) box.firstElementChild.remove();
   setTimeout(() => d.remove(), Math.min(ms, 8000));
+}
+// Löschen: erst fragen, dann in den Papierkorb – die Meldung bietet gleich „Rückgängig“ an. danach() lädt die Liste neu
+async function wegDamit(frage, adresse, danach) {
+  if (!await fxConfirm(frage + "\n\n" + t("Es liegt danach noch 30 Tage im Papierkorb (Seite „Rückgängig“)."), { danger: true, ok: t("Löschen") })) return false;
+  const r = await api("DELETE", adresse); await danach();
+  if (r.papierkorb) toast(t("In den Papierkorb gelegt"), 8000, async () => { await api("POST", `/api/papierkorb/${r.papierkorb}/zurueck`); await danach(); toast(t("Wieder da")); }, t("Rückgängig"));
+  else toast(t("Gelöscht"));
+  return true;
 }
 // Kopieren. Übers WLAN (http) hat der Browser keine Zwischenablage-Schnittstelle, dann geht es über ein unsichtbares Textfeld
 async function copyText(text, msg = t("Kopiert")) {
@@ -138,7 +147,7 @@ const HUB_PAGES = new Set([...HUB_COMMON, ...HUB_ADV].map((x) => x[0]).filter((p
 function ic(n, cls = "ic") { return `<svg class="${cls}"><use href="#i-${n}"/></svg>`; }
 const EMO = { "🏠": "house", "💬": "message-square", "⚖️": "gauge", "🔑": "key-round", "🔭": "telescope", "👥": "users", "🌐": "globe", "🖼️": "image", "🖼": "image",
   "📚": "book-open", "🛠": "hammer", "🔌": "plug", "🧩": "puzzle", "🧠": "brain", "📂": "folder-open", "⚡": "zap", "✅": "list-checks", "📡": "radio-tower", "🩺": "stethoscope",
-  "🔄": "refresh-cw", "↩️": "undo-2", "📊": "chart-column", "⚙️": "settings", "🔎": "search", "🔍": "scan-search", "🤖": "bot", "📄": "file-text", "📁": "folder", "🔔": "bell",
+  "🔄": "refresh-cw", "↩️": "undo-2", "↩": "undo-2", "📊": "chart-column", "⚙️": "settings", "🔎": "search", "🔍": "scan-search", "🤖": "bot", "📄": "file-text", "📁": "folder", "🔔": "bell",
   "🌙": "moon", "💾": "save", "🕶": "glasses", "⬇": "download", "⬆": "upload", "🧰": "wrench", "✏️": "pencil", "📝": "notebook-pen", "🔗": "link", "🎤": "mic", "📎": "paperclip",
   "🎯": "target", "📋": "clipboard-list", "🤝": "handshake", "⏰": "alarm-clock", "🌓": "sun-moon", "📦": "package", "✨": "sparkles", "🔐": "lock-keyhole", "❓": "circle-help",
   "💻": "laptop", "🖥": "monitor", "🎨": "palette", "📷": "camera", "⏻": "power", "🔈": "volume-2", "🎬": "film", "🎵": "music", "📕": "book", "🧊": "box", "📃": "scroll-text",
@@ -146,7 +155,7 @@ const EMO = { "🏠": "house", "💬": "message-square", "⚖️": "gauge", "�
   "💲": "dollar-sign", "🎓": "graduation-cap", "👤": "user", "🩹": "bandage", "⌨️": "keyboard", "🎮": "gamepad-2", "💼": "briefcase", "✈️": "plane", "🕘": "clock", "📈": "trending-up",
   "⚠️": "triangle-alert", "📱": "smartphone", "🔧": "wrench", "🗑": "trash-2", "💎": "gem", "🚀": "rocket", "🔥": "flame",
   "🪄": "wand-sparkles", "📜": "scroll-text", "☀️": "sun", "✍️": "pencil", "↗": "arrow-up-right", "📬": "inbox", "🔊": "volume-2", "🔉": "volume-2", "🔇": "volume-x", "🗒": "notebook-pen",
-  "📖": "book-open", "🔒": "lock-keyhole", "📌": "pin" };
+  "📖": "book-open", "🔒": "lock-keyhole", "📌": "pin", "👩‍💻": "laptop", "🛡": "shield", "📰": "newspaper", "💡": "lightbulb", "🛒": "shopping-cart" };
 const EMO_RX = new RegExp("^\\s*(" + Object.keys(EMO).map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\uFE0F?\\s*");
 function iconize(root) {
   if ((LOOK.icons || "lines") !== "lines" || !root) return;

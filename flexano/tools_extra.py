@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 from . import features, providers, store, zeit
+from .i18n import t as _t
 from .tools import S, _cut, _int, _limit, _path, tool
 
 # ------------------------------------------------------------------ Bilder
@@ -302,7 +303,9 @@ async def t_call_user(a, ctx):
       {"name": S("kurzer-name"), "description": S("Was die Erweiterung genau tun soll")}, ["name", "description"])
 async def t_ext_create(a, ctx):
     from . import devkit, extensions
-    await ctx.emit({"type": "status", "text": "Schreibe die Erweiterung …"})
+    if (extensions.EXT_DIR / extensions.slug(a["name"])).exists():
+        return f"Eine Erweiterung „{extensions.slug(a['name'])}“ gibt es schon. Zum Ändern nimm feature_build mit name={extensions.slug(a['name'])} – sonst wähle einen anderen Namen."
+    await ctx.emit({"type": "status", "text": _t("Schreibe die Erweiterung …")})
     res = await devkit.generate("extension", a["description"])
     if not res.get("files", {}).get("main.py"):
         return "Die Erweiterung konnte nicht erzeugt werden: " + res.get("warning", "unbekannter Fehler")
@@ -459,8 +462,7 @@ async def t_calendar(a, ctx):
             free = K.free_slots(day)
             return f"Frei am {zeit.lang(_dt.fromtimestamp(K._ts(day)).date())} (8–20 Uhr): " + (", ".join(f"{_dt.fromtimestamp(x).strftime('%H:%M')}–{_dt.fromtimestamp(y).strftime('%H:%M')}" for x, y in free) or "nichts frei")
         # list
-        import time as _t
-        a0 = K._ts(a["from"]) if a.get("from") else _t.time() - 3600
+        a0 = K._ts(a["from"]) if a.get("from") else time.time() - 3600
         a1 = K._ts(a["to"]) if a.get("to") else a0 + _int(a.get("days"), 7, 1, 3660) * 86400
         if a.get("to") and not zeit.uhrzeit(a["to"]):
             a1 += 86400 - 1  # „bis Freitag“ schließt den Freitag ein
@@ -493,7 +495,6 @@ def intents_matching(text: str) -> list[dict]:
 
 
 def intents_fired(ids: list):
-    import time as _t
     for i in ids:
         it = store.q("SELECT * FROM intents WHERE id=?", (i,), one=True)
         if not it:
@@ -501,7 +502,7 @@ def intents_fired(ids: list):
         if it["once"]:
             store.q("DELETE FROM intents WHERE id=?", (i,))
         else:
-            store.q("UPDATE intents SET fired=fired+1, last=? WHERE id=?", (_t.time(), i))
+            store.q("UPDATE intents SET fired=fired+1, last=? WHERE id=?", (time.time(), i))
 
 
 @tool("intent", "intents",
@@ -510,13 +511,13 @@ def intents_fired(ids: list):
       {"action": S("add, list oder delete", enum=["add", "list", "delete"]), "trigger": S("Stichworte, bei denen es greift (Komma-getrennt)"),
        "todo": S("Was dann zu tun/zu sagen ist"), "once": S("Nur einmal (Standard ja)", t="boolean"), "id": S("ID zum Löschen")}, ["action"])
 async def t_intent(a, ctx):
-    import uuid as _u, time as _t
+    import uuid as _u
     act = a.get("action")
     if act == "add":
         if not a.get("trigger") or not a.get("todo"):
             return "trigger und todo sind nötig."
         iid = _u.uuid4().hex[:8]
-        store.q("INSERT INTO intents(id,trigger,action,once,created) VALUES(?,?,?,?,?)", (iid, a["trigger"][:200], a["todo"][:600], 0 if a.get("once") is False else 1, _t.time()))
+        store.q("INSERT INTO intents(id,trigger,action,once,created) VALUES(?,?,?,?,?)", (iid, a["trigger"][:200], a["todo"][:600], 0 if a.get("once") is False else 1, time.time()))
         return f"Gemerkt (ID {iid}): Wenn „{a['trigger']}“ vorkommt → {a['todo']}"
     if act == "delete":
         store.q("DELETE FROM intents WHERE id=?", (a.get("id", ""),))

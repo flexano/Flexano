@@ -74,7 +74,10 @@ def test_koppeln_einmalig_und_geraete_token():
     assert fremd.get("/api/handy/hallo", headers=h).status_code == 401
 
 
-def test_code_laeuft_ab_und_falsche_codes_werden_gebremst():
+def test_code_laeuft_ab_und_falsche_codes_werden_gebremst(monkeypatch):
+    from flexano.routen import handy as routen
+    assert routen.BREMSE == server.BREMSE == 1  # nach jedem falschen Code eine Sekunde – im Test ohne Warten
+    monkeypatch.setattr(routen, "BREMSE", 0)
     pair = client().post("/api/handy/koppeln").json()
     code = code_of(pair)
     fremd = client(HANDY, "192.168.1.50:8765")

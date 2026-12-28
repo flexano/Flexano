@@ -176,27 +176,14 @@ class Agent:
             self.eltern._gewartet(sekunden)
 
     async def approve(self, tool: str, reason: str, args: dict | None = None) -> bool:
-        aid = uuid.uuid4().hex[:8]
-        fut = asyncio.get_running_loop().create_future()
-        immer = merkbar(tool, args or {})
-        APPROVALS[aid] = {"id": aid, "tool": tool, "reason": reason, "args": args or {}, "future": fut, "source": self.source, "ts": time.time(),
-                          "session": self.session_id, "run": self.run_id, "always": immer}
-        from . import channels, telegram
-        start, ok = time.time(), None
+        start = time.time()
         try:
-            await self.emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer})
-            if self.source == "telegram" or settings.get("telegram.enabled"):
-                nebenbei(telegram.ask_approval(aid, tool, reason, immer, self.source))
-            ok = await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
-            return ok
-        except asyncio.TimeoutError:
-            await self.emit({"type": "status", "text": _t("Keine Antwort auf die Rückfrage – sicherheitshalber abgelehnt.")})
-            return False
+            ok = await erlaubnis(tool, reason, args or {}, self.emit, self.source, self.session_id, self.run_id, merkbar(tool, args or {}))
         finally:
-            APPROVALS.pop(aid, None)
             self._gewartet(time.time() - start)
-            nebenbei(_rundruf({"type": "approval_done", "id": aid}))  # auch auf den anderen Geräten verschwinden lassen
-            nebenbei(channels.erledigt(aid, ok))
+        if ok is None:
+            await self.emit({"type": "status", "text": _t("Keine Antwort auf die Rückfrage – sicherheitshalber abgelehnt.")})
+        return bool(ok)
 
     async def ask(self, question: str, options: list | None = None, multi: bool = False, secret: dict | None = None) -> str | None:
         """Stellt dem Nutzer eine Frage und wartet auf die Antwort (None = keine Antwort)."""
@@ -825,6 +812,28 @@ def _programme(command: str) -> list[str]:
         if first and first not in out and first not in schutz.NEVER_REMEMBER:
             out.append(first)
     return out
+
+
+async def erlaubnis(tool: str, reason: str, args: dict, emit, source: str, session: str = "", run: str = "", immer: str = "") -> bool | None:
+    """Fragt den Nutzer um Erlaubnis – als Karte im Dashboard und (wenn eingerichtet) in Telegram. None = keine Antwort."""
+    from . import channels, telegram
+    aid = uuid.uuid4().hex[:8]
+    fut = asyncio.get_running_loop().create_future()
+    APPROVALS[aid] = {"id": aid, "tool": tool, "reason": reason, "args": args, "future": fut, "source": source, "ts": time.time(),
+                      "session": session, "run": run, "always": immer}
+    ok = None
+    try:
+        await emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer})
+        if source == "telegram" or settings.get("telegram.enabled"):
+            nebenbei(telegram.ask_approval(aid, tool, reason, immer, source))
+        ok = await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
+        return ok
+    except asyncio.TimeoutError:
+        return None
+    finally:
+        APPROVALS.pop(aid, None)
+        nebenbei(_rundruf({"type": "approval_done", "id": aid}))  # auch auf den anderen Geräten verschwinden lassen
+        nebenbei(channels.erledigt(aid, ok))
 
 
 def merkbar(tool: str, args: dict) -> str:

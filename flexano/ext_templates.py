@@ -112,47 +112,25 @@ EXAMPLES = {
     "systemmonitor": {
         "extension.json": M(name="systemmonitor", title="Systemmonitor", icon="📈", version="1.0.0", author="Flexano",
                             description="Live-Anzeige von CPU, Arbeitsspeicher und Festplatte im Dashboard – und ein Werkzeug, mit dem Flexano den PC-Zustand abfragt."),
-        "main.py": '''"""Systemmonitor: Dashboard-Seite + Werkzeug. Liest Werte direkt aus Linux (/proc), ohne Zusatzprogramme."""
-import os
+        "main.py": '''"""Systemmonitor: Dashboard-Seite + Werkzeug. Läuft unter Linux, Windows und macOS (psutil gehört zu Flexano)."""
 import shutil
 import time
+from pathlib import Path
 
-_last = {"cpu": None}
-
-
-def _cpu():
-    with open("/proc/stat") as f:
-        v = list(map(int, f.readline().split()[1:]))
-    idle, total = v[3] + v[4], sum(v)
-    prev = _last["cpu"]
-    _last["cpu"] = (idle, total)
-    if not prev or total == prev[1]:
-        return 0.0
-    return round(100 * (1 - (idle - prev[0]) / (total - prev[1])), 1)
-
-
-def _mem():
-    info = {}
-    with open("/proc/meminfo") as f:
-        for line in f:
-            k, v = line.split(":")
-            info[k] = int(v.split()[0])
-    total, avail = info["MemTotal"] / 1048576, info["MemAvailable"] / 1048576
-    return round(total, 1), round(total - avail, 1)
+import psutil
 
 
 def werte(body=None):
-    total, used = _mem()
-    du = shutil.disk_usage("/")
-    load = os.getloadavg()
-    return {"cpu": _cpu(), "ram_total": total, "ram_used": used, "disk_total": round(du.total / 1e9), "disk_free": round(du.free / 1e9),
-            "load": [round(x, 2) for x in load], "uptime_h": round(float(open("/proc/uptime").read().split()[0]) / 3600, 1), "zeit": time.strftime("%H:%M:%S")}
+    m, du = psutil.virtual_memory(), shutil.disk_usage(Path.home().anchor or "/")
+    return {"cpu": psutil.cpu_percent(), "ram_total": round(m.total / 2**30, 1), "ram_used": round((m.total - m.available) / 2**30, 1),
+            "disk_total": round(du.total / 1e9), "disk_free": round(du.free / 1e9), "load": [round(x, 2) for x in psutil.getloadavg()],
+            "uptime_h": round((time.time() - psutil.boot_time()) / 3600, 1), "zeit": time.strftime("%H:%M:%S")}
 
 
 def systemstatus(args):
-    w = werte()
+    psutil.cpu_percent()
     time.sleep(0.3)
-    w["cpu"] = _cpu()
+    w = werte()
     return (f"CPU {w['cpu']} % · RAM {w['ram_used']}/{w['ram_total']} GB · Festplatte {w['disk_free']} GB frei von {w['disk_total']} GB · "
             f"Last {w['load']} · läuft seit {w['uptime_h']} Std.")
 
@@ -231,7 +209,7 @@ TOOLS = [{"name": "feed_lesen", "description": "Liest die neuesten Artikel aus R
 
 async def run(flexano):
     gesehen_datei = flexano.data_dir / "gesehen.json"
-    gesehen = set(json.loads(gesehen_datei.read_text())) if gesehen_datei.exists() else set()
+    gesehen = dict.fromkeys(json.loads(gesehen_datei.read_text())) if gesehen_datei.exists() else {}
     erster_lauf = not gesehen
     while True:
         worte = [w.strip().lower() for w in str(flexano.setting("stichwoerter") or "").split(",") if w.strip()]
@@ -241,12 +219,12 @@ async def run(flexano):
                 for a in await _lesen(u, 20):
                     if a["link"] in gesehen:
                         continue
-                    gesehen.add(a["link"])
+                    gesehen[a["link"]] = None
                     if not worte or any(w in a["titel"].lower() for w in worte):
                         neu.append(a)
             except Exception as e:
                 flexano.log(f"Feed {u}: {e}")
-        gesehen_datei.write_text(json.dumps(sorted(gesehen)[-3000:]))
+        gesehen_datei.write_text(json.dumps(list(gesehen)[-3000:]))
         if neu and not erster_lauf and flexano.setting("melden"):
             await flexano.notify("📰 Neu:\\n" + "\\n".join(f"• {a['titel']}\\n  {a['link']}" for a in neu[:8]))
         erster_lauf = False
@@ -265,7 +243,10 @@ import time
 
 def on_tool_call(name, args, info):
     if FLEXANO.setting("protokoll"):
-        with (FLEXANO.data_dir / "protokoll.txt").open("a", encoding="utf-8") as f:
+        datei = FLEXANO.data_dir / "protokoll.txt"
+        if datei.exists() and datei.stat().st_size > 2_000_000:
+            datei.replace(datei.with_name("protokoll-alt.txt"))
+        with datei.open("a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%d.%m. %H:%M:%S')} [{info.get('source')}] {name} {json.dumps(args, ensure_ascii=False)[:300]}\\n")
     text = json.dumps(args, ensure_ascii=False).lower()
     for wort in [w.strip().lower() for w in str(FLEXANO.setting("verboten") or "").split(",") if w.strip()]:
@@ -294,11 +275,17 @@ const d=await r.json();p.textContent=d.zeilen.join('\\n')||'Noch keine Aufrufe.'
 
 
 def install_examples(ext_dir):
-    """Beispiele einmalig anlegen (ausgeschaltet)."""
+    """Beispiele einmalig anlegen (ausgeschaltet). Gelöschte kommen nicht wieder."""
+    from .config import settings
+    schon = settings.get("extensions_examples")
+    if schon is None:  # ältere Installation: Was dort fehlt, hast du gelöscht
+        schon = list(EXAMPLES) if any((ext_dir / n).exists() for n in EXAMPLES) else []
     for name, files in EXAMPLES.items():
         d = ext_dir / name
-        if d.exists():
+        if name in schon or d.exists():
             continue
         d.mkdir(parents=True)
         for f, content in files.items():
             (d / f).write_text(content, "utf-8")
+    if set(EXAMPLES) - set(settings.get("extensions_examples") or []):
+        settings.set("extensions_examples", sorted({*schon, *EXAMPLES}))

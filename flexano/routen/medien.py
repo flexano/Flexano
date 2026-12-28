@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..fehler import nebenbei
 from .. import local as local_mod
 from .. import media as media_mod
-from .. import modell3d
+from .. import modell3d, papierkorb
 from ..server import (  # noqa: E402
     FileResponse,
     HTTPException,
@@ -56,9 +56,7 @@ async def media_delete(path: str):
     root = (Path(settings.get("tools.workdir")) ).resolve()
     if root not in p.parents or not p.is_file():
         raise HTTPException(400, _t("Nur Dateien aus dem Arbeitsordner"))
-    p.unlink()
-    return {"ok": True}
-
+    return {"ok": True, "papierkorb": await asyncio.to_thread(papierkorb.weg, p, "datei")}
 
 
 # ------------------------------------------------------------------ Lokale Modelle

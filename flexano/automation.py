@@ -286,10 +286,18 @@ async def _faehigkeiten(broadcast) -> None:
         await faehigkeiten.periodic(broadcast)
 
 
+async def _papierkorb(broadcast) -> None:
+    """Einmal am Tag: Was seit 30 Tagen im Papierkorb liegt, geht endgültig weg."""
+    if time.time() - _zahl("_papierkorb_ts", 0) > 86400:
+        settings.set("_papierkorb_ts", time.time())
+        from . import papierkorb
+        await asyncio.to_thread(papierkorb.aufraeumen)
+
+
 PUNKTE = {"Auslöser": lambda broadcast: ausloeser.pruefen(broadcast),  # erst beim Aufruf nachsehen: ausloeser.py und dieses Modul laden sich gegenseitig
           "Nachholen": automatisch.nachholen, "Volle Kontrolle": full_access_expiry, "Kalender-Erinnerung": _kalender, "Doktor": _doktor, "Mithilfe": _mithilfe,
           "Arbeitsplan": _arbeitsplan, "GitHub": _github, "Post": _post, "Briefing": _briefing, "Notion": _notion, "Schlafen": _schlafen, "Updates": _updates,
-          "Fähigkeiten-Check": _faehigkeiten}
+          "Fähigkeiten-Check": _faehigkeiten, "Papierkorb": _papierkorb}
 _LAEUFT: dict[str, asyncio.Task] = {}
 
 

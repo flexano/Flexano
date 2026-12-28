@@ -42,7 +42,7 @@ function drawMediaGallery() {
     <div class="gi"><span title="${esc(x.name)}">${esc(x.name.replace(/^\d{8}-\d{6}_/, ""))}</span><a class="btn sm ghost" href="${f}" download>${ic("download", "ic sm")}</a><button class="btn sm ghost" onclick="galDel(${js(x.path)})">${ic("trash-2", "ic sm")}</button></div></div>`; }).join("")
     || `<p class="muted">${t("Noch nichts erstellt. Probier oben z. B. „Ein Leuchtturm im Sonnenuntergang“.")}</p>`;
 }
-async function galDel(p) { if (!await fxConfirm(t("Datei löschen?"), { danger: true, ok: t("Ja") })) return; await api("DELETE", "/api/media?path=" + encodeURIComponent(p)); loadMediaGallery(); }
+const galDel = (p) => wegDamit(t("Datei löschen?"), "/api/media?path=" + encodeURIComponent(p), loadMediaGallery);
 
 // ================================================================ LOKALE KI
 let LOCAL = null;
@@ -378,7 +378,7 @@ async function teamNew(parent) {
   const name = await fxPrompt(t("Name des neuen Agenten (z. B. „social-media“):")); if (!name) return;
   try { await api("POST", "/api/team/save", { agent: { name, parent, icon: "🤖", role: "", description: "", prompt: "", tools: [] } }); TSEL = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"); await loadTeam(); refreshAgentSelect(); toast(t("Angelegt – jetzt rechts Rolle und Anweisung eintragen")); } catch (e) {}
 }
-async function teamDel(n) { if (!await fxConfirm(t("„{name}“ löschen? Seine Untergebenen rücken eine Ebene nach oben.", { name: n }), { danger: true, ok: t("Ja") })) return; await api("DELETE", "/api/team/" + n); TSEL = null; $("teamEdit").classList.add("hide"); loadTeam(); refreshAgentSelect(); }
+const teamDel = (n) => wegDamit(t("„{name}“ löschen? Seine Untergebenen rücken eine Ebene nach oben.", { name: n }), "/api/team/" + n, async () => { TSEL = null; $("teamEdit").classList.add("hide"); await loadTeam(); refreshAgentSelect(); });
 async function refreshAgentSelect() {
   const ag = await api("GET", "/api/agents");
   $("chatAgent").innerHTML = `<option value="">${t("Allgemeiner Agent")}</option>` + ag.map((a) => `<option value="${esc(a.name)}">${esc(a.icon || "🤖")} ${esc(a.name)}</option>`).join("");
@@ -471,6 +471,6 @@ async function editSkill(name) {
   box.scrollIntoView({ behavior: "smooth" });
 }
 async function saveSkill() { const txt = $("sText").value; const name = $("sName").value || (txt.match(/name:\s*(\S+)/) || [])[1] || "skill"; await api("POST", "/api/skills", { name, text: txt }); toast(t("Skill gespeichert")); $("skillEdit").style.display = "none"; loadSkills(); }
-async function delSkill(n) { if (await fxConfirm(t("Skill löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/skills/" + encodeURIComponent(n)); loadSkills(); } }
+const delSkill = (n) => wegDamit(t("Skill löschen?"), "/api/skills/" + encodeURIComponent(n), loadSkills);
 async function toggleSkill(n, on) { await api("POST", `/api/skills/${encodeURIComponent(n)}/toggle`, { enabled: on }); }
 async function importSkills() { const r = await api("POST", "/api/skills/import", { path: $("importPath").value }); toast(t("{n} Skills importiert (erst mal aus – einzeln einschalten)", { n: r.count }), 7000); loadSkills(); }

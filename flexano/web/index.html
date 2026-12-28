@@ -807,7 +807,7 @@ select.fx-hidden,input.fx-hidden{display:none!important}
 .fxsel:hover{border-color:var(--acc-line,var(--accent))}
 .fxsel:focus-visible,.fxsel.open{outline:none;border-color:var(--accent);box-shadow:0 0 0 4px var(--acc-soft,rgba(79,110,247,.15))}
 .fxsel:disabled{opacity:.55;cursor:not-allowed}
-.fxsel .fxlbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fxsel .fxlbl{line-height:1.45;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .fxsel .fxchev{flex:none;opacity:.6;transition:transform .15s}
 .fxsel.open .fxchev{transform:rotate(180deg)}
 .fxpop{position:fixed;z-index:9999;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:6px;
@@ -935,6 +935,9 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 .toast div{pointer-events:auto;cursor:pointer;font-size:12px!important;line-height:1.3;padding:6px 10px!important;border-radius:10px!important;max-width:100%;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:calc(2.6em + 12px);opacity:.94;box-shadow:0 6px 16px -8px rgba(0,0,0,.45)!important}
 .toast div .ic{width:13px;height:13px}
+.toast div .btn{margin-left:10px;padding:3px 9px;font-size:12px;vertical-align:middle}
+.zeile{padding:9px 6px;border-bottom:1px solid var(--line);gap:10px}.zeile:last-child{border-bottom:0}
+.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .quickask input:focus,.quickask input:focus-visible{box-shadow:none!important;outline:none!important}
 .handydev{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 </style>
@@ -1663,7 +1666,12 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 <!-- RÜCKGÄNGIG -->
 <section class="page" id="p-undo">
   <h1>Rückgängig</h1>
-  <p class="sub">Vor jeder Dateiänderung durch Flexano wird automatisch eine Sicherung gemacht. Hier kannst du jeden Stand wiederherstellen.</p>
+  <p class="sub">Gelöschtes zurückholen und Dateien auf einen früheren Stand bringen.</p>
+  <h2>🗑 Papierkorb</h2>
+  <p class="small muted">Gelöschte Erweiterungen, Skills, Werkzeuge, Agenten und Dateien aus der Galerie bleiben hier noch 30 Tage.</p>
+  <div class="card" style="padding:4px 12px" id="pkListe"></div>
+  <h2>↩ Frühere Stände von Dateien</h2>
+  <p class="small muted">Bevor Flexano eine Datei ändert, sichert es sie automatisch.</p>
   <div class="card" style="padding:4px 8px"><table class="t" id="cpTable"></table></div>
 </section>
 

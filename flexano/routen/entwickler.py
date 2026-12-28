@@ -97,16 +97,21 @@ async def ext_save(name: str, body: dict):
             raise HTTPException(400, err)
     if "extension.json" in files:
         try:
-            json.loads(files["extension.json"])
-        except Exception as e:
+            if not isinstance(json.loads(files["extension.json"]), dict):
+                raise ValueError(_t("muss mit { beginnen"))
+        except ValueError as e:
             raise HTTPException(400, f"extension.json: {e}")
-    n = extensions.save_files(name, files)
+    n = extensions.slug(name)
+    if any(files.get(f) is not None and files[f] != alt for f, alt in featurebau._current(n).items()):
+        featurebau.backup(n)  # auch deine eigenen Änderungen lassen sich mit „Vorige Version“ zurücknehmen
+    n = extensions.save_files(n, files)
     info = await extensions.load(n) if extensions.enabled(n) else {}
     return {"name": n, "error": info.get("error", ""), "trace": info.get("trace", "")}
 
 
 @app.post("/api/extensions/{name}/enable")
 async def ext_enable(name: str, body: dict):
+    name = extensions.slug(name)
     try:
         await extensions.set_enabled(name, bool(body.get("on")))
     except ValueError as e:
@@ -117,19 +122,21 @@ async def ext_enable(name: str, body: dict):
 
 @app.post("/api/extensions/{name}/zurueck")
 async def ext_rollback(name: str):
-    return {"text": _t(await featurebau.rollback(extensions.slug(name)))}
+    return {"text": await featurebau.rollback(extensions.slug(name))}
 
 
 @app.post("/api/extensions/{name}/reload")
 async def ext_reload(name: str):
+    name = extensions.slug(name)
+    if not extensions.enabled(name):
+        raise HTTPException(400, _t("Die Erweiterung ist ausgeschaltet."))
     i = await extensions.load(name)
     return {"error": i.get("error", ""), "trace": i.get("trace", ""), "provides": i.get("provides", [])}
 
 
 @app.delete("/api/extensions/{name}")
 async def ext_delete(name: str):
-    await extensions.delete(name)
-    return {"ok": True}
+    return {"ok": True, "papierkorb": await extensions.delete(name)}
 
 
 @app.post("/api/extensions/{name}/settings")
@@ -151,10 +158,9 @@ async def ext_export(name: str):
 
 @app.post("/api/extensions/import")
 async def ext_import(file: UploadFile = File(...)):
-    try:
-        return {"name": extensions.import_zip(await file.read())}
-    except Exception as e:
-        raise HTTPException(400, str(e))
+    if (file.size or 0) > 20_000_000:
+        raise HTTPException(400, _t("Die Datei ist zu groß."))
+    return {"name": extensions.import_zip(await file.read())}
 
 
 @app.api_route("/api/ext/{name}/{route}", methods=["GET", "POST"])
@@ -169,7 +175,7 @@ async def ext_route(name: str, route: str, request: Request):
         body = dict(request.query_params)
     try:
         return JSONResponse(await extensions.route(name, route, body))
-    except KeyError as e:
+    except extensions.NichtGefunden as e:
         raise HTTPException(404, str(e))
     except Exception as e:
         raise HTTPException(500, f"{type(e).__name__}: {e}")
@@ -436,8 +442,7 @@ async def team_move(body: dict):
 
 @app.delete("/api/team/{name}")
 async def team_delete(name: str):
-    store.agent_delete(name)
-    return {"ok": True}
+    return {"ok": True, "papierkorb": store.agent_delete(name)}
 
 
 @app.post("/api/team/design")

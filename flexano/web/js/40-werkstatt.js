@@ -101,7 +101,7 @@ async function extToggle(n, on) {
   toast(r.error ? `⚠️ ${r.error}` : on ? "🧩 " + t("Eingeschaltet") : t("Ausgeschaltet"), r.error ? 9000 : 3000);
   loadExtList(); buildExtNav();
 }
-async function delExt(n) { if (await fxConfirm(t("Erweiterung „{name}“ löschen?", { name: n }), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/extensions/" + n); loadExtList(); buildExtNav(); } }
+const delExt = (n) => wegDamit(t("Erweiterung „{name}“ löschen?", { name: n }), "/api/extensions/" + n, async () => { await loadExtList(); buildExtNav(); });
 function extSettings(n) {
   const x = EXTS.find((e) => e.name === n); const box = $("es_" + n);
   if (!box.classList.contains("hide")) { box.classList.add("hide"); return; }
@@ -136,7 +136,7 @@ async function loadToolList() {
       <button class="btn sm bad" onclick="delPlugin(${js(p.file)})">${t("Löschen")}</button></div></div>`).join("") || `<div class="card muted small">${t("Noch keine.")}</div>`;
 }
 async function approvePlugin(f, ok) { await api("POST", "/api/plugins/approve", { file: f, ok }); toast(ok ? t("Freigegeben") : t("Abgelehnt")); loadToolList(); updateNav(); }
-async function delPlugin(f) { if (await fxConfirm(t("Werkzeug löschen?"), { danger: true, ok: t("Ja") })) { await api("DELETE", "/api/plugins/" + encodeURIComponent(f)); loadToolList(); } }
+const delPlugin = (f) => wegDamit(t("Werkzeug löschen?"), "/api/plugins/" + encodeURIComponent(f), loadToolList);
 
 // ---- Editor
 const TOOL_TPL = `"""Mein Werkzeug"""
@@ -437,10 +437,18 @@ async function explainDoctor(btn) {
 
 // ================================================================ RÜCKGÄNGIG
 async function loadUndo() {
-  const cps = await api("GET", "/api/checkpoints");
+  const [pk, cps] = await Promise.all([api("GET", "/api/papierkorb"), api("GET", "/api/checkpoints")]);
+  $("pkListe").innerHTML = pk.items.map((e) => `<div class="row between fest zeile">
+    <div style="min-width:0;flex:1"><div class="ell"><b>${esc(e.titel)}</b></div>
+      <div class="small muted" title="${esc(e.pfad)}">${esc(e.was)} · ${t("gelöscht {wann} · noch {n} Tage hier", { wann: fmtTime(e.ts), n: Math.max(1, Math.ceil((e.bis - Date.now() / 1000) / 86400)) })}</div></div>
+    <div class="row fest" style="gap:4px"><button class="btn sm" onclick="pkZurueck(${js(e.id)})">↩ ${t("Zurückholen")}</button>
+      <button class="btn sm bad" title="${t("Endgültig löschen")}" onclick="pkWeg(${js(e.id)},${js(e.titel)})">✕</button></div></div>`).join("")
+    || `<div class="muted small" style="padding:10px 6px">${t("Der Papierkorb ist leer.")}</div>`;
   $("cpTable").innerHTML = `<tr><th>${t("Wann")}</th><th>${t("Datei")}</th><th>${t("Anlass")}</th><th></th></tr>` + cps.map((c) => `<tr><td class="small">${fmtTime(c.ts)}</td><td class="mono">${esc(c.path)}</td><td class="small muted">${esc(c.reason || "")}${c.existed ? "" : " " + t("(war neu)")}</td>
     <td><button class="btn sm" onclick="restoreCp('${c.id}')">↩ ${t("Diesen Stand wiederherstellen")}</button></td></tr>`).join("") + (cps.length ? "" : `<tr><td colspan="4" class="muted">${t("Noch keine Sicherungen.")}</td></tr>`);
 }
+async function pkZurueck(id) { const r = await api("POST", `/api/papierkorb/${id}/zurueck`); toast(t("„{name}“ ist wieder da", { name: r.name })); loadUndo(); }
+async function pkWeg(id, titel) { if (!await fxConfirm(t("„{name}“ endgültig löschen? Das lässt sich nicht rückgängig machen.", { name: titel }), { danger: true, ok: t("Endgültig löschen") })) return; await api("DELETE", "/api/papierkorb/" + id); loadUndo(); }
 async function restoreCp(id) { if (!await fxConfirm(t("Datei auf diesen Stand zurücksetzen? (Der aktuelle Stand wird vorher gesichert.)"))) return; const r = await api("POST", `/api/checkpoints/${id}/restore`); toast(r.msg, 7000); loadUndo(); }
 
 // ================================================================ KOSTEN & LOGS

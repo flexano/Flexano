@@ -506,16 +506,19 @@ def skill_save_raw(name: str, text: str) -> str:
     return "Gespeichert."
 
 
-def skill_delete(name: str) -> str:
+def skill_weg(name: str) -> str | None:
+    """Skill in den Papierkorb legen. Gibt die Nummer zum Zurückholen zurück (None = diesen Skill gibt es nicht)."""
+    from . import papierkorb
     s = skill_get(name)
     if not s:
-        return "Skill nicht gefunden."
+        return None
     d = Path(s["path"]).parent
-    if d.resolve() == SKILLS_DIR.resolve() or any(p != Path(s["path"]) for p in d.rglob("SKILL.md")):
-        Path(s["path"]).unlink()  # liegt direkt im Skill-Ordner oder über anderen Skills → nur diese eine Datei
-    else:
-        shutil.rmtree(d)
-    return "Skill gelöscht."
+    allein = d.resolve() != SKILLS_DIR.resolve() and not any(p != Path(s["path"]) for p in d.rglob("SKILL.md"))
+    return papierkorb.weg(d if allein else s["path"], "skill", s["name"])  # liegt er direkt im Skill-Ordner oder über anderen Skills → nur diese eine Datei
+
+
+def skill_delete(name: str) -> str:
+    return "Skill nicht gefunden." if skill_weg(name) is None else "Skill gelöscht (liegt noch 30 Tage im Papierkorb, Seite „Rückgängig“)."
 
 
 def skill_toggle(name: str, enabled: bool):
@@ -673,15 +676,16 @@ def agent_children(name: str) -> list[dict]:
     return [a for a in agents_all() if (a.get("parent") or "") == (name or "")]
 
 
-def agent_delete(name: str):
-    """Löscht einen Agenten; seine Untergebenen rücken eine Ebene nach oben."""
+def agent_delete(name: str) -> str:
+    """Legt einen Agenten in den Papierkorb (gibt die Nummer zum Zurückholen zurück); seine Untergebenen rücken eine Ebene nach oben."""
+    from . import papierkorb
     a = agent_get(name)
     if not a:
-        return
+        return ""
     for c in agent_children(a["name"]):
         c["parent"] = a.get("parent", "")
         ablage.write_json(AGENTS_DIR / f"{c['name']}.json", c, indent=2)
-    (AGENTS_DIR / f"{a['name']}.json").unlink(missing_ok=True)
+    return papierkorb.weg(AGENTS_DIR / f"{a['name']}.json", "agent", f"{a.get('icon') or ''} {a['name']}".strip())
 
 
 # ------------------------------------------------------------------ Zeitplan-Aufgaben

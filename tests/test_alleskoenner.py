@@ -114,7 +114,7 @@ def test_vorhandene_pakete_fehlen_nicht():
 def ki(monkeypatch):
     calls = []
 
-    async def generate(kind, description, current=None, error=""):
+    async def generate(kind, description, current=None, error="", hinweise=""):
         calls.append(error)
         man = {"name": "excelsumme"}
         if len(calls) == 1:
@@ -147,8 +147,8 @@ def test_pakete_nur_mit_erlaubnis(ki, monkeypatch):
 def test_werkstatt_kennt_alle_werkzeuge(ki, monkeypatch):
     seen = {}
 
-    async def generate(kind, description, current=None, error=""):
-        seen["d"] = description
+    async def generate(kind, description, current=None, error="", hinweise=""):
+        seen["d"] = hinweise
         return {"files": {"main.py": "TOOLS = []\n", "extension.json": json.dumps({"name": "x1"})}}
     monkeypatch.setattr(devkit, "generate", generate)
     run(featurebau.build("Öffne Notepad"))

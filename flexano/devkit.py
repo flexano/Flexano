@@ -1,7 +1,6 @@
 """Werkstatt: Werkzeuge, Erweiterungen und Skills mit den eigenen KI-Modellen bauen, ändern, reparieren –
 oder außerhalb (VS Code …) entwickeln: geänderte Dateien werden automatisch neu geladen."""
 from __future__ import annotations
-from .fehler import swallowed
 
 import asyncio
 import json
@@ -11,9 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import osapi
+from . import ablage, extensions, features, osapi, store
 from .config import settings
-from . import extensions, features, store
+from .fehler import Eingabefehler, swallowed
+from .i18n import t as _t
 
 TOOL_FORMAT = '''"""Kurze Beschreibung"""
 NAME = "werkzeugname"
@@ -55,12 +55,10 @@ Regeln für main.py:
 
 
 def _models():
-    from .agent import roles
+    """Fürs Programmieren das beste verfügbare Modell: Premium (wenn erlaubt) > Code-Modell > Hauptmodell."""
+    from .agent import _usable, roles
     R = roles(int(settings.get("regler.level", 0)))
-    # Fürs Programmieren das beste verfügbare Modell: Premium (wenn erlaubt) > Code-Modell > Hauptmodell
-    route = [m for m in (settings.get("models.routes.code") or [])]
-    from .agent import _usable
-    return (R["planner"] if R["level"] >= 2 else []) + _usable(route) + R["worker"]
+    return (R["planner"] if R["level"] >= 2 else []) + _usable(settings.get("models.routes.code") or []) + R["worker"]
 
 
 def _code_block(text: str, lang: str = "") -> str:
@@ -76,12 +74,17 @@ async def _ask(system: str, user: str) -> str:
     return rep.text
 
 
-async def generate(kind: str, description: str, current: dict | None = None, error: str = "") -> dict:
-    """kind: tool | extension | skill. current = bisheriger Stand (zum Ändern/Reparieren), error = Fehlermeldung."""
-    task = description.strip()
-    ctx = ""
+_WILL_SEITE = re.compile(r"dashboard|oberfläche|benutzeroberfl|\b(?:eigene|neue|kleine|extra)\w*\s+(?:\w+\s+)?(?:seite|ansicht|anzeige|übersicht)|"
+                         r"\bseite\s+(?:im|in|mit|für|zum)\b|\b(?:menü|menüpunkt|own page|page in|user interface)\b", re.I)
+
+
+async def generate(kind: str, description: str, current: dict | None = None, error: str = "", hinweise: str = "") -> dict:
+    """kind: tool | extension | skill. current = bisheriger Stand (zum Ändern/Reparieren), error = Fehlermeldung,
+    hinweise = was die KI dazu wissen muss (z. B. die Liste der Werkzeuge) – gehört nicht zum Wunsch."""
+    task = str(description or "").strip()
+    ctx = f"\n\n{hinweise}" if hinweise else ""
     if current:
-        ctx = "\n\nBISHERIGER STAND:\n" + "\n\n".join(f"### {k}\n```\n{v}\n```" for k, v in current.items() if v)
+        ctx += "\n\nBISHERIGER STAND:\n" + "\n\n".join(f"### {k}\n```\n{v}\n```" for k, v in current.items() if v)
     if error:
         ctx += f"\n\nFEHLERMELDUNG BEIM TESTEN:\n{error[:3000]}\nBehebe den Fehler."
     if kind == "tool":
@@ -127,8 +130,7 @@ async def generate(kind: str, description: str, current: dict | None = None, err
         except Exception as e:
             err = err or f"extension.json ist kein gültiges JSON: {e}"
         if not err:
-            wants_page = re.search(r"seite|dashboard|oberfläche|anzeige|page|html|ansicht", task, re.I)
-            if wants_page and not files.get("page.html"):
+            if not files.get("page.html") and not (current or {}).get("page.html") and _WILL_SEITE.search(task):
                 files["page.html"] = await _page_for(task, files)
             return {"files": files}
         ctx += f"\n\nDein letzter Versuch war fehlerhaft: {err}. Bitte vollständig und korrekt neu."
@@ -159,13 +161,13 @@ def save_tool_file(code: str) -> dict:
         return {"ok": False, "error": err}
     m = re.search(r'^NAME\s*=\s*["\']([^"\']+)["\']', code, re.M)
     if not m or "def run" not in code:
-        return {"ok": False, "error": "Es fehlen NAME = \"...\" oder def run(args)."}
+        return {"ok": False, "error": _t("Es fehlen NAME = \"...\" oder def run(args).")}
     name = re.sub(r"[^a-z0-9_]", "_", m.group(1).lower()).strip("_")[:40]
     p = features.PDIR / f"{name}.py"
     if p.exists():
         features.checkpoint(p, "Werkstatt")
     (features.PDIR / f"{name}.py.pending").unlink(missing_ok=True)
-    p.write_text(code, "utf-8")
+    ablage.write_text(p, code)
     meta = features._plugin_meta(p)
     if meta.get("error"):
         return {"ok": False, "error": meta["error"]}
@@ -230,22 +232,22 @@ def open_folder(path: Path, editor: str | None = None) -> str:
         if not any("{pfad}" in c for c in shlex.split(settings.get("devkit.editor_cmd"))):
             cmd.append(str(path))
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **osapi.detach())
-        return f"Geöffnet mit eigenem Befehl: {path}"
+        return _t("Geöffnet mit eigenem Befehl: {pfad}", pfad=path)
     eds = detect_editors()
     ed = next((e for e in eds if e["id"] == choice), None) or (eds[0] if eds else None)
     if not ed:
-        return f"Kein Editor gefunden – Ordner: {path}"
+        return _t("Kein Editor gefunden – Ordner: {pfad}", pfad=path)
     cmd = ed["cmd"] + [str(path)]
     if ed["terminal"] and sys.platform in ("win32", "darwin"):
         osapi.open_terminal(cmd, cwd=str(path))
-        return f"Geöffnet mit {ed['label']}: {path}"
+        return _t("Geöffnet mit {editor}: {pfad}", editor=ed["label"], pfad=path)
     if ed["terminal"]:
         term = next((t for t in TERMINALS if shutil.which(t[0])), None)
         if not term:
-            return f"Kein Terminal gefunden – Ordner: {path}"
+            return _t("Kein Terminal gefunden – Ordner: {pfad}", pfad=path)
         cmd = term + cmd
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(path), **osapi.detach())
-    return f"Geöffnet mit {ed['label']}: {path}"
+    return _t("Geöffnet mit {editor}: {pfad}", editor=ed["label"], pfad=path)
 
 
 def link_folder(folder: str, name: str = "", template: str = "leer") -> str:
@@ -260,7 +262,7 @@ def link_folder(folder: str, name: str = "", template: str = "leer") -> str:
                 (src / f).write_text(content.replace("{{name}}", name), "utf-8")
     link = extensions.EXT_DIR / name
     if link.exists() or link.is_symlink():
-        raise ValueError(f"Eine Erweiterung „{name}“ gibt es schon")
+        raise Eingabefehler(_t("Eine Erweiterung „{name}“ gibt es schon", name=name))
     if sys.platform == "win32":  # Windows: Verzeichnis-Verknüpfung (Junction) braucht keine Admin-Rechte
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(src)], check=True, capture_output=True, **osapi.hidden())
     else:
@@ -284,6 +286,8 @@ class FlexanoAPI:
     async def notify(self, text: str, channel: str | None = None) -> str: """Nachricht an den Nutzer (Telegram, ntfy …)."""
     async def ask(self, text: str, regler: int | None = None) -> str: """Flexano eine Aufgabe geben und die Antwort bekommen."""
     async def chat_message(self, chat: str, user: str, name: str, text: str, reply) -> None: """Für eigene Chat-Kanäle."""
+    async def tool(self, name: str, args: dict | None = None) -> str: """Ein Flexano-Werkzeug benutzen (gleiche Rechte und Rückfragen wie im Chat)."""
+    def tools(self) -> list[str]: """Namen aller Werkzeuge für tool()."""
 
 
 FLEXANO = FlexanoAPI()
@@ -314,6 +318,8 @@ class FakeFlexano:
     async def notify(self, t, channel=None): print("[Benachrichtigung]", t); return "ok"
     async def ask(self, t, regler=None): return f"(Test: Flexano würde hier antworten auf: {t})"
     async def chat_message(self, chat, user, name, text, reply): await reply(f"(Test-Antwort auf: {text})")
+    async def tool(self, name, args=None): print(f"[Werkzeug {name}]", args or {}); return f"(Test: Ergebnis von {name})"
+    def tools(self): return []
 
 
 async def call(fn, arg, flexano):
@@ -343,17 +349,19 @@ asyncio.run(main())
 
 def write_helpers(d: Path):
     """Hilfsdateien für jeden Editor: Autovervollständigung + Testen ohne Flexano."""
-    for fname, content in (("flexano_stub.py", HELPER_STUB), ("lokal_testen.py", HELPER_TEST)):
-        p = d / fname
-        if not p.exists():
-            p.write_text(content, "utf-8")
+    stub, test = d / "flexano_stub.py", d / "lokal_testen.py"
+    if not stub.exists() or stub.read_text("utf-8", "replace") != HELPER_STUB:  # gehört Flexano: immer auf dem neuesten Stand
+        stub.write_text(HELPER_STUB, "utf-8")
+    if not test.exists():
+        test.write_text(HELPER_TEST, "utf-8")
 
 
 _MTIMES: dict[str, float] = {}
 
 
 def _stamp(d: Path) -> float:
-    return max((f.stat().st_mtime for f in d.iterdir() if f.is_file()), default=0)
+    """Letzte Änderung am Code. Was die Erweiterung selbst schreibt (Daten, Protokolle), zählt nicht – sonst lädt sie sich endlos neu."""
+    return max((f.stat().st_mtime for f in d.iterdir() if f.name in extensions.DATEIEN or (f.suffix == ".py" and f.name not in ("flexano_stub.py", "lokal_testen.py"))), default=0)
 
 
 async def watch(broadcast):
@@ -361,7 +369,7 @@ async def watch(broadcast):
     while True:
         try:
             for d in extensions.EXT_DIR.iterdir():
-                if not d.is_dir() or not extensions.enabled(d.name):
+                if not d.is_dir() or not extensions.enabled(d.name) or extensions.pending(d.name):
                     continue
                 st = _stamp(d)
                 old = _MTIMES.get(d.name)
