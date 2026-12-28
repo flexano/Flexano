@@ -25,6 +25,7 @@ import uuid
 
 from . import anweisung, i18n, providers, store, werkzeugwahl
 from .anweisung import build_system, jetzt as _jetzt, whole_job_tool  # noqa: F401
+from .channels import LABELS
 from .config import settings
 from .fehler import nebenbei, swallowed
 from .hintergrund import VOICE_FAST, VOICE_TOOLS, background_task, dauert_laenger, werkzeug as _im_hintergrund, zusage
@@ -170,13 +171,14 @@ class Agent:
         immer = merkbar(tool, args or {})
         APPROVALS[aid] = {"id": aid, "tool": tool, "reason": reason, "args": args or {}, "future": fut, "source": self.source, "ts": time.time(),
                           "session": self.session_id, "run": self.run_id, "always": immer}
-        start = time.time()
+        from . import channels, telegram
+        start, ok = time.time(), None
         try:
             await self.emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer})
             if self.source == "telegram" or settings.get("telegram.enabled"):
-                from . import telegram
-                nebenbei(telegram.ask_approval(aid, tool, reason))
-            return await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
+                nebenbei(telegram.ask_approval(aid, tool, reason, immer, self.source))
+            ok = await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
+            return ok
         except asyncio.TimeoutError:
             await self.emit({"type": "status", "text": _t("Keine Antwort auf die Rückfrage – sicherheitshalber abgelehnt.")})
             return False
@@ -184,6 +186,7 @@ class Agent:
             APPROVALS.pop(aid, None)
             self._gewartet(time.time() - start)
             nebenbei(_rundruf({"type": "approval_done", "id": aid}))  # auch auf den anderen Geräten verschwinden lassen
+            nebenbei(channels.erledigt(aid, ok))
 
     async def ask(self, question: str, options: list | None = None, multi: bool = False, secret: dict | None = None) -> str | None:
         """Stellt dem Nutzer eine Frage und wartet auf die Antwort (None = keine Antwort)."""
@@ -192,20 +195,23 @@ class Agent:
         opts = [str(o)[:80] for o in (options or [])][:8]
         QUESTIONS[qid] = {"id": qid, "question": question, "options": opts, "multi": multi, "future": fut,
                           "source": self.source, "ts": time.time(), "secret": secret, "run": self.run_id}
-        start = time.time()
+        from . import channels, telegram
+        start, antwort = time.time(), None
         try:
             await self.emit({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "secret": secret})
             await _rundruf({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "source": self.source, "secret": secret})
             if self.source == "telegram" or settings.get("telegram.enabled"):
-                from . import telegram
-                nebenbei(telegram.ask_question(qid, question + ("\n\n🔐 Schick mir den Wert als Antwort – ich lege ihn sofort in den Tresor und lösche deine Nachricht." if secret else ""), opts))
-            return await asyncio.wait_for(fut, float(settings.get("ask.timeout", 600) or 600))
+                nebenbei(telegram.ask_question(qid, question + ("\n\n🔐 Schick mir den Wert als Antwort – ich lege ihn sofort in den Tresor und lösche deine Nachricht." if secret else ""),
+                                               opts, multi, self.source))
+            antwort = await asyncio.wait_for(fut, float(settings.get("ask.timeout", 600) or 600))
+            return antwort
         except asyncio.TimeoutError:
             return None
         finally:
             QUESTIONS.pop(qid, None)
             self._gewartet(time.time() - start)
             nebenbei(_rundruf({"type": "question_done", "id": qid}))
+            nebenbei(channels.erledigt(qid, antwort))
 
     async def spawn(self, task: str, agent_name: str, parent: Ctx) -> str:
         """Einen Spezialisten aus dem Team beauftragen."""
@@ -309,6 +315,7 @@ class Agent:
         store.add_message(session_id, {"role": "assistant", "content": answer, "meta": meta})
         leftover = list(self.ctx.inbox) if self.ctx else []
         if self.ctx:
+            self.ctx.stats["fertig"] = True  # ab hier liest niemand mehr mit, siehe nachreichen()
             self.ctx.inbox.clear()
         await self.emit({"type": "final", "text": answer, "session": session_id, "pending": leftover, "model": meta["model"], "helpers": meta["helpers"]})
         if self.incognito:
@@ -408,6 +415,8 @@ class Agent:
             project = (store.session_get(session_id) or {}).get("project")
             if project:
                 out.append((1, store.project_context(project, session_id)))
+        if self.source in LABELS and not self.depth:
+            out.append((0, f"## Kanal\nDer Nutzer schreibt dir über {LABELS[self.source]}, meist am Handy: antworte eher kurz. Dateien und Bilder bekommt er mit `show` in den Chat."))
         if self.extra_context:
             out.append((0, "## Situation\n" + self.extra_context))
         if self.voice:
@@ -430,7 +439,7 @@ class Agent:
             return werkzeugwahl.Wahl([], [])
         frueher = [m["content"] for m in reversed(verlauf) if m["role"] == "user"][:2]
         skills = " ".join(s["body"][:3000] for s in store.skills_relevant(text, 2))
-        return werkzeugwahl.waehle(tools, text, frueher, benutzt, zusatz=skills)
+        return werkzeugwahl.waehle(tools, text, frueher, benutzt, zusatz=skills + (" show" if self.source in LABELS else ""))
 
     def _denktiefe(self, art: str) -> None:
         EFFORT.set(_GRUENDLICH.get(self.strength, {}).get(art, STRENGTH[self.strength]["effort"]))
@@ -829,6 +838,16 @@ def remember_allowed(tool: str, args: dict, session: str = ""):
         if key not in al:
             settings.set("tools.always_tools", [*al, key])
     store.log(f"Immer erlaubt: {immer_schluessel(tool, args)} {str(args.get('command') or '')[:80]}")
+
+
+def nachreichen(session_id: str, text: str) -> Ctx | None:
+    """Eine Nachricht in den laufenden Auftrag dieses Gesprächs geben. None: Es läuft keiner (mehr), der sie noch liest."""
+    for r in sorted(ACTIVE_RUNS.values(), key=lambda r: -r.get("started", 0)):  # immer der neueste Durchgang
+        ctx = r.get("ctx")
+        if session_id and r.get("session") == session_id and ctx is not None and ctx.depth == 0 and not ctx.stats.get("fertig") and not ctx.stats.get("cancel"):
+            ctx.inbox.append(text)
+            return ctx
+    return None
 
 
 def cancel(run_id: str | None = None, session_id: str | None = None, hard: bool = True):

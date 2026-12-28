@@ -138,7 +138,7 @@ async def show(a: dict, ctx=None) -> str:
         a["url"] = path
         path = ""
     item = register(path=path, url=a.get("url", ""), html=a.get("html", ""), title=a.get("title", ""), note=a.get("note", ""))
-    pub = {k: v for k, v in item.items() if k != "html"}
+    pub, geschickt = {k: v for k, v in item.items() if k != "html"}, False
     try:
         from .server import broadcast
         await broadcast({"type": "show", "item": pub})
@@ -149,12 +149,9 @@ async def show(a: dict, ctx=None) -> str:
             await ctx.emit({"type": "show", "item": pub, "depth": getattr(ctx, "depth", 0)})
         except Exception:
             swallowed()
-        if getattr(ctx, "source", "") == "telegram" and settings.get("show.to_telegram", True) and item.get("path") and item["kind"] != "folder":
-            try:
-                from . import telegram
-                await telegram.send_file(item["path"], item.get("title", ""))
-            except Exception:
-                swallowed()
+        if settings.get("show.to_telegram", True) and item.get("path") and item["kind"] != "folder":
+            from . import channels
+            geschickt = await channels.datei_schicken(item["path"], item.get("title", ""))
     what = {"model3d": "3D-Modell (drehbar)", "image": "Bild", "video": "Video", "audio": "Audio", "pdf": "PDF", "office": "Office-Dokument",
             "table": "Tabelle", "markdown": "Dokument", "text": "Text/Code", "html": "HTML-Seite", "url": "Webseite", "folder": "Ordner"}.get(item["kind"], "Datei")
-    return f"Wird jetzt im Dashboard unter „🖼️ Anzeige“ gezeigt: {what} – {item.get('title')}"
+    return f"Wird jetzt im Dashboard unter „🖼️ Anzeige“ gezeigt: {what} – {item.get('title')}" + (" (und in den Chat geschickt)" if geschickt else "")

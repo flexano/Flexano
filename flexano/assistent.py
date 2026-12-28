@@ -10,15 +10,20 @@ from __future__ import annotations
 from .fehler import nebenbei, swallowed
 
 import asyncio
+import imaplib
 import json
 import re
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from email.utils import parseaddr
 
-from . import store
+from . import ablage, store
 from .config import DATA, settings
+from .i18n import t as _t
 from .tools import S, TOOLS, tool
+from .zeit import TAGE
 
 FILE = DATA / "memory" / "assistent.json"
 DEFAULT = {"enabled": False, "mail_inbox": False, "telegram_forward": True, "learn_style": True, "auto_calendar": False,
@@ -58,27 +63,21 @@ def set_conf(changes: dict) -> dict:
 
 
 def _load() -> dict:
-    try:
-        d = json.loads(FILE.read_text("utf-8"))
-        if isinstance(d, dict):
-            d.setdefault("inbox", [])
-            d.setdefault("examples", [])
-            d.setdefault("style", "")
-            d.setdefault("seen", [])
-            return d
-    except Exception:
-        swallowed()
-    return {"inbox": [], "examples": [], "style": "", "style_updated": 0, "seen": []}
+    return {"inbox": [], "examples": [], "style": "", "style_updated": 0, "seen": [], **ablage.read_json(FILE, {})}
 
 
 def _save(d: dict):
-    FILE.parent.mkdir(parents=True, exist_ok=True)
-    d["inbox"] = d["inbox"][-MAX_INBOX:]
-    d["examples"] = d["examples"][-MAX_EXAMPLES:]
-    d["seen"] = d["seen"][-500:]
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
-    tmp.replace(FILE)
+    d["inbox"], d["examples"], d["seen"] = d["inbox"][-MAX_INBOX:], d["examples"][-MAX_EXAMPLES:], d["seen"][-500:]
+    ablage.write_json(FILE, d)
+
+
+@contextmanager
+def _aendern():
+    """Lesen, ändern und speichern am Stück – sonst überschreiben sich Postfach, Telegram und Dashboard gegenseitig."""
+    with ablage.lock(FILE):
+        d = _load()
+        yield d
+        _save(d)
 
 
 def inbox(status: str | None = None) -> list[dict]:
@@ -94,37 +93,33 @@ def get(mid: str) -> dict | None:
 
 
 def _update(mid: str, **kw) -> dict | None:
-    d = _load()
-    for i in d["inbox"]:
-        if i["id"] == mid:
-            i.update(kw)
-            _save(d)
-            return i
-    return None
+    with _aendern() as d:
+        it = next((i for i in d["inbox"] if i["id"] == mid), None)
+        if it:
+            it.update(kw)
+        return it
 
 
 def delete(mid: str) -> bool:
-    d = _load()
-    n = len(d["inbox"])
-    d["inbox"] = [i for i in d["inbox"] if i["id"] != mid]
-    _save(d)
-    return len(d["inbox"]) != n
+    with _aendern() as d:
+        n = len(d["inbox"])
+        d["inbox"] = [i for i in d["inbox"] if i["id"] != mid]
+        return len(d["inbox"]) != n
 
 
 def add_message(text: str, sender: str = "", subject: str = "", source: str = "manuell", meta: dict | None = None) -> dict:
     text = str(text or "").strip()
     if not text:
         raise ValueError("Leere Nachricht")
-    d = _load()
     key = (meta or {}).get("message_id") or f"{source}|{sender}|{text[:200]}"
-    old = next((i for i in d["inbox"] if i.get("key") == key), None)
-    if old:
-        return old
-    item = {"id": uuid.uuid4().hex[:10], "key": key, "source": source, "sender": str(sender or "")[:200], "subject": str(subject or "")[:300],
-            "text": text[:12000], "ts": time.time(), "status": "neu", "analyse": None, "meta": meta or {}}
-    d["inbox"].append(item)
-    _save(d)
-    return item
+    with _aendern() as d:
+        old = next((i for i in d["inbox"] if i.get("key") == key), None)
+        if old:
+            return old
+        item = {"id": uuid.uuid4().hex[:10], "key": key, "source": source, "sender": str(sender or "")[:200], "subject": str(subject or "")[:300],
+                "text": text[:12000], "ts": time.time(), "status": "neu", "analyse": None, "meta": meta or {}}
+        d["inbox"].append(item)
+        return item
 
 
 # ------------------------------------------------------------------ Gedächtnis / Stil
@@ -142,16 +137,13 @@ def style() -> str:
 
 
 def set_style(text: str):
-    d = _load()
-    d["style"] = str(text or "")[:1500]
-    d["style_updated"] = time.time()
-    _save(d)
+    with _aendern() as d:
+        d["style"], d["style_updated"] = str(text or "")[:1500], time.time()
 
 
 def forget_style():
-    d = _load()
-    d["style"], d["examples"] = "", []
-    _save(d)
+    with _aendern() as d:
+        d["style"], d["examples"] = "", []
 
 
 STIL = """Leite aus den Beispielen ab, WIE der Nutzer Nachrichten beantwortet – damit eine KI später Antworten schreibt,
@@ -185,12 +177,11 @@ async def learn(mid: str | None, reply: str, incoming: str = "", source: str = "
     reply = str(reply or "").strip()
     if not reply or not learning_allowed():
         return False
-    d = _load()
-    it = next((i for i in d["inbox"] if i["id"] == mid), None) if mid else None
-    d["examples"].append({"incoming": (incoming or (it or {}).get("text") or "")[:1500], "reply": reply[:3000],
-                          "source": source or (it or {}).get("source") or "", "ts": time.time()})
-    _save(d)
-    n = len(d["examples"])
+    with _aendern() as d:
+        it = next((i for i in d["inbox"] if i["id"] == mid), None) if mid else None
+        d["examples"].append({"incoming": (incoming or (it or {}).get("text") or "")[:1500], "reply": reply[:3000],
+                              "source": source or (it or {}).get("source") or "", "ts": time.time()})
+        n = len(d["examples"])
     if n <= 3 or n % 4 == 0:  # am Anfang schnell lernen, danach in Häppchen
         nebenbei(_safe(rebuild_style()))
     return True
@@ -229,7 +220,7 @@ def _context_for_llm(days: int = 10) -> str:
     cal = "\n".join("- " + K.fmt(e) for e in evs[:30]) or "(keine Termine)"
     u = store.mem_read("user").strip().replace("\n§\n", "\n- ")[:1500]
     c = conf()
-    out = f"Jetzt: {datetime.now().strftime('%A, %d.%m.%Y %H:%M')}\nName des Nutzers: {settings.get('general.user_name') or ''}\n"
+    out = f"Jetzt: {TAGE[datetime.now().weekday()]}, {datetime.now().strftime('%d.%m.%Y %H:%M')}\nName des Nutzers: {settings.get('general.user_name') or ''}\n"
     out += f"\nKALENDER (nächste {days} Tage):\n{cal}\n"
     if u:
         out += f"\nWAS DU ÜBER DEN NUTZER WEISST:\n- {u}\n"
@@ -279,7 +270,10 @@ async def analyze(mid: str, hint: str = "") -> dict:
 
     async def quiet(ev):
         pass
-    j = await ask_json(R["worker"], ANALYSE, user, quiet, "assistent: nachricht", {"kurz": "", "entwuerfe": []})
+    leer = {"kurz": "", "entwuerfe": []}
+    j = await ask_json(R["worker"], ANALYSE, user, quiet, "assistent: nachricht", leer)
+    if j is leer:  # kein Modell hat geantwortet: nicht als „ausgewertet“ abhaken
+        raise RuntimeError(_t("Gerade ist kein KI-Modell frei. Die Nachricht ist gespeichert und kann später ausgewertet werden."))
     a = _clean_analysis(j)
     _update(mid, analyse=a, status="offen" if a["braucht_antwort"] or a["termine"] or a["aufgaben"] else it["status"])
     if conf().get("auto_calendar"):
@@ -296,6 +290,8 @@ def add_event(mid: str, idx: int, auto: bool = False) -> dict:
     it = get(mid)
     a = (it or {}).get("analyse") or {}
     t = (a.get("termine") or [])[idx]
+    if t.get("eingetragen") and (schon := K.get(t["eingetragen"])):
+        return schon  # zweimal getippt: nicht zweimal eintragen
     note = (f"Aus Nachricht von {it['sender']}" if it.get("sender") else "Aus einer Nachricht") + (f" – {t['ort']}" if t.get("ort") else "") + \
            (f"\n{t['notiz']}" if t.get("notiz") else "")
     all_day = len(str(t["start"]).strip()) <= 10
@@ -348,40 +344,29 @@ async def mark_answered(mid: str, text: str = "") -> dict | None:
 
 # ------------------------------------------------------------------ E-Mail-Postfach (nur lesen)
 def _mail_fetch(seen: set) -> list[dict]:
-    import email
-    import email.header
-    import email.utils
-    import imaplib
-    from .channels import _mail_body, _strip_quote, conf as ch_conf
-    c = ch_conf("email")
-    m = imaplib.IMAP4_SSL(c["imap_host"], int(c.get("imap_port", 993)))
-    try:
-        m.login(c["address"], settings.secret("email_password"))
-        m.select("INBOX", readonly=True)  # nur lesen: nichts wird als gelesen markiert
-        since = (datetime.now() - timedelta(days=3)).strftime("%d-%b-%Y")
-        _, ids = m.search(None, "UNSEEN", "SINCE", since)
-        allowed = {a.lower() for a in c.get("allowed", [])}
-        out = []
-        for i in ids[0].split()[-25:]:
-            _, data = m.fetch(i, "(BODY.PEEK[])")
-            msg = email.message_from_bytes(data[0][1])
-            mid = msg.get("Message-ID", "") or ""
-            if mid and mid in seen:
-                continue
-            name, sender = email.utils.parseaddr(msg.get("From", ""))
-            sender = sender.lower()
-            if not sender or sender in allowed or sender == c["address"].lower():
-                continue  # Befehle an Flexano und eigene Mails gehören nicht in den Posteingang
-            subj = str(email.header.make_header(email.header.decode_header(msg.get("Subject", ""))))
-            reply_to = email.utils.parseaddr(msg.get("Reply-To", "") or msg.get("From", ""))[1]
-            out.append({"from": f"{name} <{sender}>" if name else sender, "subject": subj, "text": _strip_quote(_mail_body(msg))[:12000],
-                        "message_id": mid, "reply_to": reply_to, "list": bool(msg.get("List-Unsubscribe"))})
-        return out
-    finally:
-        try:
-            m.logout()
-        except Exception:
-            swallowed()
+    from . import epost
+    erlaubt = {a.lower() for a in epost.conf().get("allowed", [])}
+    seit = datetime.now() - timedelta(days=3)
+    monat = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[seit.month - 1]  # strftime("%b") wäre auf einem deutschen PC „Dez“
+    out = []
+    with epost.Postfach(nur_lesen=True) as p:  # nichts wird als gelesen markiert
+        for uid in p.suche("UNSEEN", "SINCE", f"{seit.day:02d}-{monat}-{seit.year}")[-40:]:
+            try:
+                kopf = p.kopf(uid)
+                mid = str(kopf.get("Message-ID", "") or "") if kopf is not None else ""
+                if kopf is None or (mid and mid in seen):
+                    continue  # schon ausgewertet: gar nicht erst laden
+                name, sender = epost.absender(kopf)
+                if not sender or sender in erlaubt or sender == p.adresse:
+                    continue  # Befehle an Flexano und eigene Mails gehören nicht in den Posteingang
+                msg = p.ganz(uid)
+                out.append({"from": f"{name} <{sender}>" if name else sender, "subject": epost.entziffere(msg.get("Subject")), "text": epost.ohne_zitat(epost.text(msg))[:12000],
+                            "message_id": mid, "reply_to": parseaddr(str(msg.get("Reply-To", "") or msg.get("From", "")))[1], "list": bool(msg.get("List-Unsubscribe"))})
+            except (OSError, imaplib.IMAP4.abort):
+                raise  # Verbindung weg
+            except Exception:
+                swallowed()  # eine kaputte Mail hält die anderen nicht auf
+    return out
 
 
 def mail_due(now: float | None = None) -> bool:
@@ -398,25 +383,32 @@ def mail_due(now: float | None = None) -> bool:
 async def mail_check(broadcast=None) -> dict:
     STATE["running"], STATE["mail_last"] = True, time.time()
     try:
-        d = _load()
-        mails = await asyncio.get_running_loop().run_in_executor(None, _mail_fetch, set(d["seen"]))
+        mails = await asyncio.get_running_loop().run_in_executor(None, _mail_fetch, set(_load()["seen"]))
         new = []
         for m in mails:
             it = add_message(m["text"] or "(leer)", m["from"], m["subject"], "email",
                              {"message_id": m["message_id"], "reply_to": m["reply_to"], "newsletter": m["list"]})
-            d = _load()
             if m["message_id"]:
-                d["seen"].append(m["message_id"])
-                _save(d)
+                with _aendern() as d:
+                    d["seen"].append(m["message_id"])
             if it.get("analyse") is None:
                 new.append(it)
-        hot = []
-        for it in new[:8]:
+        hot, je_runde = [], 8
+        # auch Liegengebliebenes: Beim letzten Mal war vielleicht kein Modell frei, oder es kamen zu viele auf einmal
+        for it in [i for i in _load()["inbox"] if i["source"] == "email" and i.get("analyse") is None and i["status"] == "neu"]:
             if it["meta"].get("newsletter"):
                 _update(it["id"], analyse=_clean_analysis({"kurz": "Newsletter / Werbung", "wichtig": "niedrig", "kategorie": "werbung",
                                                          "braucht_antwort": False}), status="erledigt")
                 continue
-            r = await analyze(it["id"])
+            if not je_runde:
+                continue
+            je_runde -= 1
+            try:
+                r = await analyze(it["id"])
+            except RuntimeError as e:
+                store.log(f"Assistent: {e}", "warn")
+                je_runde = 0
+                continue
             if (r.get("analyse") or {}).get("wichtig") == "hoch":
                 hot.append(r)
         STATE["mail_msg"] = f"{len(new)} neu" if new else "nichts Neues"
@@ -461,7 +453,7 @@ def _hm(ts: float) -> str:
 def briefing_text(date: str | None = None) -> str:
     f = day_facts(date)
     d0 = datetime.strptime(f["datum"], "%Y-%m-%d")
-    wt = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"][d0.weekday()]
+    wt = TAGE[d0.weekday()]
     hour = datetime.now().hour
     hi = "Guten Morgen" if hour < 11 else "Hallo" if hour < 18 else "Guten Abend"
     name = settings.get("general.user_name") or ""
@@ -491,7 +483,9 @@ def briefing_due(now: datetime | None = None) -> bool:
     if not (c["enabled"] and b.get("enabled")):
         return False
     now = now or datetime.now()
-    return b.get("last") != now.strftime("%Y-%m-%d") and now.strftime("%H:%M") >= b.get("time", "07:30")
+    h, m = map(int, str(b.get("time") or "07:30").split(":"))
+    spaet = now.hour * 60 + now.minute - (h * 60 + m)
+    return b.get("last") != now.strftime("%Y-%m-%d") and 0 <= spaet <= 6 * 60  # PC erst abends an: „Dein Tag“ hilft dann nicht mehr
 
 
 async def send_briefing(broadcast=None) -> str:
@@ -540,8 +534,9 @@ def apply_blocks(date: str, blocks: list[dict]) -> int:
     """Geplante Blöcke als Fokus-Zeiten in den Kalender (feste Termine werden nie angefasst)."""
     from . import kalender as K
     n = 0
+    date = date or datetime.now().strftime("%Y-%m-%d")
     for b in blocks[:12]:
-        if b.get("art") == "pause":
+        if not isinstance(b, dict) or b.get("art") == "pause" or not all(re.fullmatch(r"\d{1,2}:\d{2}", str(b.get(k) or "")) for k in ("start", "ende")):
             continue
         K.save({"title": str(b.get("titel") or "Block")[:120], "start": f"{date} {b['start']}", "end": f"{date} {b['ende']}",
                 "kind": "fokus", "remind_min": 5, "source": "assistent-plan", "notes": "Von Flexano geplant"})

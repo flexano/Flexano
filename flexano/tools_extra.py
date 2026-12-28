@@ -337,7 +337,7 @@ async def t_browser(a, ctx):
 @tool("show", "show",
       "Zeigt dem Nutzer etwas im Dashboard (🖼️ Anzeige): Bilder, Videos, Audio, PDF, Word/Excel/PowerPoint, Tabellen (CSV), "
       "Markdown, Code, Ordner, Webseiten, eigenes HTML (z. B. Diagramm, Mini-App) und 3D-Modelle (GLB, GLTF, OBJ, STL, PLY, FBX, 3MF, DAE) zum Drehen. "
-      "Über Telegram wird die Datei mitgeschickt. Nutze es, wenn der Nutzer etwas SEHEN soll.",
+      "Schreibt der Nutzer über Telegram, Discord, E-Mail …, kommt die Datei auch dort an. Nutze es, wenn der Nutzer etwas SEHEN soll.",
       {"path": S("Datei oder Ordner (oder Link)"), "html": S("Eigenes HTML statt Datei"), "url": S("Webseite"),
        "title": S("Überschrift"), "note": S("Kurze Erklärung dazu")})
 async def t_show(a, ctx):

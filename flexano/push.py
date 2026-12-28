@@ -36,8 +36,8 @@ def conf() -> dict:
     return {"done": "weg", "need": True, "min_seconds": 15, "pc": True, "phone": True, **(settings.get("push") or {})}
 
 
-async def send(title: str, text: str, kind: str = "info", session: str = "", phone: bool | None = None) -> str:
-    """Eine Push-Nachricht verschicken. Gibt zurück, wohin sie ging."""
+async def send(title: str, text: str, kind: str = "info", session: str = "", phone: bool | None = None, ohne: tuple = ()) -> str:
+    """Eine Push-Nachricht verschicken. Gibt zurück, wohin sie ging. ohne: Kanäle, die es schon auf anderem Weg erfahren."""
     c = conf()
     where = []
     if c.get("pc", True):
@@ -55,11 +55,11 @@ async def send(title: str, text: str, kind: str = "info", session: str = "", pho
     if c.get("phone", True) if phone is None else phone:
         from . import channels
         ready = [ch for ch in (settings.get("channels.notify") or [])
-                 if (settings.get("telegram.enabled") if ch == "telegram" else (settings.get(f"channels.{ch}") or {}).get("enabled"))]
+                 if ch not in ohne and (settings.get("telegram.enabled") if ch == "telegram" else (settings.get(f"channels.{ch}") or {}).get("enabled"))]
         if ready:
-            r = await channels.notify(f"{title}\n\n{text}"[:3500])
-            if r.startswith("Benachrichtigt"):
-                where.append("Handy (" + r.split(":", 1)[1].strip() + ")")
+            done, _ = await channels.melden(f"**{title}**\n\n{text}"[:3500], ready)
+            if done:
+                where.append("Handy (" + ", ".join(done) + ")")
     store.log(f"Push ({kind}): {title} → {', '.join(where) or 'nirgends'}")
     return ", ".join(where)
 
@@ -86,4 +86,4 @@ async def run_needs(ev: dict, session: str):
         text = f"Darf ich das? ({ev.get('tool', '')}) – {str(ev.get('reason', ''))[:200]}"
     else:
         text = str(ev.get("question") or ev.get("text") or "Ich habe eine Rückfrage.")[:300]
-    await send("✋ Flexano braucht dich", text, "need", session)
+    await send("✋ Flexano braucht dich", text, "need", session, ohne=("telegram",))  # dort fragt Flexano gleich mit Knöpfen

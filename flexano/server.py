@@ -1632,13 +1632,10 @@ async def chat_steer(body: dict):
     sid, text = body.get("session_id"), (body.get("message") or "").strip()
     if not text:
         raise HTTPException(400, _t("Leer"))
-    for run in sorted(agent_mod.ACTIVE_RUNS.values(), key=lambda r: -r.get("started", 0)):  # immer der neueste Durchgang
-        ctx = run.get("ctx")
-        if run.get("session") == sid and ctx is not None and ctx.depth == 0 and not ctx.stats.get("cancel"):
-            ctx.inbox.append(text)
-            await ctx.emit({"type": "steer", "texts": [text], "consumed": False})
-            return {"ok": True}
-    return {"ok": False}
+    ctx = agent_mod.nachreichen(sid, text)
+    if ctx:
+        await ctx.emit({"type": "steer", "texts": [text], "consumed": False})
+    return {"ok": bool(ctx)}
 
 
 # ------------------------------------------------------------------ Nutzung & Abrechnung

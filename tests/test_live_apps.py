@@ -250,6 +250,7 @@ def test_sprachnachricht_ja_erlaubt_nichts(monkeypatch):
         replies.append(t)
     monkeypatch.setattr(speech, "transcribe", tr)
     channels._waiting[("test", "1")] = "a1"
+    monkeypatch.setitem(agent.APPROVALS, "a1", {"id": "a1", "tool": "shell", "reason": "ls", "always": "immer"})
     names = channels.handle.__code__.co_varnames[:channels.handle.__code__.co_argcount]
     kw = {"ch": "test", "user": "u", "name": "n", "chat": "1", "text": "", "reply": reply, "audio": (b"x", "a.ogg")}
 

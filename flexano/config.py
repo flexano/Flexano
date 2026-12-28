@@ -153,8 +153,8 @@ PROVIDERS = {
 
 # Ungefähre Preise in US-Dollar pro 1 Mio. Tokens (rein, raus) – für den Budget-Wächter. Im Dashboard änderbar.
 DEFAULT_PRICES = {
-    "anthropic:claude-fable-5-1": [10, 50], "anthropic:claude-opus-5-5": [4, 20], "anthropic:claude-opus-5": [5, 25],
-    "anthropic:claude-sonnet-5-5": [2, 10], "anthropic:claude-haiku-5-5": [0.1, 0.5],
+    "anthropic:claude-fable-5-2": [8, 40], "anthropic:claude-fable-5-1": [10, 50], "anthropic:claude-opus-5-6": [4, 20], "anthropic:claude-opus-5-5": [4, 20],
+    "anthropic:claude-opus-5": [5, 25], "anthropic:claude-sonnet-5-6": [2, 10], "anthropic:claude-sonnet-5-5": [2, 10], "anthropic:claude-haiku-5-5": [0.1, 0.5],
     "openai:*": [2, 10], "xai:*": [2, 10], "deepseek:*": [0.3, 1.2], "*": [1, 4],
 }
 
@@ -186,7 +186,7 @@ DEFAULTS: dict = {
         # Prüfer am besten aus einer anderen Modell-Familie – sieht andere Fehler
         "free_checker": ["groq:openai/gpt-oss-120b", "nvidia:mistralai/mistral-large-4-1t-a52b", "gemini:gemini-3.5-flash",
                          "nvidia:nvidia/nemotron-3-ultra-550b-a55b"],
-        "premium": ["anthropic:claude-opus-5-5", "openai:gpt-6.1-sol"],
+        "premium": ["anthropic:claude-opus-5-6", "openai:gpt-6.1-sol"],
         "vision": ["openrouter:nvidia/nemotron-3.5-super-vl:free", "gemini:gemini-3.5-flash", "groq:qwen/qwen3.8-27b"],
         # Modell je nach Art der Aufgabe (leer = normales Hauptmodell)
         "routes": {"code": [], "research": [], "chat": [], "pc": [], "creative": []},
@@ -240,7 +240,7 @@ DEFAULTS: dict = {
         "slack": {"enabled": False, "allowed": []},
         "matrix": {"enabled": False, "homeserver": "https://matrix.org", "user_id": "", "allowed": []},
         "email": {"enabled": False, "address": "", "imap_host": "", "imap_port": 993, "smtp_host": "", "smtp_port": 465,
-                  "allowed": [], "interval": 60, "require_auth": True},
+                  "allowed": [], "interval": 60, "require_auth": True, "tls_check": True},
         "ntfy": {"enabled": False, "server": "https://ntfy.sh", "topic": "", "listen": True},
         "signal": {"enabled": False, "api_url": "http://localhost:8080", "number": "", "allowed": []},
     },
@@ -420,7 +420,7 @@ SCHEMA.update({
     "browser.visible": ("Browser-Fenster sichtbar", "An = Flexano öffnet ein echtes Fenster auf dem Bildschirm. Aus = unsichtbar, live im Dashboard unter „Browser“.", "bool", None),
     "browser.idle_minutes": ("Browser schließen nach (Minuten)", "Ungenutzter Browser wird geschlossen, um Speicher zu sparen.", "number", None),
     "browser.confirm_words": ("Vor Kaufen/Senden/Löschen fragen", "Klicks auf Knöpfe wie „Kaufen“, „Bestellen“, „Senden“, „Löschen“ brauchen deine Erlaubnis.", "bool", None),
-    "show.to_telegram": ("Gezeigte Dateien auch auf Telegram", "Wenn du über Telegram fragst, schickt Flexano gezeigte Dateien dorthin.", "bool", None),
+    "show.to_telegram": ("Gezeigte Dateien auch in den Chat", "Wenn du über Telegram, Discord, E-Mail oder einen anderen Kanal fragst, schickt Flexano gezeigte Dateien dorthin.", "bool", None),
     "ask.timeout": ("Rückfrage-Wartezeit (Sekunden)", "So lange wartet Flexano auf deine Antwort, danach entscheidet es selbst sinnvoll.", "number", None),
     "helper.enabled": ("Mithilfe (Aufpasser) an", "Flexano schaut regelmäßig deine Aufpass-Liste durch und meldet sich nur, wenn etwas wichtig ist.", "bool", None),
     "helper.interval": ("Mithilfe alle … Minuten", "", "number", None),

@@ -443,7 +443,7 @@ async def describe_images(images: list[dict], question: str = "") -> str:
 # ================================================================== Nutzung & Abrechnung
 def _premium_ref_price() -> tuple[str, float, float]:
     """Womit vergleichen wir? Das erste Premium-Modell (für „so viel hast du gespart“)."""
-    ref = (settings.get("models.premium") or ["anthropic:claude-opus-5-5"])[0]
+    ref = (settings.get("models.premium") or ["anthropic:claude-opus-5-6"])[0]
     prices = settings.get("budget.prices") or {}
     for key in (ref, f"{ref.split(':')[0]}:*"):
         if key in prices:

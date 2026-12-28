@@ -131,3 +131,25 @@ def read_json(path, default, kind=None):
     if aside:
         REPAIRS.append(f"{p.name} war beschädigt und es gab keine gute Kopie – Standardwerte genommen (kaputte Datei: {aside.name})")
     return default
+
+
+_VERBOTEN = dict.fromkeys(map(ord, '<>:"/\\|?*'), "_") | dict.fromkeys(range(32))
+
+
+def freier_platz(ordner, name: str) -> Path:
+    """Legt eine leere Datei an, die es noch nicht gab, und gibt ihren Pfad zurück: „Foto.jpg“, sonst „Foto (2).jpg“ …
+    So überschreiben sich zwei gleichnamige Anhänge nie, auch wenn sie im selben Moment kommen."""
+    ordner = Path(ordner)
+    ordner.mkdir(parents=True, exist_ok=True)
+    name = Path(str(name or "").replace("\\", "/")).name.translate(_VERBOTEN).strip(". ") or "datei"
+    stamm, endung = Path(name).stem, Path(name).suffix[:20]
+    while len((stamm + endung).encode()) > 180:  # mehr als 255 Bytes nimmt kein Dateisystem
+        stamm = stamm[:-1]
+    for i in range(1, 10_000):
+        p = ordner / (f"{stamm}{endung}" if i == 1 else f"{stamm} ({i}){endung}")
+        try:
+            os.close(os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+            return p
+        except FileExistsError:
+            continue
+    raise OSError(f"Zu viele Dateien mit dem Namen „{name}“ in {ordner}")

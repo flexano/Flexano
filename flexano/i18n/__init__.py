@@ -122,7 +122,7 @@ def merged(lang: str) -> dict:
     return out
 
 
-def t(text: str, lang: str | None = None, **kw) -> str:
+def t(text: str, /, lang: str | None = None, **kw) -> str:
     lang = lang or current()
     s = text
     if lang != "de":

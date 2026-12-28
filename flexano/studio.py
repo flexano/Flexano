@@ -738,7 +738,7 @@ def _with_model():
         if not t or getattr(t.fn, "_creator", False):
             continue
         t.parameters["properties"]["model"] = S("Nur auf ausdrücklichen Wunsch: anderes Text-Modell für diesen einen Auftrag, z. B. "
-                                                "'anthropic:claude-sonnet-5-5' (Liste: Galerie & Medien → Wer erstellt?)")
+                                                "'anthropic:claude-sonnet-5-6' (Liste: Galerie & Medien → Wer erstellt?)")
         orig = t.fn
 
         async def fn(a, ctx, _orig=orig, _name=n):
