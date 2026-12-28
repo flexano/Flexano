@@ -12,18 +12,96 @@ import * as BGU from "three/addons/utils/BufferGeometryUtils.js";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
 import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { OBJExporter } from "three/addons/exporters/OBJExporter.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 const LOADERS = { glb: ["GLTFLoader", "GLTFLoader"], gltf: ["GLTFLoader", "GLTFLoader"], obj: ["OBJLoader", "OBJLoader"], stl: ["STLLoader", "STLLoader"],
   ply: ["PLYLoader", "PLYLoader"], fbx: ["FBXLoader", "FBXLoader"], "3mf": ["3MFLoader", "ThreeMFLoader"], dae: ["ColladaLoader", "ColladaLoader"] };
 
+/* Datei laden – immer aufrecht (y nach oben) und in Millimetern, egal aus welchem Programm sie kommt:
+   GLB/GLTF/DAE rechnen in Metern, FBX meist in Zentimetern; in Dateien für den 3D-Druck (STL, 3MF, PLY) zeigt z nach oben. */
 async function load(url) {
   const ext = url.split("?")[0].split(".").pop().toLowerCase();
   const m = LOADERS[ext]; if (!m) throw new Error("Unbekanntes 3D-Format: " + ext);
-  const L = (await import(`three/addons/loaders/${m[0]}.js`))[m[1]];
-  const res = await new L().loadAsync(url);
+  const L = new (await import(`three/addons/loaders/${m[0]}.js`))[m[1]]();
+  let res;
+  if (ext === "obj") {  // Farben stehen in einer zweiten Datei daneben
+    const text = await (await fetch(url)).text(), lib = (text.match(/^mtllib\s+(.+?)\s*$/m) || [])[1];
+    if (lib) try {
+      const { MTLLoader } = await import("three/addons/loaders/MTLLoader.js");
+      const farben = await new MTLLoader().setPath(url.slice(0, url.lastIndexOf("/") + 1)).loadAsync(encodeURI(lib)); farben.preload(); L.setMaterials(farben);
+    } catch (e) { /* ohne Farbdatei: grau */ }
+    res = L.parse(text);
+  } else res = await L.loadAsync(url);
   let obj = res.scene || res;
-  if (obj.isBufferGeometry) { obj.computeVertexNormals(); obj = new THREE.Mesh(obj, new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: .6 })); }
-  return obj;
+  if (obj.isBufferGeometry) {
+    if (!obj.attributes.normal) obj.computeVertexNormals();
+    obj = new THREE.Mesh(obj, new THREE.MeshStandardMaterial(obj.attributes.color ? { vertexColors: true, roughness: .6 } : { color: 0x9aa4b2, roughness: .6 }));
+  }
+  if (["stl", "3mf", "ply"].includes(ext)) obj.rotation.x = -Math.PI / 2;
+  const g = new THREE.Group(); g.add(obj);
+  g.scale.setScalar({ glb: 1000, gltf: 1000, dae: 1000, fbx: 10 * (obj.userData.unitScaleFactor || 1) }[ext] || 1);
+  const aussen = new THREE.Group(); aussen.add(g); aussen.userData.einTeil = true;
+  return aussen;
+}
+
+/* Schrift → Umrisse: den Text groß auf eine Zeichenfläche schreiben und die Kanten nachfahren. So geht jedes Zeichen, das der PC anzeigen kann. */
+function umrisse(text, o = {}) {
+  const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true }), px = 220, rand = 6;
+  const schrift = `${o.italic ? "italic " : ""}${o.bold === false ? "" : "bold "}${px}px ${o.font || "Arial, 'Liberation Sans', sans-serif"}`;
+  const zeilen = String(text).split("\n"); g.font = schrift;
+  const gross = g.measureText("H").actualBoundingBoxAscent || px * 0.7, m = zeilen.map((z) => g.measureText(z));
+  const links = Math.max(...m.map((x) => x.actualBoundingBoxLeft), 0), breite = Math.max(...m.map((x) => x.width + x.actualBoundingBoxLeft), 1);
+  const W = c.width = Math.min(16000, Math.ceil(links + breite + px * 0.3 + 2 * rand)), Hh = c.height = Math.ceil(px * 1.2 * zeilen.length + px * 0.5 + 2 * rand);
+  g.font = schrift; g.textBaseline = "alphabetic"; g.fillStyle = "#000";
+  zeilen.forEach((z, i) => g.fillText(z, rand + links + (breite - m[i].width) / 2, rand + px * (1 + 1.2 * i)));
+  const A = g.getImageData(0, 0, W, Hh).data, a = (x, y) => A[(y * W + x) * 4 + 3], S = 127.5, weiter = new Map();
+  const quer = (x, y) => 2 * (y * W + x), hoch = (x, y) => 2 * (y * W + x) + 1;  // Kante nach rechts bzw. nach unten ab Bildpunkt (x, y)
+  for (let y = 0; y < Hh - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const p = a(x, y) > S, q = a(x + 1, y) > S, r = a(x + 1, y + 1) > S, s = a(x, y + 1) > S;
+    if (p === q && q === r && r === s) continue;
+    const T = quer(x, y), B = quer(x, y + 1), L = hoch(x, y), R = hoch(x + 1, y);
+    if (p === r && q === s) {  // zwei gegenüberliegende Ecken: gehören sie zusammen?
+      const mitte = a(x, y) + a(x + 1, y) + a(x + 1, y + 1) + a(x, y + 1) > 4 * S;
+      if (p) { weiter.set(L, mitte ? B : T); weiter.set(R, mitte ? T : B); } else { weiter.set(T, mitte ? L : R); weiter.set(B, mitte ? R : L); }
+      continue;
+    }
+    // Das Innere liegt immer links vom Weg
+    const rein = !p && q ? T : r && !q ? R : s && !r ? B : L, raus = p && !q ? T : q && !r ? R : r && !s ? B : L;
+    weiter.set(rein, raus);
+  }
+  const punkt = (k) => {
+    const i = k >> 1, x = i % W, y = (i - x) / W, u = a(x, y);
+    return k & 1 ? [x, y + (S - u) / (a(x, y + 1) - u)] : [x + (S - u) / (a(x + 1, y) - u), y];
+  };
+  const wege = [];
+  while (weiter.size) {
+    const start = weiter.keys().next().value, weg = []; let k = start;
+    do { weg.push(punkt(k)); const n = weiter.get(k); weiter.delete(k); k = n; } while (k !== start && k !== undefined);
+    if (weg.length > 5) wege.push(duenner(weg, 0.22));
+  }
+  const f = (o.size || 10) / gross;
+  return wege.map((w) => w.map(([x, y]) => new THREE.Vector2(x * f, -y * f))).filter((w) => w.length > 2 && Math.abs(THREE.ShapeUtils.area(w)) > 3 * f * f);
+}
+
+/* Punkte weglassen, die fast auf einer Linie liegen (Douglas-Peucker auf einem geschlossenen Weg) */
+function duenner(w, tol) {
+  let fern = 0, weit = 0; w.forEach((p, i) => { const d = Math.hypot(p[0] - w[0][0], p[1] - w[0][1]); if (d > weit) { weit = d; fern = i; } });
+  const zu = [...w, w[0]], halten = new Set([0, fern, zu.length - 1]), stapel = [[0, fern], [fern, zu.length - 1]];
+  while (stapel.length) {
+    const [i, j] = stapel.pop(), [ax, ay] = zu[i], [bx, by] = zu[j], l = Math.hypot(bx - ax, by - ay) || 1e-9; let am = 0, wo = -1;
+    for (let k = i + 1; k < j; k++) { const d = Math.abs((bx - ax) * (ay - zu[k][1]) - (ax - zu[k][0]) * (by - ay)) / l; if (d > am) { am = d; wo = k; } }
+    if (am > tol) { halten.add(wo); stapel.push([i, wo], [wo, j]); }
+  }
+  return zu.slice(0, -1).filter((_, i) => halten.has(i));
+}
+
+function textFormen(text, o) {
+  const wege = umrisse(text, o), aussen = [], loecher = [];
+  for (const w of wege) (THREE.ShapeUtils.area(w) > 0 ? aussen : loecher).push(w);
+  const innen = (p, w) => { let d = false; for (let i = 0, j = w.length - 1; i < w.length; j = i++) if ((w[i].y > p.y) !== (w[j].y > p.y) && p.x < (w[j].x - w[i].x) * (p.y - w[i].y) / (w[j].y - w[i].y) + w[i].x) d = !d; return d; };
+  const formen = aussen.map((w) => ({ w, s: new THREE.Shape(w), a: THREE.ShapeUtils.area(w) })).sort((a, b) => a.a - b.a);
+  for (const l of loecher) { const f = formen.find((x) => innen(l[0], x.w)); if (f) f.s.holes.push(new THREE.Path(l)); }
+  return formen.map((x) => x.s);
 }
 
 function helpers(scene) {
@@ -55,13 +133,27 @@ function helpers(scene) {
     circle: (r, n = 48, cx = 0, cy = 0) => Array.from({ length: n }, (_, i) => [cx + r * Math.cos(i / n * Math.PI * 2), cy + r * Math.sin(i / n * Math.PI * 2)]),
     tube: (points, radius, color, o = {}) => H.mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)), !!o.closed), o.seg || 128, radius, 16, !!o.closed), color, [0, 0, 0], [0, 0, 0], o),
     parametric: (fn, color, o = {}) => H.mesh(new ParametricGeometry((u, v, t) => t.set(...fn(u, v)), o.seg || 64, o.seg || 64), color, [0, 0, 0], [0, 0, 0], o),
+    // Erhabene Schrift: size = Höhe der Großbuchstaben, pos = Mittelpunkt des ganzen Textes
+    text(text, size, depth, color, pos, rot, o = {}) {
+      const formen = textFormen(text, { ...o, size }); if (!formen.length) throw new Error(`H.text: „${text}“ ergibt nichts Sichtbares.`);
+      const geo = new THREE.ExtrudeGeometry(formen, { depth, bevelEnabled: !!o.bevel, bevelSize: o.bevel || 0, bevelThickness: o.bevel || 0, bevelSegments: 2 });
+      geo.center();
+      if (o.bend) {  // um einen stehenden Zylinder dieses Radius biegen
+        const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const w = p.getX(i) / o.bend, r = o.bend + p.getZ(i); p.setX(i, r * Math.sin(w)); p.setZ(i, r * Math.cos(w) - o.bend); }
+        geo.computeVertexNormals();
+      }
+      return H.mesh(geo, color, pos, rot, o);
+    },
+    textSize(text, size, o = {}) { const b = new THREE.Box2(); for (const w of umrisse(text, { ...o, size })) for (const p of w) b.expandByPoint(p); return b.isEmpty() ? [0, 0] : [b.max.x - b.min.x, b.max.y - b.min.y]; },
     group(pos = [0, 0, 0], rot = [0, 0, 0], parent) { const g = new THREE.Group(); g.position.set(...pos); g.rotation.set(...rot.map((d) => d * Math.PI / 180)); (parent || scene).add(g); return g; },
     // vorhandenes Modell (angehängte Datei) laden und einbauen
-    async load(name, pos = [0, 0, 0], rot = [0, 0, 0], scale = 1) { const o = await load("/work/" + encodeURIComponent(name)); o.position.set(...pos); o.rotation.set(...rot.map((d) => d * Math.PI / 180)); o.scale.setScalar(scale); scene.add(o); return o; },
+    async load(name, pos = [0, 0, 0], rot = [0, 0, 0], scale = 1, opt = {}) { const o = await load("/work/" + encodeURIComponent(name)); o.position.set(...pos); o.rotation.set(...rot.map((d) => d * Math.PI / 180)); o.scale.setScalar(scale); (opt.parent || scene).add(o); return o; },
     merge: BGU.mergeGeometries,
   };
   return H;
 }
+
+const kasten = (o) => new THREE.Box3().setFromObject(o, true);  // genau, auch bei gedrehten Teilen
 
 function stats(root) {
   let tris = 0, meshes = 0, bad = false;
@@ -74,37 +166,57 @@ function stats(root) {
     tris += (g.index ? g.index.count : pos.count) / 3;
     for (let i = 0; i < Math.min(pos.array.length, 300000); i++) if (!Number.isFinite(pos.array[i])) { bad = true; break; }
   });
-  const box = new THREE.Box3().setFromObject(root);
-  const size = box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray();
-  return { triangles: Math.round(tris), meshes, nan: bad, size: size.map((v) => Math.round(v * 10) / 10), min: box.isEmpty() ? [0, 0, 0] : box.min.toArray() };
+  const box = kasten(root), size = box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray();
+  return { triangles: Math.round(tris), meshes, nan: bad || size.some((v) => !Number.isFinite(v)), size: size.map((v) => Math.round(v * 10) / 10) };
 }
 
-function views(scene, label) {
+/* Unterste Kante auf den Boden, Mitte auf den Nullpunkt – so steht es im 3D-Drucker und in der AR-Ansicht richtig */
+function aufstellen(scene) {
+  const b = kasten(scene), c = b.getCenter(new THREE.Vector3()), g = new THREE.Group();
+  for (const kind of [...scene.children]) g.add(kind);
+  g.position.set(-c.x, -b.min.y, -c.z); scene.add(g); scene.updateMatrixWorld(true);
+}
+
+/* Teile, die nichts berühren und in der Luft hängen. Gehalten wird, was auf dem Boden steht oder (über andere Teile) damit verbunden ist. */
+function schwebend(scene) {
+  const teile = [], sammeln = (o) => { if (o.isMesh || o.userData.einTeil) { const b = kasten(o); if (!b.isEmpty()) teile.push(b); } else o.children.forEach(sammeln); };
+  sammeln(scene);
+  if (teile.length < 2 || teile.length > 1500) return [];
+  const alles = teile.reduce((a, b) => a.union(b), teile[0].clone()), g = alles.getSize(new THREE.Vector3()), luft = Math.max(0.2, Math.max(g.x, g.y, g.z) * 0.002);
+  const weit = teile.map((b) => b.clone().expandByScalar(luft / 2)), fest = teile.map((b) => b.min.y <= alles.min.y + luft), offen = [...fest.keys()].filter((i) => fest[i]);
+  while (offen.length) { const i = offen.pop(); weit.forEach((b, j) => { if (!fest[j] && b.intersectsBox(weit[i])) { fest[j] = true; offen.push(j); } }); }
+  const z = (v) => v.toArray().map((x) => Math.round(x * 10) / 10).join(" / ");
+  return teile.flatMap((b, i) => fest[i] ? [] : [`Teil ${i + 1} von ${teile.length} (Mitte ${z(b.getCenter(new THREE.Vector3()))}, Größe ${z(b.getSize(new THREE.Vector3()))})`]).slice(0, 6);
+}
+
+/* Zwei Bilder: vier Ansichten nebeneinander (zum Prüfen) und ein schönes einzelnes (für die Übersicht) */
+function views(scene, w) {
   const S = 384, out = document.createElement("canvas"); out.width = S * 2; out.height = S * 2;
   const ctx = out.getContext("2d");
   let r;
-  try { r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch (e) { return ""; }
-  r.setSize(S, S); r.setClearColor(0xeef1f5);
-  const box = new THREE.Box3().setFromObject(scene), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-  const d = Math.max(size.x, size.y, size.z, 0.001) * 1.9;
-  const lights = new THREE.Group();
-  lights.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.6));
-  const dl = new THREE.DirectionalLight(0xffffff, 2.2); dl.position.set(d, d * 1.5, d * 0.8); lights.add(dl);
-  const grid = new THREE.GridHelper(Math.max(size.x, size.z, 1) * 2, 10, 0xb8c0cc, 0xd4dae2); grid.position.set(c.x, box.min.y, c.z);
+  try { r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch (e) { return {}; }
+  r.setClearColor(0xeef1f5); r.toneMapping = THREE.ACESFilmicToneMapping;
+  scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+  const box = kasten(scene), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const radius = Math.max(size.length() / 2, 0.001), d = radius / Math.sin(15 * Math.PI / 180) * 1.06;  // so weit weg, dass bei 30 Grad alles ins Bild passt
+  const lights = new THREE.Group(), dl = new THREE.DirectionalLight(0xffffff, 1.9); dl.position.set(c.x + d, c.y + d * 1.5, c.z + d * 0.8); dl.target.position.copy(c); lights.add(dl, dl.target, new THREE.HemisphereLight(0xffffff, 0x8899aa, 0.7));
+  const grid = new THREE.GridHelper(Math.max(size.x, size.z, 1) * 2, 10, 0xb8c0cc, 0xd4dae2); grid.position.set(c.x, box.min.y - radius * 0.002, c.z);
   scene.add(lights); scene.add(grid);
-  const cams = [["vorne", [0, 0.15, 1]], ["rechts", [1, 0.15, 0]], ["oben", [0, 1, 0.001]], ["schräg", [0.8, 0.6, 0.9]]];
-  cams.forEach(([name, dir], i) => {
-    const cam = new THREE.PerspectiveCamera(35, 1, d / 100, d * 20);
-    const v = new THREE.Vector3(...dir).normalize().multiplyScalar(d * 1.25);
-    cam.position.copy(c).add(v); cam.lookAt(c);
-    r.render(scene, cam);
+  const knips = (dir, b, h, nah = 1) => {
+    r.setSize(b, h); const cam = new THREE.PerspectiveCamera(30, b / h, d / 100, d * 20);
+    cam.position.copy(c).add(new THREE.Vector3(...dir).normalize().multiplyScalar(d * nah)); cam.lookAt(c); r.render(scene, cam);
+  };
+  const T = w.texte || {};
+  [[T.vorne || "vorne", [0, 0.15, 1]], [T.rechts || "rechts", [1, 0.15, 0]], [T.oben || "oben", [0, 1, 0.001]], [T.schraeg || "schräg", [0.8, 0.6, 0.9]]].forEach(([name, dir], i) => {
+    knips(dir, S, S);
     ctx.drawImage(r.domElement, (i % 2) * S, Math.floor(i / 2) * S);
     ctx.fillStyle = "#334"; ctx.font = "15px sans-serif"; ctx.fillText(name, (i % 2) * S + 10, Math.floor(i / 2) * S + 22);
   });
-  ctx.fillStyle = "#334"; ctx.font = "13px sans-serif";
-  ctx.fillText(label || "", 10, S * 2 - 10);
-  scene.remove(lights); scene.remove(grid); r.dispose();
-  return out.toDataURL("image/png");
+  ctx.font = "13px sans-serif"; ctx.fillText(w.zeile || "", 10, S * 2 - 10);
+  grid.visible = false; knips([0.4, 0.38, 1], 960, 720, 0.86);  // eher von vorn, damit man Schrift lesen kann
+  const bild = r.domElement.toDataURL("image/png");
+  scene.remove(lights); scene.remove(grid); scene.environment = null; r.dispose();
+  return { preview: out.toDataURL("image/png"), bild };
 }
 
 function b64(buf) {
@@ -114,16 +226,16 @@ function b64(buf) {
 }
 
 async function exports(scene, want) {
-  const out = {};
-  const meshesOnly = new THREE.Group();
+  const out = {}, kopie = () => { const g = new THREE.Group(); for (const ch of scene.children) g.add(ch.clone()); return g; };
   scene.updateMatrixWorld(true);
   if (want.includes("glb")) {
-    const wrap = new THREE.Group(); wrap.scale.setScalar(0.001);  // Bauplan in mm → GLB in Metern (richtige Größe in AR/Viewern)
-    for (const ch of [...scene.children]) wrap.add(ch.clone());
-    const glb = await new GLTFExporter().parseAsync(wrap, { binary: true });
-    out.glb = b64(new Uint8Array(glb));
+    const wrap = kopie(); wrap.scale.setScalar(0.001);  // Bauplan in mm → GLB in Metern (richtige Größe in AR/Viewern)
+    out.glb = b64(new Uint8Array(await new GLTFExporter().parseAsync(wrap, { binary: true })));
   }
-  if (want.includes("stl")) out.stl = b64(new STLExporter().parse(scene, { binary: true }));
+  if (want.includes("stl")) {  // für den Drucker zeigt z nach oben – sonst läge das Modell dort auf dem Rücken
+    const wrap = kopie(); wrap.rotation.x = Math.PI / 2; wrap.updateMatrixWorld(true);
+    out.stl = b64(new STLExporter().parse(wrap, { binary: true }));
+  }
   if (want.includes("obj")) out.obj = new OBJExporter().parse(scene);
   return out;
 }
@@ -137,16 +249,15 @@ window.flex = async (task) => {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
       await new AsyncFunction("THREE", "scene", "H", task.code)(THREE, scene, H);
     } else if (task.file) {
-      const o = await load("/work/" + encodeURIComponent(task.file));
-      if (task.unit === "m") o.scale.multiplyScalar(1000);  // GLB/GLTF sind in Metern → für Maße/Druck in mm
-      scene.add(o);
+      scene.add(await load("/work/" + encodeURIComponent(task.file)));
     }
     res.stats = stats(scene);
     if (!res.stats.meshes) throw new Error("Das Modell ist leer – es wurde nichts zur Szene hinzugefügt (H.box, H.cylinder … oder scene.add).");
     if (res.stats.nan) throw new Error("Das Modell enthält ungültige Zahlen (NaN) – Berechnung prüfen.");
     if (res.stats.triangles > 3000000) throw new Error(`Viel zu fein (${res.stats.triangles} Dreiecke) – weniger Segmente benutzen.`);
+    if (task.code) { aufstellen(scene); res.schwebt = schwebend(scene); }
     const s = res.stats.size;
-    res.preview = views(scene, `${s[0]} × ${s[1]} × ${s[2]} mm · ${res.stats.triangles} Dreiecke`);
+    Object.assign(res, views(scene, { texte: task.texte, zeile: `${s[0]} × ${s[1]} × ${s[2]} mm · ${res.stats.triangles} ${(task.texte || {}).dreiecke || "Dreiecke"}` }));
     res.files = await exports(scene, task.export || []);
     res.ok = true;
   } catch (e) {

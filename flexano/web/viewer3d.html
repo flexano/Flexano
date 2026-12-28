@@ -102,7 +102,7 @@ async function load() {
   return { obj: res };
 }
 
-function frameAll(dir = new THREE.Vector3(1, 0.7, 1.2)) {
+function frameAll(dir = new THREE.Vector3(0.55, 0.5, 1.2)) {
   const b = new THREE.Box3().setFromObject(model), size = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
   const r = Math.max(size.x, size.y, size.z) || 1;
   camera.position.copy(c).add(dir.normalize().multiplyScalar(r * 1.9));
@@ -121,9 +121,11 @@ try {
   if (anims && anims.length) { mixer = new THREE.AnimationMixer(model); anims.forEach((a) => mixer.clipAction(a).play()); }
   let tris = 0, meshes = 0;
   model.traverse((m) => { if (m.isMesh) { meshes++; const g = m.geometry; tris += g.index ? g.index.count / 3 : (g.attributes.position?.count || 0) / 3; } });
-  const f = (n) => n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
+  // Millimeter je Einheit der Datei; OBJ und PLY verraten ihre Einheit nicht, dann stehen dort nur die Zahlen
+  const mm = { glb: 1000, gltf: 1000, dae: 1000, stl: 1, "3mf": 1, fbx: 10 * (obj.userData.unitScaleFactor || 1) }[ext], meter = mm && r * mm >= 1000;
+  const f = (n) => { if (mm) n *= meter ? mm / 1000 : mm; return n.toLocaleString(LANG, { maximumFractionDigits: meter || n < 10 ? 2 : n < 100 ? 1 : 0 }); };
   await window.i18nReady;
-  document.getElementById("info").innerHTML = `<b>${ext.toUpperCase()}</b> · ` + t("Maße (B × T × H) {b} × {t} × {h} · {n} Dreiecke · {m} Teil(e)", { b: f(size.x), t: f(size.z), h: f(size.y), n: Math.round(tris).toLocaleString(LANG), m: meshes }) +
+  document.getElementById("info").innerHTML = `<b>${ext.toUpperCase()}</b> · ` + t("Maße (B × T × H) {b} × {t} × {h} · {n} Dreiecke · {m} Teil(e)", { b: f(size.x), t: f(size.z), h: f(size.y) + (mm ? meter ? " m" : " mm" : ""), n: Math.round(tris).toLocaleString(LANG), m: meshes }) +
     (anims?.length ? " · " + t("{n} Animation(en)", { n: anims.length }) : "") + "<br>" + t("Ziehen = drehen · Rad = zoomen · Rechts ziehen = verschieben");
   document.getElementById("msg").remove();
   frameAll();

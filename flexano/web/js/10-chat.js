@@ -599,7 +599,7 @@ async function showSelect(id, quiet) {
     default: body = `<p>${t("Diese Datei kann hier nicht direkt angezeigt werden – öffne sie mit einem passenden Programm (oben).")}</p>`;
   }
   $("shMain").innerHTML = `<div class="row between" style="align-items:flex-start;flex-wrap:nowrap"><div style="min-width:0"><b style="font-size:16px">${KIND_ICON[it.kind] || "📄"} ${esc(it.title || "")}</b>
-      <div class="small muted" style="word-break:break-all">${esc(KIND_NAME[it.kind] || it.kind)}${it.size ? " · " + fmtSize(it.size) : ""}${it.path ? " · " + esc(it.path) : ""}</div>
+      <div class="small muted ell" title="${esc(it.path || "")}">${esc(KIND_NAME[it.kind] || it.kind)}${it.size ? " · " + fmtSize(it.size) : ""}${it.path ? " · " + esc(it.path) : ""}</div>
       ${it.note ? `<p style="margin:6px 0 0">${esc(it.note)}</p>` : ""}</div>
     <div class="row" style="flex-wrap:nowrap;flex-shrink:0">${it.path ? `<select id="shApps" onchange="if(this.value)appsOpen('${id}',this.value)" style="width:auto"><option value="">🧰 ${t("Öffnen mit …")}</option></select>` : ""}
       ${it.path && it.kind !== "folder" ? `<a class="btn sm" href="${f}" download title="${t("Herunterladen")}">⬇</a>` : ""}<button class="btn sm" title="${t("Aus Verlauf entfernen")}" onclick="showDel('${id}')">✕</button></div></div>
