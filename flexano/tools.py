@@ -19,6 +19,7 @@ from typing import Awaitable, Callable
 from . import dateien, osapi, prozesse, rechner, zeit
 from .config import settings
 from . import schutz, store
+from .fehler import swallowed
 from .suche import UA  # noqa: F401 – wird auch von anderen Modulen benutzt
 from .webtext import html_to_text  # noqa: F401
 
@@ -690,6 +691,20 @@ async def _desktop_other(act: str, val: str) -> str:
 GROUP_ALIASES = {"skills": "skills", "agents": "agents", "schedule": "schedule"}
 
 
+_MODULE = ("tools_extra", "automation", "grundlagen", "research", "featurebau", "plan", "assistent", "notizen", "studio", "projekte", "modell3d", "widgets", "github_hub",
+           "appkatalog", "live", "extras")
+
+
+def alle_laden() -> None:
+    """Alle Module laden, die Werkzeuge mitbringen. Der Server hat sie nach dem Start sowieso – im Terminal fehlte sonst ein Drittel."""
+    import importlib
+    for name in _MODULE:
+        try:
+            importlib.import_module(f"{__package__}.{name}")
+        except Exception:
+            swallowed()
+
+
 def active_tools(allowed: list | None = None) -> list[Tool]:
     from . import mcp
     from .tools_extra import plugin_tools
@@ -707,16 +722,121 @@ def active_tools(allowed: list | None = None) -> list[Tool]:
     return out
 
 
-async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
-    """Führt ein Werkzeug aus. Gibt (Ergebnis, Fehler?) zurück."""
-    from . import mcp
-    t = TOOLS.get(name) or mcp.get(name)
-    if not t:
-        from . import extensions
-        t = next((x for x in extensions.tools() if x.name == name), None)
+def finde(name: str) -> Tool | None:
+    """Ein Werkzeug nach Namen: eingebaut, App, Erweiterung oder selbst gebaut."""
+    from . import extensions, mcp
+    t = TOOLS.get(name) or mcp.get(name) or next((x for x in extensions.tools() if x.name == name), None)
     if not t and name.startswith("plugin_"):
         from .tools_extra import plugin_tools
         t = next((x for x in plugin_tools() if x.name == name), None)
+    return t
+
+
+# ------------------------------------------------------------------ Angaben des Modells zurechtrücken
+def _wert(v, schema: dict):
+    """Einen Wert in die verlangte Form bringen – Modelle schicken gern "5" statt 5, "ja" statt true oder eine Liste als Text."""
+    art = schema.get("type")
+    if art in ("integer", "number") and isinstance(v, str):
+        try:
+            z = float(v.strip().replace(",", "."))
+            return int(z) if art == "integer" or z.is_integer() else z
+        except (ValueError, OverflowError):
+            return v
+    if art == "integer" and isinstance(v, float) and v.is_integer():
+        return int(v)
+    if art == "boolean" and isinstance(v, (str, int)) and not isinstance(v, bool):
+        low = str(v).strip().lower()
+        return True if low in ("true", "1", "ja", "yes", "wahr", "an", "on") else False if low in ("false", "0", "nein", "no", "falsch", "aus", "off", "") else v
+    if art in ("array", "object") and isinstance(v, str):
+        got = None
+        if v.strip()[:1] in "[{":
+            from .providers import repair_json
+            got = repair_json(v)
+        if isinstance(got, list if art == "array" else dict):
+            v = got
+        elif art == "array" and v.strip():
+            v = [x.strip() for x in v.split(",")] if (schema.get("items") or {}).get("type") == "string" and "\n" not in v and len(v) < 200 else [v]
+    elif art == "array" and not isinstance(v, (list, type(None))):
+        v = [v]
+    if art == "array" and isinstance(v, list) and isinstance(schema.get("items"), dict):
+        return [_wert(x, schema["items"]) for x in v]
+    if art == "string" and isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = str(v)
+    if schema.get("enum") and isinstance(v, str) and v not in schema["enum"]:
+        return next((e for e in schema["enum"] if str(e).lower() == v.strip().lower()), v)
+    return v
+
+
+def angaben(args: dict, schema: dict) -> dict:
+    """Alle Angaben eines Aufrufs zurechtrücken. Heißt eine nötige Angabe nur anders (q statt query), wird sie erkannt."""
+    props = schema.get("properties") or {}
+    out = {k: _wert(v, props[k]) if isinstance(props.get(k), dict) else v for k, v in args.items()}
+    fehlt = [k for k in schema.get("required") or [] if out.get(k) is None]
+    fremd = [k for k in out if k not in props]
+    if len(fehlt) == 1 and len(fremd) == 1:
+        soll, ist = fehlt[0], fremd[0]
+        art = props.get(soll, {}).get("type")
+        if (art == "string" and isinstance(out[ist], str)) or (art == "array" and (soll.startswith(ist) or ist.startswith(soll))):  # task → tasks
+            out[soll] = _wert(out.pop(ist), props[soll])
+    return out
+
+
+_NUR_LESEN = {"calculator", "now", "weather", "web_search", "web_fetch", "wikipedia", "deep_research", "knowledge_search", "session_search", "skill_list", "skill_view", "tool_list",
+              "feature_list", "agent_list", "schedule_list", "trigger_list", "project_list", "model3d_list", "media_info", "look_at_image", "secret_list", "app_search",
+              "read_file", "list_dir", "search_files", "delegate", "image_generate"}  # die letzten beiden erzeugen nur Neues und dürfen nebeneinander laufen
+_LESE_AKTION = {"list", "read", "search", "free", "inbox", "briefing", "style", "info", "open", "overview", "issues", "prs", "scan", "ping", "ports", "status", "which", "test"}
+
+
+def sieht_nur_nach(name: str, args: dict, t: Tool | None = None) -> bool:
+    """Verändert der Aufruf nichts? Dann dürfen mehrere davon gleichzeitig laufen. Im Zweifel: nein."""
+    act = str(args.get("action") or "").strip().lower() if isinstance(args, dict) else ""
+    if name in _NUR_LESEN:
+        return True
+    if name == "http_request":
+        return str(args.get("method") or "GET").upper() in ("GET", "HEAD", "OPTIONS")
+    if name == "pc":
+        return act.endswith(("_status", "_list")) or act in ("devices", "status", "battery", "windows", "processes", "monitors", "printers", "audio_outputs", "settings_get")
+    if name == "adb":
+        return act in ("devices", "info", "apps")
+    if name == "github":
+        return act not in GITHUB_WRITE
+    if name in ("calendar", "todo", "notes", "assistant", "network", "intent"):
+        return act in _LESE_AKTION
+    return bool(t and t.group.startswith("mcp:") and not t.writes)
+
+
+# ------------------------------------------------------------------ „Immer erlauben“
+_NUR_GESPRAECH = {"python", "ssh", "tool_create", "extension_create", "pc:admin", "pc:install", "pc:power"}  # zu mächtig, um es für immer freizugeben
+GESPRAECH_OK: set[tuple[str, str]] = set()  # (Gespräch, Schlüssel): bis zum Neustart ohne Nachfrage
+
+
+_JE_AKTION = {"pc", "desktop", "github", "adb", "ssh"}  # hier liegen Harmloses und Heikles im selben Werkzeug
+
+
+def immer_schluessel(name: str, args: dict) -> str:
+    """Wofür genau gilt „Immer erlauben“? Beim PC & Co. nur für diese eine Aktion (pc:wifi), bei Web-Schnittstellen nur für dieses Gerät."""
+    args = args or {}
+    if name in _JE_AKTION:
+        act = str(args.get("action") or "").strip().lower()
+        return f"{name}:{act}" if act else name
+    if name == "http_request":
+        host = _target_host(name, args)
+        return f"{name}:{host}" if host else name
+    return name
+
+
+def nur_im_gespraech(name: str, args: dict) -> bool:
+    return bool({name, immer_schluessel(name, args)} & _NUR_GESPRAECH)
+
+
+def _schon_erlaubt(name: str, args: dict, ctx: Ctx) -> bool:
+    keys = {name, immer_schluessel(name, args)}
+    return bool(keys & set(settings.get("tools.always_tools") or [])) or any((ctx.session_id, k) in GESPRAECH_OK for k in keys)
+
+
+async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
+    """Führt ein Werkzeug aus. Gibt (Ergebnis, Fehler?) zurück."""
+    t = finde(name)
     if not t:
         names = ", ".join(x.name for x in active_tools(ctx.allowed))
         return f"Werkzeug '{name}' gibt es nicht. Verfügbar: {names}", True
@@ -726,6 +846,9 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         return f"Werkzeug '{name}' ist ausgeschaltet.", True
     if not isinstance(args, dict):
         return "Argumente müssen ein JSON-Objekt sein.", True
+    if set(args) == {"_raw"}:
+        return "Die Angaben waren kein gültiges JSON (vielleicht abgeschnitten). Ruf das Werkzeug noch einmal vollständig auf, Langes in kleineren Teilen.", True
+    args = angaben(args, t.parameters)
     missing = [r for r in t.parameters.get("required") or [] if args.get(r) is None]
     if missing:
         return f"Fehlende Argumente: {', '.join(missing)}. Erwartet: {json.dumps(t.parameters.get('properties') or {}, ensure_ascii=False)}", True
@@ -737,7 +860,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
     if blocked:
         return blocked, True
     reason = t.needs_approval(args) if t.needs_approval else None
-    if reason and name in (settings.get("tools.always_tools") or []):
+    if reason and _schon_erlaubt(name, args, ctx):
         reason = None
     if extra_reason:
         reason = (reason + "\n" if reason else "") + extra_reason
@@ -768,7 +891,8 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
                 return "Die Sicherheitsprüfung hat das als gefährlich eingestuft und abgelehnt. Mach es anders oder frag den Nutzer.", True
             mode = "auto" if verdict == "APPROVE" else "ask"
         if mode == "ask" and not await ctx.approve(name, reason, args):
-            return "Der Nutzer hat diese Aktion NICHT erlaubt. Mach es anders oder frag nach.", True
+            ctx.stats["abgelehnt"] = True  # was danach noch geplant war, baut vielleicht darauf auf (siehe schleife.py)
+            return "Der Nutzer hat diese Aktion NICHT erlaubt. Versuch sie nicht auf einem anderen Weg. Frag nach, was er stattdessen möchte.", True
     # Tresor: Platzhalter {{tresor:Name}} erst jetzt durch echte Werte ersetzen
     from . import vault
     used = vault.find_placeholders(args)
@@ -792,6 +916,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
             if not ctx.approve or not await ctx.approve("tresor", f"Geheimnis „{', '.join(need)}“ im Werkzeug „{name}“ benutzen.\n"
                                                                    f"Ziel: {ziel}\n"
                                                                    f"(Der Wert bleibt verborgen – auch vor der KI.)", {"secrets": need, "tool": name, "host": host}):
+                ctx.stats["abgelehnt"] = True
                 return "Der Nutzer hat die Benutzung dieses Geheimnisses NICHT erlaubt.", True
             ok_set += [f"{vault._norm(p)}|{name}|{host}" for p in need]
         args = vault.fill(args, [])

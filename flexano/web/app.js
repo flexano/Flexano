@@ -384,6 +384,7 @@ function reglerLabel() {
 async function setLevel(n) { await setSetting("regler.level", n); $("chatRegler").value = n; reglerLabel(); toast(t("Regler: {n} · {name}", { n, name: LEVEL_INFO[n][1] })); if ($("p-regler").classList.contains("on")) renderRegler(); }
 
 // ---------------------------------------------------------------- Live-Ereignisse
+const DONE_AP = new Set();  // schon beantwortete Rückfragen (die Antwort kann schneller da sein als die Karte)
 function listenEvents() {
   const es = new EventSource("/api/events");
   es.onmessage = (e) => {
@@ -397,10 +398,9 @@ function listenEvents() {
     if (ev.type === "capabilities") { if (ev.fixed?.length) toast("✅ " + t("Selbst eingerichtet:") + " " + ev.fixed.join(" · "), 9000); if (ev.new?.length) toast("ℹ️ " + t("Fähigkeiten-Check: {liste} – ansehen unter Einstellungen → Fähigkeiten-Check", { liste: ev.new.join(", ") }), 9000); loadCapsHome(); }
     if (ev.type === "learned") toast("🧠 " + t("Gelernt ({was}): {text}", { was: { skill: t("Skill"), user: t("über dich"), memory: t("Notiz"), lesson: t("Lektion"), agent: t("Agent"), werkzeug: t("Werkzeug") }[ev.what] || ev.what, text: ev.text }), 7000);
     if (ev.type === "approval") setTimeout(() => {
-      if (document.getElementById("ap-" + ev.id) || document.getElementById("vap-" + ev.id)) return;
-      $("qDock").insertAdjacentHTML("beforeend", `<div class="question approval" id="ap-${ev.id}"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das? ({tool})", { tool: esc(ev.tool) })}</b><pre style="white-space:pre-wrap;max-height:160px;overflow:auto">${esc(ev.reason)}</pre>
-        <div class="row"><button class="btn pri sm" onclick="answer('${ev.id}',true)">${t("Erlauben")}</button><button class="btn sm" onclick="answer('${ev.id}',true,true)">${t("Immer erlauben")}</button><button class="btn sm bad" onclick="answer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`);
+      if (!DONE_AP.has(ev.id) && !document.getElementById("ap-" + ev.id) && !document.getElementById("vap-" + ev.id)) $("qDock").insertAdjacentHTML("beforeend", approvalHtml(ev));
     }, 500);
+    if (ev.type === "approval_done") { DONE_AP.add(ev.id); approvalDone(ev.id); }
     if (ev.type === "final" && ev.source && ev.source !== "dashboard") loadSessions();
     if (ev.type === "team_live") teamLive(ev);
     if (ev.type === "browser_frame") {
@@ -571,8 +571,8 @@ async function loadStats() {
 }
 
 // ================================================================ STÄRKE
-const STR_INFO = { schnell: [t("Schnell"), "zap", t("Flott & sparsam – ohne Plan und Prüfer. Für Fragen und Kleinkram.")], medium: [t("Medium"), "gauge", t("Plant größere Aufgaben und prüft jeden Schritt.")],
-  stark: [t("Stark"), "flame", t("Gründlich: Plan, Prüfer, Schlusskontrolle. Empfohlen.")], ultra: [t("Ultra"), "rocket", t("Alles an: Rat der Modelle, Doppelprüfung, mehr Zeit. Langsamer.")],
+const STR_INFO = { schnell: [t("Schnell"), "zap", t("Flott & sparsam – ohne Plan und Prüfer. Für Fragen und Kleinkram.")], medium: [t("Medium"), "gauge", t("Plant große Aufgaben und schaut hin, wenn etwas auffällt.")],
+  stark: [t("Stark"), "flame", t("Gründlich: denkt mehr nach, Plan, Prüfer und Schlusskontrolle, wenn es sich lohnt. Empfohlen.")], ultra: [t("Ultra"), "rocket", t("Alles an: Rat der Modelle, Doppelprüfung, mehr Zeit. Langsamer.")],
   eigene: [t("Eigene"), "sliders-horizontal", t("Genau deine Booster-Einstellungen von unten.")] };
 let STRENGTH_CUR = null;
 function curStrength() { return STRENGTH_CUR || get("boost.strength") || "stark"; }

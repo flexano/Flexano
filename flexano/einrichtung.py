@@ -491,6 +491,8 @@ def wizard(section: str | None = None):
 # ------------------------------------------------------------------ Im Terminal chatten
 def terminal_chat():
     from .agent import Agent, resolve_approval
+    from .tools import alle_laden
+    alle_laden()
 
     sid = store.new_session(source="terminal")
     print(_t("Flexano im Terminal. /neu = neues Gespräch, /regler 0-3, /exit = beenden") + "\n")

@@ -1,6 +1,6 @@
 """Lokaler Server: Dashboard + API."""
 from __future__ import annotations
-from .fehler import swallowed
+from .fehler import nebenbei, swallowed
 
 import asyncio
 import hashlib
@@ -48,9 +48,9 @@ async def lifespan(app):
     tasks = [asyncio.create_task(scheduler.loop(broadcast)), asyncio.create_task(automation.loop(broadcast))]
     telegram.restart()
     from . import speech as _speech
-    asyncio.create_task(_speech.discover())
+    nebenbei(_speech.discover())
     from . import remote as _rem
-    asyncio.create_task(_rem.autostart_tunnel())
+    nebenbei(_rem.autostart_tunnel())
     channels.restart()
     devkit.write_guide_and_helpers()
     await extensions.load_all()
@@ -63,8 +63,8 @@ async def lifespan(app):
         fixed = [f for f in rep["findings"] if f["fixed"]]
         if fixed:
             await broadcast({"type": "job_done", "name": "🩺 Doktor", "text": f"{len(fixed)} Problem(e) beim Start selbst repariert."})
-    asyncio.create_task(first_check())
-    asyncio.create_task(mcp.start_all())
+    nebenbei(first_check())
+    nebenbei(mcp.start_all())
     store.log("Flexano gestartet")
     yield
     try:  # Tunnel beim Beenden mitnehmen (startet beim nächsten Start von selbst wieder, wenn er an war)
@@ -184,7 +184,7 @@ def _security_alert(title: str, text: str):
     store.log(f"{title}: {text}", "warn")
     try:
         from . import channels
-        asyncio.get_running_loop().create_task(channels.deliver(title, text, settings.get("remote.alert_target") or "dashboard", "", broadcast))
+        nebenbei(channels.deliver(title, text, settings.get("remote.alert_target") or "dashboard", "", broadcast))
     except Exception:
         swallowed()
 
@@ -422,7 +422,7 @@ async def save_settings(body: dict):
     if "telegram" in data and settings.get("telegram.enabled") != old_tg:
         telegram.restart()
     elif i18n.current() != old_lang:  # Befehls-Menüs in der neuen Sprache anmelden
-        asyncio.create_task(_menus_neu())
+        nebenbei(_menus_neu())
     if "models" in data and "request_timeout" in data["models"]:
         providers._http = None
     return {"ok": True}
@@ -538,23 +538,25 @@ async def chat(body: dict):
         if ev["type"] in ("learned", "approval"):
             await broadcast(ev)
         if ev["type"] in ("approval", "question") and not voice:
-            asyncio.create_task(push_mod.run_needs(ev, sid))
+            nebenbei(push_mod.run_needs(ev, sid))
+
+    ag = agent_mod.Agent(emit, source="dashboard", profile=prof, regler=regler, strength=body.get("strength") or None,
+                         incognito=bool(body.get("incognito")), voice=voice)
+    ag.extra_context = str(body.get("context") or "")[:600]
 
     async def runner():
         try:
-            ag = agent_mod.Agent(emit, source="dashboard", profile=prof, regler=regler, strength=body.get("strength") or None,
-                                 incognito=bool(body.get("incognito")), voice=voice)
-            ag.extra_context = str(body.get("context") or "")[:600]
             answer = await ag.run(text, sid, images=images or None, files=files or None)
             if not voice and not body.get("incognito"):
-                asyncio.create_task(push_mod.run_done(answer, time.time() - started, sid, want_push))
+                nebenbei(push_mod.run_done(answer, time.time() - started, sid, want_push))
         except asyncio.CancelledError:
-            q.put_nowait({"type": "final", "text": "⏹ Abgebrochen.", "session": sid, "cancelled": True})
+            q.put_nowait({"type": "final", "text": ag.abbruch_text, "session": sid, "cancelled": True})
         except Exception as e:
+            swallowed()
             await q.put({"type": "error", "text": str(e)})
             await q.put({"type": "final", "text": f"⚠️ {e}", "session": sid})
 
-    asyncio.create_task(runner())
+    nebenbei(runner())
 
     async def stream():
         yield f"data: {json.dumps({'type': 'session', 'session': sid})}\n\n"
@@ -618,7 +620,7 @@ async def sessions(archived: int = 0, project: str | None = None):
 async def session_patch(sid: str, body: dict):
     store.session_update(sid, **body)
     if body.get("project"):
-        asyncio.create_task(agent_mod.summarize_session(sid))
+        nebenbei(agent_mod.summarize_session(sid))
     return store.session_get(sid)
 
 
@@ -791,7 +793,7 @@ async def run_job(jid: str):
     job = store.q("SELECT * FROM jobs WHERE id=?", (jid,), one=True)
     if not job:
         raise HTTPException(404)
-    asyncio.create_task(scheduler.run_job(job, broadcast))
+    nebenbei(scheduler.run_job(job, broadcast))
     return {"ok": True}
 
 
@@ -951,7 +953,7 @@ async def apps_logout(name: str):
 async def apps_ha_install():
     if appkatalog.HA_INSTALL["running"]:
         raise HTTPException(409, _t("Läuft schon"))
-    asyncio.create_task(appkatalog.ha_install())
+    nebenbei(appkatalog.ha_install())
     return {"ok": True}
 
 
@@ -1259,7 +1261,7 @@ async def webhook(tid: str, request: Request, secret: str = ""):
     if not t:
         raise HTTPException(404, _t("Webhook nicht gefunden"))
     payload = (await request.body()).decode("utf-8", "replace")[:8000] if request.method == "POST" else str(dict(request.query_params))
-    asyncio.create_task(automation.fire(t, f"Webhook-Aufruf mit Daten:\n{features.untrusted(payload, 'Webhook')}", broadcast))
+    nebenbei(automation.fire(t, f"Webhook-Aufruf mit Daten:\n{features.untrusted(payload, 'Webhook')}", broadcast))
     return {"ok": True, "msg": _t("Auftrag gestartet")}
 
 
@@ -1313,7 +1315,7 @@ async def scout_bench(body: dict):
     if automation.BENCH["running"]:
         raise HTTPException(409, _t("Läuft schon"))
     refs = body.get("refs") or []
-    asyncio.create_task(automation.benchmark(refs))
+    nebenbei(automation.benchmark(refs))
     return {"ok": True}
 
 
@@ -1322,7 +1324,7 @@ async def scout_bench(body: dict):
 async def nightshift_now():
     if automation.SLEEP["running"]:
         raise HTTPException(409, _t("Flexano schläft gerade schon."))
-    asyncio.create_task(automation.nightshift(broadcast))
+    nebenbei(automation.nightshift(broadcast))
     return {"ok": True}
 
 
@@ -1361,7 +1363,7 @@ async def plan_now():
     from . import plan as plan_mod
     if plan_mod.RUN["running"]:
         raise HTTPException(409, _t("Läuft schon"))
-    asyncio.create_task(plan_mod.check(broadcast, force=True))
+    nebenbei(plan_mod.check(broadcast, force=True))
     return {"ok": True}
 
 

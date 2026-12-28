@@ -21,7 +21,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
-from . import ablage
+from . import ablage, kontext
 from . import modellwechsel as mw
 from .config import DATA, settings
 from .fehler import swallowed
@@ -83,6 +83,21 @@ def wartezeit(msg: str) -> float | None:
     """Nach wie vielen Sekunden geht es laut Anbieter wieder? None = hat er nicht gesagt."""
     m = _WIEDER.search(msg or "") or _DELAY.search(msg or "")
     return dauer(m.group(1)) if m else None
+
+
+def spanne(secs: float) -> str:
+    """„14 Min.“, „3 Std.“ – für Meldungen."""
+    return f"{secs / 3600:.0f} Std." if secs >= 5400 else f"{max(1, int(secs // 60))} Min."
+
+
+def grund(e: Exception) -> str:
+    """Kurzer Grund statt roher Fehlermeldung: „Limit“, „Tageslimit erreicht, etwas frei in 14 Min.“"""
+    m = str(e)
+    art = "zeit" if isinstance(e, asyncio.TimeoutError) else getattr(e, "kind", "") or fehlerart(m)
+    wait = getattr(e, "retry_in", None) or wartezeit(m) or 0
+    return {"zeit": "zu langsam", "tag": "Tageslimit erreicht" + (f", etwas frei in {spanne(wait)}" if wait >= 60 else ""), "limit": "Limit",
+            "zu_gross": "Anfrage zu lang", "guthaben": "Guthaben aufgebraucht", "key": "Key abgelehnt", "weg": "gibt es dort nicht mehr",
+            "verbindung": "keine Verbindung", "stoerung": "Anbieter gestört" + (f" ({m[:3]})" if m[:3].isdigit() else "")}.get(art) or m.split(":", 1)[0][:40] or "Fehler"
 
 
 def _kopf_wartezeit(headers) -> float | None:
@@ -238,7 +253,7 @@ def _pausieren(ref: str, e: ProviderError) -> None:
 # ------------------------------------------------------------------ Was die Anbieter über ihre Limits sagen
 GRENZEN_FILE = DATA / "modell-grenzen.json"
 _GRENZE_VORGABE = {"groq": 8000}  # Gratis-Zugang: so viele Tokens pro Minute, also auch höchstens so viel auf einmal
-STAND: dict[str, dict] = {}       # Modell → {"max": Tokens je Anfrage, "tag": …, "tag_rest": …, "tag_bis": …, "min_rest": …, "min_bis": …}
+STAND: dict[str, dict] = {}       # Modell → {"max": Tokens je Anfrage, "fenster": gilt das für Frage + Antwort?, "tag": …, "tag_rest": …, "tag_bis": …, "min_rest": …, "min_bis": …}
 _stand_da = False
 
 
@@ -248,17 +263,19 @@ def _stand(ref: str) -> dict:
         _stand_da = True
         for k, v in ablage.read_json(GRENZEN_FILE, {}, dict).items():
             if isinstance(v, dict) and v.get("ts", 0) > time.time() - 14 * 86400:
-                STAND.setdefault(k, {}).update({x: v[x] for x in ("max", "ts") if x in v})
+                STAND.setdefault(k, {}).update({x: v[x] for x in ("max", "ts", "fenster") if x in v})
     return STAND.setdefault(ref, {})
 
 
-def _grenze_merken(ref: str, tokens: int) -> None:
+def _grenze_merken(ref: str, tokens: int, fenster: bool = False) -> None:
     s = _stand(ref)
+    if s.get("fenster") and not fenster and s["max"] < tokens:
+        return  # das Fenster des Modells ist kleiner als das Limit pro Minute: das kleinere zählt
     neu = s.get("max") != tokens
-    s.update(max=tokens, ts=time.time())
+    s.update(max=tokens, ts=time.time(), fenster=fenster)
     if neu:
         try:
-            ablage.write_json(GRENZEN_FILE, {k: {"max": v["max"], "ts": v["ts"]} for k, v in STAND.items() if v.get("max")})
+            ablage.write_json(GRENZEN_FILE, {k: {"max": v["max"], "ts": v["ts"], "fenster": bool(v.get("fenster"))} for k, v in STAND.items() if v.get("max")})
         except OSError:
             swallowed()
 
@@ -267,6 +284,11 @@ def grenze(ref: str) -> int:
     """Wie viele Tokens passen höchstens in eine Anfrage an dieses Modell? 0 = keine bekannte Grenze."""
     ref = mw.current(ref)
     return int(_stand(ref).get("max") or _GRENZE_VORGABE.get(ref.split(":", 1)[0], 0))
+
+
+def fenster(ref: str) -> bool:
+    """Gilt die Grenze für Frage und Antwort zusammen (Kontext-Fenster des Modells) statt pro Minute?"""
+    return bool(_stand(mw.current(ref)).get("fenster"))
 
 
 def _kopfzeilen(ref: str, h) -> None:
@@ -292,10 +314,16 @@ def _kopfzeilen(ref: str, h) -> None:
 
 def _grenze_aus_fehler(ref: str, msg: str) -> None:
     """„Limit 8000, Requested 9611“, „maximum context length is 8192 tokens“, „210000 tokens > 200000 maximum“ → merken."""
-    m = (re.search(r"tokens per minute.{0,20}?limit\D{0,3}(\d{3,8})", msg, re.I | re.S) or re.search(r"maximum context length (?:is|of) (\d{3,8})", msg, re.I)
+    minute = re.search(r"tokens per minute.{0,20}?limit\D{0,3}(\d{3,8})", msg, re.I | re.S)
+    m = (minute or re.search(r"maximum context length (?:is|of) (\d{3,8})", msg, re.I)
          or re.search(r">\s*(\d{3,8}) maximum", msg, re.I) or re.search(r"context (?:window|length|size)\D{1,20}(\d{3,8})", msg, re.I))
     if m and 1000 <= int(m.group(1)) <= 5_000_000:
-        _grenze_merken(ref, int(m.group(1)))
+        _grenze_merken(ref, int(m.group(1)), fenster=not minute)
+
+
+def sparen(ref: str) -> bool:
+    """Hat das Modell ein Tageslimit? Dann nicht für Nebenaufgaben verbrauchen, solange es andere gibt."""
+    return bool(_stand(mw.current(ref)).get("tag")) or ref.split(":", 1)[0] in ("groq", "openrouter", "gemini")
 
 
 def knapp(ref: str) -> bool:
@@ -616,6 +644,9 @@ async def _openai_chat(conf, model, messages, tools, temperature, max_tokens, on
     elif patience:
         limit = min(limit, patience)
     timeout = httpx.Timeout(limit, connect=min(10, limit))
+    if fenster(ref):  # Frage und Antwort teilen sich den Platz: nicht mehr verlangen, als noch hineinpasst
+        frage = kontext.gewicht(messages) + kontext.tokens(json.dumps(tools, ensure_ascii=False) if tools else "")
+        max_tokens = max(256, min(int(max_tokens or 8192), int(grenze(ref) - 1.08 * frage - 60)))
     stream = bool(on_text) and ref not in _NO_STREAM
     body = _anfrage(ref, model, messages, tools, temperature, max_tokens, stream)
     tries = 0
@@ -798,7 +829,7 @@ def _claude_fehler(e) -> ProviderError:
     return ProviderError(f"Claude {status or ''}: {text}".replace(" :", ":"), retryable=True, kind=kind, retry_in=_kopf_wartezeit(head))
 
 
-async def _anthropic_chat(conf, model, messages, tools, max_tokens, on_text=None) -> Reply:
+async def _anthropic_chat(conf, model, messages, tools, max_tokens, on_text=None, nur_text: bool = False) -> Reply:
     import anthropic
     client = _anthropic_client(conf["key"], conf.get("base_url"))
     ref = conf["ref"]
@@ -815,6 +846,8 @@ async def _anthropic_chat(conf, model, messages, tools, max_tokens, on_text=None
         if tools:
             kw["tools"] = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["parameters"],
                             **({"eager_input_streaming": True} if direkt and "eager" not in ohne else {})} for t in tools]
+            if nur_text:  # die Werkzeuge bleiben beschrieben (sonst gälte der Verlauf nicht mehr), benutzt werden darf keins
+                kw["tool_choice"] = {"type": "none"}
         if direkt:
             kw["cache_control"] = {"type": "ephemeral"}  # bei jeder Werkzeug-Runde kommt der ganze Verlauf erneut: der Anfang kostet dann nur noch einen Bruchteil
         effort = EFFORT.get() or settings.get("models.anthropic_effort", "medium")
@@ -875,13 +908,14 @@ async def _anthropic_chat(conf, model, messages, tools, max_tokens, on_text=None
 # ------------------------------------------------------------------ Öffentliche Funktionen
 async def chat(ref: str, messages: list, tools: list | None = None, temperature: float | None = None,
                max_tokens: int | None = None, *, on_text: Callable[[str | None], Awaitable[None]] | None = None,
-               patience: float | None = None) -> Reply:
+               patience: float | None = None, nur_text: bool = False) -> Reply:
     """Ein Aufruf. Meldet der Anbieter, dass es das Modell nicht gibt, sucht modellwechsel.py Ersatz und macht damit weiter.
     on_text(stück): bekommt die Antwort schon beim Schreiben (None = das bisher Gezeigte verwerfen).
-    patience: so viele Sekunden höchstens auf ein Lebenszeichen warten (wenn es andere Modelle gibt)."""
+    patience: so viele Sekunden höchstens auf ein Lebenszeichen warten (wenn es andere Modelle gibt).
+    nur_text: jetzt kein Werkzeug mehr benutzen, nur noch antworten."""
     asked = ref
     ref = mw.current(ref)
-    extra = {k: v for k, v in (("on_text", on_text), ("patience", patience)) if v}
+    extra = {k: v for k, v in (("on_text", on_text), ("patience", patience), ("nur_text", nur_text)) if v}
     try:
         rep = await _chat_once(ref, messages, tools, temperature, max_tokens, **extra)
     except ProviderError as e:
@@ -898,7 +932,7 @@ async def chat(ref: str, messages: list, tools: list | None = None, temperature:
 
 
 async def _chat_once(ref: str, messages: list, tools: list | None = None, temperature: float | None = None,
-                     max_tokens: int | None = None, on_text=None, patience: float | None = None) -> Reply:
+                     max_tokens: int | None = None, on_text=None, patience: float | None = None, nur_text: bool = False) -> Reply:
     pname, model = split_ref(ref)
     conf = provider_conf(pname)
     max_tokens = max_tokens or settings.get("models.max_tokens", 8192)
@@ -916,9 +950,9 @@ async def _chat_once(ref: str, messages: list, tools: list | None = None, temper
         c = {**conf, "key": keys[idx], "ref": ref}
         try:
             if c["kind"] == "anthropic":
-                rep = await _anthropic_chat(c, model, messages, tools, max_tokens, on_text)
+                rep = await _anthropic_chat(c, model, messages, tools, max_tokens, on_text, nur_text)
             else:
-                rep = await _openai_chat(c, model, messages, tools, temperature, max_tokens, on_text, patience)
+                rep = await _openai_chat(c, model, messages, None if nur_text else tools, temperature, max_tokens, on_text, patience)
         except ProviderError as e:
             _record(ref, 0, 0, time.time() - t0, idx + 1, False, e.kind)
             last_err = e

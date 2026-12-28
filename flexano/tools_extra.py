@@ -370,10 +370,7 @@ async def t_open_with(a, ctx):
 async def t_ask_user(a, ctx):
     if not ctx.ask:
         return "Rückfragen gehen hier nicht (Sub-Agent oder Automatik). Entscheide selbst sinnvoll und schreib dazu, was du angenommen hast."
-    t0 = time.time()
     ans = await ctx.ask(a.get("question", ""), a.get("options") or [], bool(a.get("multi")))
-    if ctx.stats.get("deadline"):
-        ctx.stats["deadline"] += time.time() - t0  # Wartezeit zählt nicht zur Zeitbremse
     if ans is None:
         return "Keine Antwort bekommen. Entscheide selbst sinnvoll und sag dem Nutzer am Ende, was du angenommen hast."
     if not ans:
@@ -403,11 +400,8 @@ async def t_secret_request(a, ctx):
         return f"Ist schon im Tresor. Benutze {{{{tresor:{name}}}}}."
     if not ctx.ask:
         return "Hier kann ich nicht nachfragen. Bitte den Nutzer, es im Dashboard unter „Tresor“ einzutragen."
-    t0 = time.time()
     ans = await ctx.ask(f"🔐 Flexano braucht „{name}“" + (f" – {a['why']}" if a.get("why") else ""), [], False,
                         {"name": name, "kind": a.get("kind") or "passwort", "why": a.get("why") or ""})
-    if ctx.stats.get("deadline"):
-        ctx.stats["deadline"] += time.time() - t0
     if not ans:
         return "Der Nutzer hat das Geheimnis nicht gegeben. Mach ohne weiter oder erkläre, was fehlt."
     return f"Der Nutzer hat es in den Tresor gelegt. Benutze jetzt {{{{tresor:{name}}}}} (der echte Wert wird automatisch eingesetzt)."
@@ -484,12 +478,16 @@ async def t_calendar(a, ctx):
 store.q("CREATE TABLE IF NOT EXISTS intents(id TEXT PRIMARY KEY, trigger TEXT, action TEXT, once INTEGER, created REAL, fired INTEGER DEFAULT 0, last REAL DEFAULT 0)")
 
 
+def _kommt_vor(wort: str, text: str) -> bool:
+    """Als Wort, nicht mitten in einem anderen: „Auto“ greift bei „Autos“, aber nicht bei „automatisch“. Lange Wörter auch am Anfang („Steuer“ → „Steuererklärung“)."""
+    ende = r"\w*" if len(wort) >= 5 else r"\w{0,2}"
+    return bool(re.search(rf"(?<!\w){re.escape(wort)}{ende}(?!\w)", text, re.I))
+
+
 def intents_matching(text: str) -> list[dict]:
-    t = (text or "").lower()
     out = []
     for it in store.q("SELECT * FROM intents"):
-        words = [w.strip().lower() for w in it["trigger"].split(",") if w.strip()]
-        if words and any(w in t for w in words):
+        if any(_kommt_vor(w.strip(), text or "") for w in it["trigger"].split(",") if w.strip()):
             out.append(it)
     return out
 

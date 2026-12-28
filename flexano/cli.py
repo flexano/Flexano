@@ -354,6 +354,8 @@ def cmd_chat(a=None):
 def cmd_ask(a):
     """Eine Frage stellen, Antwort ausgeben (gut für Skripte)."""
     from .agent import Agent
+    from .tools import alle_laden
+    alle_laden()
 
     async def emit(ev):
         if ev["type"] == "approval":

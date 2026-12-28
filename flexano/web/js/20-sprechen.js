@@ -388,7 +388,7 @@ async function voiceApproval(ev) {
   const short = String(ev.reason || ev.tool).split("\n")[0].slice(0, 140);
   const box = CALLMODE ? document.querySelector("#callBox .callcard") : $("voiceLog");  // im Anruf liegt das Anruf-Fenster über allem
   box.insertAdjacentHTML("beforeend", `<div class="approval" id="vap-${ev.id}" style="text-align:left"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das?")}</b><div class="small" style="margin:4px 0">${esc(short)}</div>
-    <div class="row"><button class="btn pri sm" onclick="vAnswer('${ev.id}',true)">${t("Erlauben")}</button><button class="btn sm" onclick="vAnswer('${ev.id}',true,true)">${t("Immer erlauben")}</button><button class="btn sm bad" onclick="vAnswer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`);
+    <div class="row"><button class="btn pri sm" onclick="vAnswer('${ev.id}',true)">${t("Erlauben")}</button>${alwaysBtn(ev, "vAnswer")}<button class="btn sm bad" onclick="vAnswer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`);
   $("voiceLog").scrollTop = 1e9; if (CALLMODE || $("p-voice").classList.contains("on")) document.querySelector("#qDock #ap-" + ev.id)?.remove();
   vState("speak", t("Frage …"), t("Erlauben geht nur mit dem Knopf")); await say(t("Darf ich das machen? {text}. Zum Erlauben drück bitte den Knopf. Nein kannst du auch sagen.", { text: plain(short) }));
   if (!$("vap-" + ev.id)) return;  // schon per Knopf beantwortet
@@ -398,9 +398,9 @@ async function voiceApproval(ev) {
   if (heard) await say(t("Zum Erlauben bitte den Knopf drücken."));
 }
 async function vAnswer(id, ok, always = false, heard = "") {
-  try { await api("POST", "/api/approvals/" + id, { ok, always }); } catch (e) {}
   const el = $("vap-" + id); if (el) el.outerHTML = `<div class="small muted">${ic(ok ? "circle-check" : "circle-x", "ic sm")} ${ok ? (always ? t("Immer erlaubt") : t("Erlaubt")) : t("Abgelehnt")}${heard ? ` („${esc(heard)}“)` : ""}</div>`;
-  document.querySelectorAll("#ap-" + id).forEach((e) => e.remove());
+  try { await api("POST", "/api/approvals/" + id, { ok, always }); } catch (e) {}
+  approvalDone(id);
   vState("think", t("Denke nach …"), "");
 }
 async function voiceQuestion(ev) {

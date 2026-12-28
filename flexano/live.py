@@ -213,21 +213,10 @@ def square(img):
     return out
 
 
-def _dauer(secs: float) -> str:
-    return f"{secs / 3600:.0f} Std." if secs >= 5400 else f"{max(1, int(secs // 60))} Min."
-
-
 def reason(ref: str, e) -> str:
     """Kurzer Grund statt roher Fehlermeldung: „qwen3.8-27b: Limit“."""
-    from .providers import fehlerart, wartezeit
-    m = str(e)
-    name = ref.split(":", 1)[-1].split("/")[-1]
-    art = "zeit" if isinstance(e, asyncio.TimeoutError) else fehlerart(m)
-    wait = wartezeit(m) or 0
-    why = {"zeit": "zu langsam", "tag": "Tageslimit erreicht" + (f", etwas frei in {_dauer(wait)}" if wait >= 60 else ""), "limit": "Limit",
-           "zu_gross": "Anfrage zu lang", "guthaben": "Guthaben aufgebraucht", "key": "Key abgelehnt", "weg": "gibt es dort nicht mehr",
-           "verbindung": "keine Verbindung", "stoerung": "Anbieter gestört" + (f" ({m[:3]})" if m[:3].isdigit() else "")}.get(art)
-    return f"{name}: {why or m.split(':', 1)[0][:40] or 'Fehler'}"
+    from .providers import grund
+    return f"{ref.split(':', 1)[-1].split('/')[-1]}: {grund(e)}"
 
 
 def retry_after(msg: str) -> float:

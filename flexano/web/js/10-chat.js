@@ -60,7 +60,19 @@ function setModel(el, ref, helpers, live = false) {
   m.title = (live ? t("Arbeitet gerade mit:") : t("Antwort von:")) + " " + ref + (hl.length ? "\n" + t("Helfer (Plan, Prüfen …):") + " " + hl.join(", ") : "");
   m.classList.toggle("live", live);
 }
-function setAnswer(el, text) { el.querySelector(".md").innerHTML = md(text); el.dataset.text = text; CHATLOG.push({ role: get("general.name") || "Flexano", text }); }
+function setAnswer(el, text) { cancelAnimationFrame(el._raf); el._live = null; el.querySelector(".md").innerHTML = md(text); el.dataset.text = text; CHATLOG.push({ role: get("general.name") || "Flexano", text }); }
+/** Die Antwort schon beim Schreiben zeigen. „reset“: Bisheriges war doch nicht die Antwort (Flexano benutzt erst noch ein Werkzeug). */
+function liveAnswer(el, ev) {
+  el._live = ev.reset ? ev.text || "" : (el._live || "") + ev.text;
+  if (el._live && el._live.length === (ev.text || "").length) workSet(el, t("Schreibt …"));
+  if (el._raf) return;
+  el._raf = requestAnimationFrame(() => {
+    el._raf = 0; if (el._live === null) return;
+    const b = $("msgs"), unten = b.scrollHeight - b.scrollTop - b.clientHeight < 80;  // wer gerade hochgescrollt hat, will lesen
+    el.querySelector(".md").innerHTML = md(el._live);
+    if (unten) scroll();
+  });
+}
 function copyMsg(b) { navigator.clipboard.writeText(b.closest(".msg").dataset.text || ""); toast(t("Kopiert")); }
 function speakMsg(b) { speak(b.closest(".msg").dataset.text || ""); }
 function retry() { const last = [...CHATLOG].reverse().find((m) => m.role === "Du"); if (last) { $("input").value = last.text; send(); } }
@@ -284,6 +296,7 @@ function handleEv(el, ev) {
       if (ev.name === "browser" && !el.querySelector(".bwmini")) { el.querySelector(".imgs").insertAdjacentHTML("afterbegin", `<div class="bwmini live" onclick="show('browser')" title="${t("Live ansehen & eingreifen")}"><span>🌐 ${t("live")}</span><img alt=""></div>`); scroll(); }
       break;
     case "tool_result": addEv(el, ev.error ? "bad" : "", pre + "↳", (ev.result || "").slice(0, 600)); break;
+    case "delta": if (!ev.depth) liveAnswer(el, ev); break;
     case "thinking": addEv(el, "", pre + "💭", ev.text.slice(0, 600)); break;
     case "text": addEv(el, "", pre + "💬", ev.text.slice(0, 900));
       if (!ev.depth && get("chat.progress") !== "aus" && ev.text.trim().length > 25) { el.querySelector(".prog").insertAdjacentHTML("beforeend", `<div class="progress-msg say">${md(ev.text.slice(0, 1200))}</div>`); scroll(); }
@@ -306,14 +319,25 @@ function handleEv(el, ev) {
       el.querySelector(".appr").insertAdjacentHTML("beforeend", questionHtml(ev)); document.querySelector("#qDock #q-" + ev.id)?.remove(); scroll(); break;
     case "show": if (!el.querySelector(`[onclick="openShow('${ev.item.id}')"]`)) el.querySelector(".imgs").insertAdjacentHTML("beforeend", showCardHtml(ev.item)); scroll(); break;
     case "extras": applyExtras(ev.status); break;
-    case "approval": {
-      const d = document.createElement("div"); d.className = "approval"; d.id = "ap-" + ev.id;
-      d.innerHTML = `<b>🔐 ${t("Darf ich das? ({tool})", { tool: esc(ev.tool) })}</b><pre>${esc(ev.reason)}</pre><div class="row"><button class="btn pri sm" onclick="answer('${ev.id}',true)">${t("Erlauben")}</button><button class="btn sm" onclick="answer('${ev.id}',true,true)">${t("Immer erlauben")}</button><button class="btn sm bad" onclick="answer('${ev.id}',false)">${t("Ablehnen")}</button></div>`;
-      el.querySelector(".appr").appendChild(d); scroll(); break;
-    }
+    case "approval": { el.querySelector(".appr").insertAdjacentHTML("beforeend", approvalHtml(ev)); document.querySelector("#qDock #ap-" + ev.id)?.remove(); scroll(); break; }
   }
 }
-async function answer(id, ok, always = false) { await api("POST", "/api/approvals/" + id, { ok, always }); document.querySelectorAll("#ap-" + id).forEach((e) => e.remove()); if (always) toast(t("Ab jetzt ohne Nachfrage erlaubt (änderbar unter Einstellungen → Werkzeuge)")); }
+/** Knopf „Immer erlauben“: Sehr Mächtiges gilt nur für dieses Gespräch, manches geht gar nicht auf Dauer. */
+function alwaysBtn(ev, fn) {
+  if (ev.always === "") return "";
+  return `<button class="btn sm" onclick="${fn}('${ev.id}',true,true)">${ev.always === "gespraech" ? t("In diesem Gespräch erlauben") : t("Immer erlauben")}</button>`;
+}
+function approvalHtml(ev) {
+  return `<div class="question approval" id="ap-${ev.id}"${ev.always === "gespraech" ? ' data-nur="1"' : ""}><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das? ({tool})", { tool: esc(ev.tool) })}</b><pre>${esc(ev.reason)}</pre>
+    <div class="row"><button class="btn pri sm" onclick="answer('${ev.id}',true)">${t("Erlauben")}</button>${alwaysBtn(ev, "answer")}<button class="btn sm bad" onclick="answer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`;
+}
+async function answer(id, ok, always = false) {
+  const nur = document.getElementById("ap-" + id)?.dataset.nur;
+  await api("POST", "/api/approvals/" + id, { ok, always }); approvalDone(id);
+  if (always) toast(nur ? t("In diesem Gespräch fragt Flexano dafür nicht mehr nach.") : t("Ab jetzt ohne Nachfrage erlaubt (änderbar unter Einstellungen → Werkzeuge)"));
+}
+/** Beantwortet oder abgelaufen – auch wenn das auf einem anderen Gerät passiert ist. */
+function approvalDone(id) { document.querySelectorAll(`#ap-${CSS.escape(id)}, #vap-${CSS.escape(id)}`).forEach((e) => e.remove()); }
 async function stopRun() { await api("POST", "/api/cancel", { session_id: SID }); toast(t("Gestoppt.")); }
 
 // ================================================================ Formulare aus dem Schema
@@ -352,7 +376,7 @@ async function renderRegler() {
   await refresh(); const lv = get("regler.level");
   const stc = curStrength(), ckc = get("boost.checker") || "normal";
   $("strengthCards").innerHTML = Object.entries(STR_INFO).map(([k, [l, i, d]]) => `<div class="lv ${k === stc ? "on" : ""} ${k === "eigene" ? "adv" : ""}" onclick="setStrength('${k}')"><b>${ic(i)}</b><div style="font-weight:600">${l}</div><div class="muted small">${d}</div>${metrics(...STR_COST[k])}</div>`).join("");
-  if (!$("checkerCards")) $("strengthCards").insertAdjacentHTML("afterend", `<h2>${t("Wie streng prüft Flexano? (Prüfer)")}</h2><p class="muted small">${t("Ein zweites Modell kontrolliert jeden Arbeitsschritt. Lockerer = schneller und braucht weniger Tokens. Strenger = zuverlässiger, aber dauert länger und verbraucht mehr Tokens.")}</p><div class="levels" id="checkerCards"></div><div id="activeSum"></div>`);
+  if (!$("checkerCards")) $("strengthCards").insertAdjacentHTML("afterend", `<h2>${t("Wie streng prüft Flexano? (Prüfer)")}</h2><p class="muted small">${t("Ein zweites Modell kontrolliert die Arbeit, wenn etwas auffällt – bei „Streng“ jeden Schritt. Lockerer = schneller und braucht weniger Tokens. Strenger = zuverlässiger, aber dauert länger und verbraucht mehr Tokens.")}</p><div class="levels" id="checkerCards"></div><div id="activeSum"></div>`);
   $("checkerCards").innerHTML = Object.entries(CHK_INFO).map(([k, [l, i, d, tm, kk, g]]) => `<div class="lv ${k === ckc ? "on" : ""}" onclick="setChecker('${k}')"><b>${ic(i)}</b><div style="font-weight:600">${l}</div><div class="muted small">${d}</div>${metrics(tm, kk, g)}</div>`).join("");
   $("activeSum").innerHTML = activeSummary();
   if (!$("fbCard")) $("activeSum").insertAdjacentHTML("afterend", `<h2>${t("Ersatz-Modelle (wenn eins am Limit ist)")}</h2><div class="card" id="fbCard"></div>`);
@@ -708,7 +732,7 @@ function toggleArchive() { ARCHIVE = !ARCHIVE; $("archBtn2").classList.toggle("o
 
 // ================================================================ PRÜFER & ERKLÄRUNGEN
 const CHK_INFO = { aus: [t("Aus"), "zap", t("Keine Kontrolle der Schritte."), 1, 1, 1], locker: [t("Locker"), "feather", t("Nur grobe Fehler werden zurückgeschickt."), 2, 2, 2],
-  normal: [t("Normal"), "scan-search", t("Ausgewogen: prüft, ob das Ziel belegt ist."), 3, 3, 3], streng: [t("Streng"), "shield-check", t("Prüft jeden Schritt genau, wiederholt notfalls mehrfach."), 5, 5, 5] };
+  normal: [t("Normal"), "scan-search", t("Schaut hin, wenn etwas auffällt: ein Fehler, nichts getan oder aufgegeben."), 3, 3, 3], streng: [t("Streng"), "shield-check", t("Prüft jeden Schritt genau, wiederholt notfalls mehrfach."), 5, 5, 5] };
 const STR_COST = { schnell: [1, 1, 2], medium: [2, 2, 3], stark: [3, 3, 4], ultra: [5, 5, 5], eigene: [3, 3, 3] };
 const dots = (n) => `<span class="dots">${"●".repeat(n)}<i>${"●".repeat(5 - n)}</i></span>`;
 function metrics(tm, k, g) { return `<div class="metr"><span title="${t("Dauer")}">${ic("clock", "ic sm")} ${t("Dauer")} ${dots(tm)}</span><span title="${t("Tokens / Verbrauch")}">${ic("coins", "ic sm")} ${t("Tokens")} ${dots(k)}</span><span title="${t("Genauigkeit")}">${ic("target", "ic sm")} ${t("Genauigkeit")} ${dots(g)}</span></div>`; }
