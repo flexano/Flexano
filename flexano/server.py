@@ -1054,7 +1054,7 @@ async def apps_ha_install_status():
 @app.post("/api/apps/homeassistant/melden")
 async def apps_ha_notify():
     """Home Assistant → Flexano: Webhook anlegen und die passenden Zeilen für Home Assistant liefern."""
-    ausloeser.speichern({"id": "homeassistant", "name": "Home Assistant meldet sich", "type": "webhook", "config": {},
+    ausloeser.speichern({"id": "homeassistant", "name": _t("Home Assistant meldet sich"), "type": "webhook", "config": {},
                              "prompt": "Sag dem Nutzer kurz und freundlich Bescheid, was Home Assistant meldet. "
                                        "Klingt es wichtig oder dringend (Alarm, Rauch, Wasser, Tür offen in der Nacht), sag das deutlich.",
                              "deliver": "dashboard", "enabled": True})
@@ -1063,12 +1063,12 @@ async def apps_ha_notify():
         from .remote import lan_ip
         host = lan_ip()
     url = f"http://{host}:{settings.get('server.port') or 8765}/api/hook/homeassistant?secret={ausloeser.holen('homeassistant')['config']['token']}"
-    yaml = ("# 1) In configuration.yaml einfügen, dann Home Assistant neu starten\n"
+    yaml = ("# 1) " + _t("In configuration.yaml einfügen, dann Home Assistant neu starten") + "\n"
             "rest_command:\n  flexano:\n"
             f"    url: \"{url}\"\n    method: POST\n    content_type: \"text/plain; charset=utf-8\"\n    payload: \"{{{{ message }}}}\"\n\n"
-            "# 2) Beispiel-Automatik (Einstellungen → Automationen → YAML bearbeiten)\n"
-            "alias: Haustür an Flexano melden\ntriggers:\n  - trigger: state\n    entity_id: binary_sensor.haustuer\n    to: \"on\"\n"
-            "actions:\n  - action: rest_command.flexano\n    data:\n      message: Die Haustür wurde geöffnet.\n")
+            "# 2) " + _t("Beispiel-Automatik (Einstellungen → Automationen → YAML bearbeiten)") + "\n"
+            "alias: " + _t("Haustür an Flexano melden") + "\ntriggers:\n  - trigger: state\n    entity_id: binary_sensor.haustuer\n    to: \"on\"\n"
+            "actions:\n  - action: rest_command.flexano\n    data:\n      message: " + _t("Die Haustür wurde geöffnet.") + "\n")
     return {"yaml": yaml, "local_only": host in ("127.0.0.1", "localhost")}
 
 

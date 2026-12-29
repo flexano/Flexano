@@ -13,6 +13,8 @@
     <string name="approval_title">Flexano fragt: Darf ich?</string>
     <string name="allow">Erlauben</string>
     <string name="deny">Ablehnen</string>
+    <string name="approval_long">Das ist länger. Bitte erst in der App ganz lesen.</string>
+    <string name="view">Ansehen</string>
     <string name="question_title">Flexano hat eine Frage</string>
     <string name="update_title">App-Update %1$s verfügbar</string>
     <string name="update_text">Tippen zum Installieren</string>

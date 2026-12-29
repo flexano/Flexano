@@ -98,3 +98,72 @@ def test_jede_auswahl_hat_einen_lesbaren_namen():
                 stand = stand[teil]
             assert stand in werte, pfad
     assert set(OPTIONEN) <= set(SCHEMA)
+
+
+def _nackt(s: str) -> str:
+    """JavaScript ohne Kommentare, Texte und Suchmuster – was in `${…}` steht, bleibt da."""
+    out, stapel, letzte, i, n = [], [], "", 0, len(s)
+    while i < n:
+        c = s[i]
+        if s.startswith("//", i):
+            i = s.find("\n", i) if s.find("\n", i) > 0 else n
+            continue
+        if s.startswith("/*", i):
+            i = s.find("*/", i) + 2
+            continue
+        if c in "\"'":
+            i += 1
+            while s[i] != c:
+                i += 2 if s[i] == "\\" else 1
+            out.append('""')
+            i, letzte = i + 1, '"'
+            continue
+        if c == "/" and (letzte == "" or letzte in "(,=:[!&|?{};+>" or re.search(r"\b(return|typeof|case)\s*$", "".join(out[-12:]))):
+            i, klammer = i + 1, False
+            while s[i] != "/" or klammer:
+                klammer = True if s[i] == "[" else False if s[i] == "]" else klammer
+                i += 2 if s[i] == "\\" else 1
+            i, letzte = i + 1, "x"
+            continue
+        if c == "`" or (c == "}" and stapel and stapel[-1] == 0):
+            if c == "}":
+                stapel.pop()
+            i += 1
+            while s[i] != "`" and not s.startswith("${", i):
+                i += 2 if s[i] == "\\" else 1
+            if s[i] == "`":
+                out.append(' "" ')
+                i, letzte = i + 1, '"'
+            else:
+                stapel.append(0)
+                out.append(" (")
+                i, letzte = i + 2, "("
+            continue
+        if stapel and c in "{}":
+            stapel[-1] += 1 if c == "{" else -1
+        out.append(c)
+        letzte = letzte if c.isspace() else c
+        i += 1
+    return "".join(out)
+
+
+def test_jeder_benutzte_name_ist_da():
+    """Wer einen Namen umbenennt oder entfernt, vergisst leicht eine Stelle – im Browser fällt das erst auf, wenn die Seite aufgeht."""
+    js = _nackt(_js())
+    da = set(re.findall(r"\b(?:const|let|var|function|class)\s+([\w$]+)", js)) | set(re.findall(r"window\.([\w$]+)\s*=", js))
+    da |= set(re.findall(r"[,{(]\s*([A-Z][A-Z0-9_]+)\s*(?==|,|\)|\})", js))
+    gross = set(re.findall(r"(?<![.\w$])([A-Z][A-Z0-9_]+)\b(?!\s*:[^:])", js))
+    fehlt = sorted(gross - da - {"CSS", "JSON", "URL"})
+    assert not fehlt, fehlt
+    for teil in re.findall(r"\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?:=>|\{)", js) + re.findall(r"(?:const|let|var)\s*([\[{][^;=]*[\]}])\s*(?==|\bof\b)", js):
+        da |= set(re.findall(r"[\w$]+", teil))  # Parameter und zerlegte Namen
+    for teil in re.findall(r"(?:const|let|var)\s+([^;]+);", js):
+        da |= set(re.findall(r"(?:^|,)\s*([\w$]+)\s*(?==|,|$)", teil))
+    da |= set(re.findall(r"([\w$]+)\s*=>", js)) | set(re.findall(r"([\w$]+)\s*\([^()]*\)\s*\{", js))
+    browser = set("""if for while switch catch return typeof function async await of in new delete void else do case throw import fetch setTimeout clearTimeout setInterval clearInterval
+        parseInt parseFloat isNaN isFinite Number String Boolean Array ArrayBuffer Object Map Set Date Math Promise RegExp Error Blob File FileReader FormData URL URLSearchParams AbortController
+        Audio AudioContext MediaRecorder EventSource WebSocket Notification Image Uint8Array Int16Array Float32Array DataView TextDecoder TextEncoder encodeURIComponent decodeURIComponent
+        requestAnimationFrame matchMedia getComputedStyle getSelection MutationObserver IntersectionObserver ResizeObserver structuredClone atob btoa addEventListener Event CustomEvent
+        KeyboardEvent MouseEvent DOMParser AudioWorkletNode SpeechSynthesisUtterance Option scrollTo super cancelAnimationFrame browser""".split())
+    fehlt = sorted(set(re.findall(r"(?<![.\w$])([a-zA-Z_$][\w$]*)\s*\(", js)) - da - browser)
+    assert not fehlt, fehlt

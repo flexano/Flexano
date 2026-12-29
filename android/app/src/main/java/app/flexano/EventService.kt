@@ -121,20 +121,26 @@ class EventService : Service() {
     }
 
     private fun approval(a: JSONObject) {
-        val id = a.optString("id"); if (id.isEmpty() || !shown.add("a$id") || App.foreground) return
-        val text = a.optString("reason").ifEmpty { a.optString("tool") }
+        // Ist die App gerade offen, steht die Frage dort. Gemerkt wird sie erst, wenn sie wirklich als Benachrichtigung kam –
+        // sonst bliebe sie stumm, wenn man die App vor der Antwort verlässt.
+        val id = a.optString("id"); if (id.isEmpty() || App.foreground || !shown.add("a$id")) return
+        val all = a.optString("reason").ifEmpty { a.optString("tool") }
+        // Nur was ganz zu lesen ist, lässt sich gleich hier erlauben. Längeres öffnet die App.
+        val whole = all.length <= 420 && all.count { it == '\n' } <= 9
+        val text = if (whole) all else all.take(400) + "…\n" + getString(R.string.approval_long)
         fun act(ok: Boolean) = PendingIntent.getBroadcast(this, notifId(id) + if (ok) 1 else 2,
             Intent(this, ActionReceiver::class.java).putExtra("kind", "approval").putExtra("id", id).putExtra("ok", ok),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = openApp("/#chat", notifId(id))
         nm().notify(notifId(id), NotificationCompat.Builder(this, App.CH_ASK).setSmallIcon(R.drawable.ic_notif)
-            .setContentTitle(getString(R.string.approval_title)).setContentText("${a.optString("tool")}: ${text.take(120)}")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(1500))).setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(openApp("/#chat", notifId(id)))
-            .addAction(0, getString(R.string.allow), act(true)).addAction(0, getString(R.string.deny), act(false)).build())
+            .setContentTitle(getString(R.string.approval_title)).setContentText(all.replace('\n', ' ').take(120))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(open)
+            .addAction(0, getString(if (whole) R.string.allow else R.string.view), if (whole) act(true) else open).addAction(0, getString(R.string.deny), act(false)).build())
     }
 
     private fun question(q: JSONObject) {
-        val id = q.optString("id"); if (id.isEmpty() || !shown.add("q$id") || App.foreground) return
+        val id = q.optString("id"); if (id.isEmpty() || App.foreground || !shown.add("q$id")) return
         val b = NotificationCompat.Builder(this, App.CH_ASK).setSmallIcon(R.drawable.ic_notif)
             .setContentTitle(getString(R.string.question_title)).setContentText(q.optString("question").take(140))
             .setStyle(NotificationCompat.BigTextStyle().bigText(q.optString("question").take(1500))).setPriority(NotificationCompat.PRIORITY_HIGH)

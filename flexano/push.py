@@ -11,6 +11,7 @@ import asyncio
 import time
 
 from .config import settings
+from .i18n import t as _t
 from . import store
 
 PRESENCE: dict[str, dict] = {}  # Browser-Tab → {"visible": bool, "ts": Zeit}
@@ -59,7 +60,7 @@ async def send(title: str, text: str, kind: str = "info", session: str = "", pho
         if ready:
             done, _ = await channels.melden(f"**{title}**\n\n{text}"[:3500], ready)
             if done:
-                where.append("Handy (" + ", ".join(done) + ")")
+                where.append(_t("Handy") + " (" + ", ".join(done) + ")")
     store.log(f"Push ({kind}): {title} → {', '.join(where) or 'nirgends'}")
     return ", ".join(where)
 
@@ -72,9 +73,9 @@ async def run_done(answer: str, seconds: float, session: str, asked: bool = Fals
             return
         if c["done"] == "weg" and watching():
             return
-    title = (store.session_get(session) or {}).get("title") or "Gespräch"
+    title = (store.session_get(session) or {}).get("title") or _t("Gespräch")
     short = " ".join((answer or "").split())
-    await send(f"✅ Fertig: {title[:60]}", short[:300] + ("…" if len(short) > 300 else ""), "asked" if asked else "done", session)
+    await send("✅ " + _t("Fertig: {titel}", titel=title[:60]), short[:300] + ("…" if len(short) > 300 else ""), "asked" if asked else "done", session)
 
 
 async def run_needs(ev: dict, session: str):
@@ -83,7 +84,7 @@ async def run_needs(ev: dict, session: str):
     if not c.get("need", True) or watching():
         return
     if ev["type"] == "approval":
-        text = f"Darf ich das? ({ev.get('tool', '')}) – {str(ev.get('reason', ''))[:200]}"
+        text = _t("Darf ich das?") + " " + str(ev.get("reason") or ev.get("tool") or "")[:220]
     else:
-        text = str(ev.get("question") or ev.get("text") or "Ich habe eine Rückfrage.")[:300]
-    await send("✋ Flexano braucht dich", text, "need", session, ohne=("telegram",))  # dort fragt Flexano gleich mit Knöpfen
+        text = str(ev.get("question") or ev.get("text") or _t("Ich habe eine Rückfrage."))[:300]
+    await send("✋ " + _t("Flexano braucht dich"), text, "need", session, ohne=("telegram",))  # dort fragt Flexano gleich mit Knöpfen

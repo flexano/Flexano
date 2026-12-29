@@ -40,9 +40,9 @@ def conf():
             pass
     tok = os.environ.get("FLEXANO_DEV_TOKEN") or c.get("token", "")
     if not tok:  # auf demselben PC wie Flexano: Schlüssel direkt aus Flexanos Datei nehmen
-        local = Path(__file__).resolve().parent / "data" / "secrets.json"
+        local = Path(os.environ.get("FLEXANO_HOME") or Path.home() / ".flexano").expanduser() / "secrets.json"
         try:
-            tok = json.loads(local.read_text()).get("dev_token", "")
+            tok = json.loads(local.read_text("utf-8")).get("dev_token", "")
         except Exception:
             pass
     return (os.environ.get("FLEXANO_URL") or c.get("url") or "http://localhost:8765").rstrip("/"), tok

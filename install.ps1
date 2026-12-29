@@ -108,13 +108,13 @@ foreach ($t in $Targets) {
     $s.Description = "Flexano starten und als Programm öffnen"
     $s.Save()
 }
-Say "OK Symbol 'Flexanos im Startmenü und auf dem Desktop" "Green"
+Say "OK Symbol 'Flexano' im Startmenü und auf dem Desktop" "Green"
 
 # 5) Kurz prüfen
 & $VPy -X utf8 -m flexano doctor *> $null
 Write-Host ""
 Say "Fertig! So geht's weiter:" "White"
-Say "  * Doppelklick auf 'Flexanos (Desktop oder Startmenü) - öffnet Flexano als eigenes Programm-Fenster"
+Say "  * Doppelklick auf 'Flexano' (Desktop oder Startmenü) - öffnet Flexano als eigenes Programm-Fenster"
 Say "  * Einrichten (KI-Anbieter, Telegram ...): flexano setup - oder einfach im Dashboard"
 Say "  * Alle Befehle: flexano hilfe"
 if ($NewPath) { Say "! 'flexano' geht in NEUEN Terminal-Fenstern (dieses kennt ihn schon)." "Yellow" }

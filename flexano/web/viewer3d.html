@@ -74,7 +74,20 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 5, 4)
 let grid = null, model = null, mixer = null, wire = false;
 const clock = new THREE.Clock();
 
-function resize() { const w = box.clientWidth, h = box.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+// Gezeichnet wird nur, wenn die Ansicht zu sehen ist und sich etwas ändert – sonst rechnet die Grafikkarte ohne Ende weiter, auch auf anderen Seiten
+let bestellt = false, zuSehen = true;
+function zeichne() { if (!bestellt) { bestellt = true; requestAnimationFrame(bild); } }
+function bild() {
+  bestellt = false;
+  if (!zuSehen || !box.clientWidth) return;
+  if (mixer) mixer.update(Math.min(0.1, clock.getDelta()));
+  const bewegt = controls.update();
+  renderer.render(scene, camera);
+  if (bewegt || mixer || controls.autoRotate) zeichne();
+}
+controls.addEventListener("change", zeichne); controls.addEventListener("start", zeichne);
+new IntersectionObserver((es) => { zuSehen = es[es.length - 1].isIntersecting; if (zuSehen) zeichne(); }).observe(box);
+function resize() { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); zeichne(); }
 addEventListener("resize", resize); resize();
 
 const neutral = () => new THREE.MeshStandardMaterial({ color: 0x8f93c9, metalness: 0.15, roughness: 0.55, side: THREE.DoubleSide });
@@ -107,7 +120,7 @@ function frameAll(dir = new THREE.Vector3(0.55, 0.5, 1.2)) {
   const r = Math.max(size.x, size.y, size.z) || 1;
   camera.position.copy(c).add(dir.normalize().multiplyScalar(r * 1.9));
   camera.near = r / 1000; camera.far = r * 1000; camera.updateProjectionMatrix();
-  controls.target.copy(c); controls.update();
+  controls.target.copy(c); controls.update(); zeichne();
 }
 
 try {
@@ -134,7 +147,7 @@ try {
   document.getElementById("msg").textContent = "⚠️ " + t("Konnte das 3D-Modell nicht laden:") + " " + e.message;
 }
 
-const tog = (id, fn) => { const b = document.getElementById(id); b.onclick = () => b.classList.toggle("on", fn()); };
+const tog = (id, fn) => { const b = document.getElementById(id); b.onclick = () => { b.classList.toggle("on", fn()); zeichne(); }; };
 tog("bRot", () => (controls.autoRotate = !controls.autoRotate));
 tog("bWire", () => { wire = !wire; model?.traverse((m) => m.isMesh && [].concat(m.material).forEach((x) => (x.wireframe = wire))); return wire; });
 tog("bGrid", () => { if (grid) grid.visible = !grid.visible; return grid?.visible; });
@@ -142,8 +155,6 @@ document.getElementById("bFit").onclick = () => model && frameAll();
 document.getElementById("bTop").onclick = () => model && frameAll(new THREE.Vector3(0.0001, 1, 0.0001));
 document.getElementById("bFront").onclick = () => model && frameAll(new THREE.Vector3(0, 0.15, 1));
 document.getElementById("bShot").onclick = () => { const a = document.createElement("a"); a.download = "3d-ansicht.png"; a.href = renderer.domElement.toDataURL("image/png"); a.click(); };
-
-renderer.setAnimationLoop(() => { if (mixer) mixer.update(clock.getDelta()); controls.update(); renderer.render(scene, camera); });
 </script>
 </body>
 </html>

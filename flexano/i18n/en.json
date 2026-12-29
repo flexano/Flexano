@@ -4804,5 +4804,17 @@
  "Abbilder": "Disk images",
  "Schriften": "Fonts",
  "Programme": "Programs",
- "Dokumente": "Documents"
+ "Dokumente": "Documents",
+ "Anfrage zu lang": "request too long",
+ "Beispiel-Automatik (Einstellungen → Automationen → YAML bearbeiten)": "Example automation (Settings → Automations → Edit in YAML)",
+ "Die Haustür wurde geöffnet.": "The front door was opened.",
+ "Haustür an Flexano melden": "Report front door to Flexano",
+ "Home Assistant meldet sich": "Home Assistant reports",
+ "Ich habe eine Rückfrage.": "I have a question.",
+ "In configuration.yaml einfügen, dann Home Assistant neu starten": "Add to configuration.yaml, then restart Home Assistant",
+ "Limit": "limit",
+ "Tageslimit erreicht, etwas frei in {zeit}": "daily limit reached, some free in {zeit}",
+ "zu langsam": "too slow",
+ "{n} Min.": "{n} min",
+ "{n} Std.": "{n} h"
 }

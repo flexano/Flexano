@@ -3,7 +3,7 @@
 
   python tools/ui_check.py [http://localhost:8765]
 
-Braucht ein laufendes Flexano und Chromium von Playwright (python -m playwright install chromium).
+Braucht ein laufendes Flexano und Google Chrome oder Chromium von Playwright (python -m playwright install chromium).
 Fehlercode 1, wenn auf irgendeiner Seite ein Fehler auftritt.
 """
 from __future__ import annotations
@@ -117,12 +117,16 @@ def overlaps(page, name: str) -> list[str]:
 def main() -> int:
     bad = 0
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        try:
+            b = p.chromium.launch()
+        except Exception:  # das eigene Chromium ist nicht geladen: ein installiertes Chrome tut es auch
+            b = p.chromium.launch(channel="chrome")
         page = b.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(f"JS-Fehler: {e}"))
         page.on("console", lambda m: errors.append(f"Konsole: {m.text}") if m.type == "error" else None)
-        page.goto(URL + "/", wait_until="networkidle")
+        page.goto(URL + "/")
+        page.wait_for_function("typeof S !== 'undefined' && S && S.schema")
         page.wait_for_timeout(1600)  # frische Installation springt nach 1,2 s zum Einrichtungs-Assistenten
         if errors:
             print("Start:", *errors, sep="\n  ")
@@ -170,7 +174,9 @@ def main() -> int:
             bad += bool(errors)
         # dieselbe Prüfung in Handy-Breite (dort wird es eng)
         page.set_viewport_size({"width": 390, "height": 844})
-        page.reload(wait_until="networkidle")
+        page.goto(URL + "/")  # nicht auf Ruhe im Netz warten: Manche Seiten laden dauernd nach
+        page.wait_for_function("typeof S !== 'undefined' && S && S.schema")
+        page.wait_for_timeout(1000)
         for name in PAGES:
             page.evaluate(f"show({name!r})")
             page.wait_for_timeout(400)

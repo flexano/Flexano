@@ -26,6 +26,7 @@ from . import ablage, kontext
 from . import modellwechsel as mw
 from .config import DATA, settings
 from .fehler import swallowed
+from .i18n import t as _t
 
 # Die Bibliothek für Claude wird erst beim ersten Claude-Aufruf geladen: Sie allein braucht mehr als eine Sekunde.
 
@@ -88,7 +89,7 @@ def wartezeit(msg: str) -> float | None:
 
 def spanne(secs: float) -> str:
     """„14 Min.“, „3 Std.“ – für Meldungen."""
-    return f"{secs / 3600:.0f} Std." if secs >= 5400 else f"{max(1, int(secs // 60))} Min."
+    return _t("{n} Std.", n=f"{secs / 3600:.0f}") if secs >= 5400 else _t("{n} Min.", n=max(1, int(secs // 60)))
 
 
 def grund(e: Exception) -> str:
@@ -96,9 +97,9 @@ def grund(e: Exception) -> str:
     m = str(e)
     art = "zeit" if isinstance(e, asyncio.TimeoutError) else getattr(e, "kind", "") or fehlerart(m)
     wait = getattr(e, "retry_in", None) or wartezeit(m) or 0
-    return {"zeit": "zu langsam", "tag": "Tageslimit erreicht" + (f", etwas frei in {spanne(wait)}" if wait >= 60 else ""), "limit": "Limit",
-            "zu_gross": "Anfrage zu lang", "guthaben": "Guthaben aufgebraucht", "key": "Key abgelehnt", "weg": "gibt es dort nicht mehr",
-            "verbindung": "keine Verbindung", "stoerung": "Anbieter gestört" + (f" ({m[:3]})" if m[:3].isdigit() else "")}.get(art) or m.split(":", 1)[0][:40] or "Fehler"
+    return {"zeit": _t("zu langsam"), "tag": _t("Tageslimit erreicht, etwas frei in {zeit}", zeit=spanne(wait)) if wait >= 60 else _t("Tageslimit erreicht"), "limit": _t("Limit"),
+            "zu_gross": _t("Anfrage zu lang"), "guthaben": _t("Guthaben aufgebraucht"), "key": _t("Key abgelehnt"), "weg": _t("gibt es dort nicht mehr"),
+            "verbindung": _t("keine Verbindung"), "stoerung": _t("Anbieter gestört") + (f" ({m[:3]})" if m[:3].isdigit() else "")}.get(art) or m.split(":", 1)[0][:40] or _t("Fehler")
 
 
 def _kopf_wartezeit(headers) -> float | None:
