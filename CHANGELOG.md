@@ -10,9 +10,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 **Bitte aktualisieren – diese Version schließt eine Sicherheitslücke.**
 
 **Sicherer**
-- **Freigabe von Befehlen:** Bestimmte Befehle konnten ohne Nachfrage laufen, wenn sie hinter einem harmlosen Befehl versteckt
-  waren (neue Zeile, einzelnes „&“) oder ein harmloses Programm zum Löschen benutzten (`find -delete`). Jetzt läuft nur noch
-  ohne Nachfrage, was Flexano vollständig versteht
+- **Freigabe von Befehlen:** Ohne Nachfrage läuft nur noch, was Flexano vollständig versteht. Bei allem anderen fragt es nach
 - **Schlüssel bleiben geheim:** Befehle und andere Werkzeuge kommen nicht mehr an gespeicherte Keys, Tresor und Anmeldungen –
   unabhängig davon, welche Ordner freigegeben sind. Zugriffe auf Flexanos private Daten werden immer nachgefragt, auch bei „Voll“
 - **Zweites Netz:** Bekannte Schlüssel werden aus Werkzeug-Ergebnissen entfernt, bevor die KI sie sieht
