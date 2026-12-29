@@ -46,13 +46,19 @@ def swallowed() -> None:
 _TASKS: set = set()  # laufende Hintergrund-Aufgaben: Python selbst hält sie nicht fest und räumt sie sonst mittendrin weg
 
 
-def nebenbei(coro) -> asyncio.Task:
+def nebenbei(coro, dauernd: bool = False) -> asyncio.Task:
     """Etwas im Hintergrund erledigen, ohne darauf zu warten. Statt `asyncio.create_task(…)`, wenn das Ergebnis niemand abholt:
-    Die Aufgabe läuft sicher zu Ende, und ein Fehler darin steht im Protokoll statt spurlos zu verschwinden."""
-    t = asyncio.get_running_loop().create_task(coro)
+    Die Aufgabe läuft sicher zu Ende, und ein Fehler darin steht im Protokoll statt spurlos zu verschwinden.
+    dauernd: hört von selbst nicht auf (Aufpasser, Mitleser) – darauf wartet beim Beenden niemand."""
+    t = asyncio.get_running_loop().create_task(coro, name="dauernd" if dauernd else None)
     _TASKS.add(t)
     t.add_done_callback(_done)
     return t
+
+
+def offen() -> bool:
+    """Läuft noch etwas im Hintergrund, das von selbst fertig wird?"""
+    return any(t.get_name() != "dauernd" for t in list(_TASKS))
 
 
 def stelle(exc: BaseException, sonst: str = "?") -> str:

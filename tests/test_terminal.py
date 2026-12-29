@@ -9,6 +9,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -258,3 +259,23 @@ def test_erweiterungen_im_terminal_ohne_hintergrund():
         return voll, info["module"].LIEF, werkzeuge
     voll, nur, werkzeuge = asyncio.run(go())
     assert sorted(voll) == [1, 2] and nur == [] and "tp" in werkzeuge
+
+
+def test_beim_beenden_wartet_niemand_auf_den_aufpasser_und_der_browser_geht_zu(chat, monkeypatch):
+    from flexano import browser, fehler
+    zu = []
+
+    async def close():
+        zu.append(1)
+        browser.B.ctx = None
+
+    async def start():
+        fehler.nebenbei(asyncio.sleep(60), dauernd=True)
+        fehler.nebenbei(asyncio.sleep(.3))
+    monkeypatch.setattr(browser.B, "ctx", object())
+    monkeypatch.setattr(browser, "close", close)
+    asyncio.run_coroutine_threadsafe(start(), chat.loop).result(5)
+    t = time.time()
+    assert fehler.offen()
+    chat.zu()
+    assert .2 < time.time() - t < 5 and zu == [1] and not fehler.offen()

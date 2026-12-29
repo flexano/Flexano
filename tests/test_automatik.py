@@ -83,7 +83,7 @@ async def _alles_fertig():
     from flexano import fehler
     for _ in range(200):
         await asyncio.sleep(0.01)
-        if not fehler._TASKS:
+        if not any(t.get_loop() is asyncio.get_running_loop() for t in fehler._TASKS):  # Reste aus anderen Tests zählen nicht
             return
 
 

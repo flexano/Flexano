@@ -124,7 +124,7 @@ async def _starten():
         B.cur = 0
         _note("Browser gestartet")
         if not B.watcher or B.watcher.done():
-            B.watcher = nebenbei(_aufpassen())
+            B.watcher = nebenbei(_aufpassen(), dauernd=True)
 
 
 async def _oeffne_programm(exe: str | None):

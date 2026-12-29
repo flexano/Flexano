@@ -266,7 +266,7 @@ async def load(name: str, hintergrund: bool = True) -> dict:
             await asyncio.wait_for(_call(mod.on_startup, api), LADEZEIT)
         if hintergrund and callable(getattr(mod, "run", None)):
             if inspect.iscoroutinefunction(mod.run):
-                info["task"] = nebenbei(_supervise(name, info))
+                info["task"] = nebenbei(_supervise(name, info), dauernd=True)
             else:
                 info["error"] = _t("run(flexano) muss mit „async def“ beginnen – die Hintergrund-Aufgabe läuft nicht.")
         store.log(f"Erweiterung geladen: {name}")

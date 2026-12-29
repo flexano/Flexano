@@ -190,6 +190,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - Die Suche unter „Mehr“ fand seit 2.0.0 keine Einstellungen mehr und fragte bei jedem Buchstaben den Skill-Katalog ab
 - Die Zahlen auf der Übersicht waren seit 2.0.0 unsichtbar
 - Neue Angaben zu dir hielt das Gedächtnis manchmal für schon bekannt und merkte sie sich nicht
+- Der Chat im Terminal wartete beim Beenden 20 Sekunden, wenn er vorher den eigenen Browser benutzt hatte
 - `flexano-dev` fand auf demselben PC den Entwickler-Schlüssel nicht
 - `pip install .` funktioniert (Fehler in `pyproject.toml`)
 

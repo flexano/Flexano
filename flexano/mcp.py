@@ -130,8 +130,8 @@ class Server(_App):
         self.proc = await asyncio.create_subprocess_exec(
             cmd, *_fill(self.conf.get("args") or [], self.name), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, env=env, limit=2 ** 24, **(osapi.hidden() if osapi.IS_WIN else {"start_new_session": True}))
-        nebenbei(self._reader(self.proc))
-        nebenbei(self._errors(self.proc))
+        nebenbei(self._reader(self.proc), dauernd=True)
+        nebenbei(self._errors(self.proc), dauernd=True)
         try:
             res = await self._ask("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": CLIENT}, 120)
             self.version = str(res.get("protocolVersion") or PROTOCOL)

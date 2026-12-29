@@ -355,12 +355,16 @@ class Chat:
         """Was noch nebenbei läuft (Lernen, Merken), darf fertig werden."""
         ende = time.time() + sekunden
         try:
-            while fehler._TASKS and time.time() < ende:
+            while fehler.offen() and time.time() < ende:
                 if time.time() > ende - sekunden + 1:
                     self.status(_t("Merke mir noch, was wichtig war … (Strg+C beendet sofort)"))
                 time.sleep(.1)
+            if (b := sys.modules.get("flexano.browser")) and b.B.ctx:  # seinen eigenen Browser ordentlich schließen
+                asyncio.run_coroutine_threadsafe(b.close(), self.loop).result(8)
         except KeyboardInterrupt:
             pass
+        except Exception:
+            fehler.swallowed()
         self.ruhe()
         self.loop.call_soon_threadsafe(self.loop.stop)
 
