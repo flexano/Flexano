@@ -17,6 +17,7 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
   unabhängig davon, welche Ordner freigegeben sind. Zugriffe auf Flexanos private Daten werden immer nachgefragt, auch bei „Voll“
 - **Zweites Netz:** Bekannte Schlüssel werden aus Werkzeug-Ergebnissen entfernt, bevor die KI sie sieht
 - „Immer erlauben“ merkt sich keine Programme mehr, die löschen oder beliebige andere Befehle starten
+- Adressen und Weiterleitungen prüfen Flexano und die Handy-App genauer
 
 **Neu: Live-Steuerung** (Extra-Funktion, erst einschalten)
 - **Mach es für mich:** Sag oder schreib, was du willst. Flexano sieht den Bildschirm, klickt und tippt selbst, und du kannst
@@ -109,7 +110,87 @@ Schlafen, Apps) und einen Kurztest für Windows, Mac und Linux – auch für das
 - Braucht eine Aufgabe eine ausgeschaltete Funktion, fragt Flexano, ob es sie einschalten darf
 - Die KI bekommt nur noch die Werkzeuge eingeschalteter Funktionen
 
+**Der Assistent selbst**
+- **Schneller und sparsamer:** Meist reicht eine Anfrage je Nachricht. Bisher gingen die Beschreibungen aller Werkzeuge bei jeder Frage mit und
+  sprengten die Limits der Gratis-Zugänge. Jetzt kommen nur die passenden mit, fehlende holt sich das Modell selbst
+- **Antworten erscheinen beim Schreiben** und gehen nach einer Unterbrechung weiter: Seite neu geladen, WLAN weg oder am Handy weitergelesen – nichts geht verloren
+- **Mehrere Gespräche gleichzeitig:** Während eines arbeitet, kannst du im nächsten schon weitermachen. Die Liste zeigt, wo gerade etwas läuft
+- **Abbrechen** behält, was schon geschrieben ist, und stoppt auch abgegebene Teilaufgaben. Ein Nein stoppt, was danach noch gekommen wäre
+- **Rückfragen zeigen alles:** Du siehst den ganzen Inhalt, bevor du etwas erlaubst, auch beim Sprechen, im Anruf und auf dem Handy. „Immer erlauben“ gilt nur für genau
+  diese Aktion, bei Heiklem nur für das Gespräch
+- **Inkognito** merkt sich das Gespräch, solange es offen ist. Gespeichert wird weiterhin nichts
+- **Gelöschte Gespräche** liegen 30 Tage im Papierkorb
+- **Gründlichere Recherche:** Mehrere Suchen gleichzeitig, höchstens zwei Treffer je Webseite, echte Quellenliste. Erfundene Quellen fliegen raus
+- **Suche im Internet ohne Key und Konto** über You.com und Exa; danach Bing, DuckDuckGo und Wikipedia
+
+**Neu: Dateien aufräumen**
+- „Räum meinen Download-Ordner auf“: Flexano verschiebt, benennt um und sortiert viele Dateien auf einmal. Du bekommst **eine** Rückfrage mit jedem Namen
+- Überschrieben wird nie etwas. Was weg soll, kommt für 30 Tage in den Papierkorb, und jedes Aufräumen lässt sich als Ganzes zurücknehmen
+  (Einstellungen → Sicherung & Papierkorb → „Aufgeräumte Dateien“)
+- „Was belegt so viel Platz?“ zeigt große, alte und doppelte Dateien, leere Ordner und abgebrochene Downloads
+- Systemordner, Schlüssel und Flexanos eigene Daten rührt es nicht an
+
+**Neu: Was heute noch geht**
+- Unter „Modelle & Keys“ und „Nutzung & Kosten“ steht, wie viele Anfragen du heute noch hast, wann neue dazukommen und bis wann ein Modell Pause macht. `/status` zeigt es auch
+- Pausen dauern genau so lange, wie der Anbieter sagt
+
+**Live-Steuerung kann mehr**
+- **Der Assistent hilft mit:** Was keinen Bildschirm braucht (Termin eintragen, etwas nachsehen, eine Notiz), erledigt er nebenbei. Er benutzt dieselben Modelle und dasselbe
+  Gedächtnis wie der Chat, aber nie Maus, Tastatur oder Terminal. Eingeschaltet ab Werk, abschaltbar mit „Assistent hilft mit“ auf der Seite „Live-Steuerung“
+- **Diktat:** „Schreib mit“ tippt, was du sagst, bis „Diktat Ende“. Läuft ohne KI, der Text bleibt auf dem PC
+- **Fenster nebeneinander**, Rechts- und Doppelklick in eigenen Worten. Gleich benannte Knöpfe bekommen Nummern
+- Alles auch auf Englisch. Auf der Seite steht jetzt, was du alles sagen kannst
+
+**Hören und Sprechen**
+- Antworten werden schon vorgelesen, während sie geschrieben werden
+- Aktuelle Stimmen und Erkennung bei OpenAI, Gemini, Mistral, ElevenLabs, Deepgram und Groq. Lange Aufnahmen gehen. Reine Geräusche verlassen den PC nicht
+- Piper-Stimmen (offline) lassen sich auf der Seite „Sprechen“ herunterladen
+
+**Automatik, Kalender und Notizen**
+- **Zeitpläne in Worten:** „jeden zweiten Montag um 18:30“ oder „alle 2 Stunden von 8 bis 20 Uhr“. Flexano zeigt sofort, was es verstanden hat
+- Fehlgeschlagene Läufe holt es nach. Erinnerungen kommen auch dann, wenn gerade kein Modell geht
+- **Auslöser** (neue Datei, geänderte Webseite, Aufruf von außen) haben eine eigene Seite
+- **Notizen:** frühere Fassungen und Papierkorb. Der Abgleich mit Notion, Hermes und OpenClaw verliert nichts mehr
+- **Kalender am Handy:** Monat mit Tagesliste, Woche als Liste. Automatische Läufe sind zusammengefasst
+
+**Bilder, Musik, Videos und 3D**
+- Bilder über aktuelle Modelle bei NVIDIA, Pollinations, OpenAI und Gemini. Filtert ein Anbieter ein Bild heraus, sagt Flexano das, statt ein schwarzes zu zeigen
+- Eigene Musik klingt voller. Ein Schnittplatz für Videos und Ton. Selbstgebautes sieht sich Flexano an, bevor es fertig meldet
+- **3D-Werkstatt:** Schrift mit Umlauten, echte Maße in Millimetern, richtig herum für den Drucker. Beim Ändern bleiben angehängte Teile erhalten. Meshy läuft über die neue
+  Schnittstelle (braucht dort ein bezahltes Konto)
+- Die 3D-Ansicht rechnet nur noch, wenn sich etwas bewegt. Vorher bremste sie den PC, auch auf anderen Seiten
+
+**Projekte, GitHub und Werkstatt**
+- Eigene Bilder und Daten im Projekt, Test wie beim Nutzer, Veröffentlichen in einem Schritt und mit allen Dateien
+- Eigene Erweiterungen laufen für sich und bremsen nichts mehr aus. Gelöschte liegen 30 Tage im Papierkorb
+
+**PC, Browser und Apps**
+- **Dateien finden und lesen:** Word, Excel, PowerPoint, PDF und mehr. Rechnen und Zeitangaben sind genauer
+- **Eigener Browser:** ein Tab je Aufgabe, ganze Formulare auf einmal, Hoch- und Herunterladen. Cookie-Hinweise lehnt er ab
+- **Apps (MCP)** starten nach einem Absturz von selbst neu und nennen den Grund. Ein Netzausfall meldet sie nicht mehr ab
+
+**Lokale Modelle**
+- Lange Gespräche werden nicht mehr still abgeschnitten. Aktuelle Empfehlungen, und das Herunterladen zeigt den Stand und lässt sich anhalten
+
+**Kanäle und Handy**
+- Dateien gehen in beide Richtungen. Rückfragen kommen wie im Dashboard, und Gespräche gehen nach einem Neustart weiter
+- Der Tunnel baut sich nach einer Störung selbst wieder auf
+- **Handy-App:** Lange Rückfragen öffnen erst die App, statt sich ungelesen erlauben zu lassen. Zu Hause geht es direkt übers WLAN. Alle Meldungen auch auf Englisch
+
+**Updates und Sicherung**
+- Hängt eine neue Version beim Start, geht Flexano von selbst auf die alte zurück. Der Fortschritt ist zu sehen
+- **Sicherung** jede Woche von selbst, mit Einspielen auf Knopfdruck
+- Einstellungen und Daten werden am Stück geschrieben. Ist eine Datei beschädigt, kommt sie aus der Sicherungskopie
+
+**Oberfläche**
+- Alles geht mit der Tastatur, Schrift und Kontraste sind besser lesbar, Englisch ist vollständig
+- Einstellungen haben verständliche Namen statt Kürzel, und die Suche findet sie auch darüber
+
 **Behoben**
+- Die Suche unter „Mehr“ fand seit 2.0.0 keine Einstellungen mehr und fragte bei jedem Buchstaben den Skill-Katalog ab
+- Die Zahlen auf der Übersicht waren seit 2.0.0 unsichtbar
+- Neue Angaben zu dir hielt das Gedächtnis manchmal für schon bekannt und merkte sie sich nicht
+- `flexano-dev` fand auf demselben PC den Entwickler-Schlüssel nicht
 - `pip install .` funktioniert (Fehler in `pyproject.toml`)
 
 ## 2.0.0 – Neuer Name: Flexano

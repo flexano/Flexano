@@ -17,7 +17,7 @@ Installieren, Einrichten und alle Terminal-Befehle: siehe [README](../README.md)
 - **Fähigkeiten-Check** (Einstellungen → Fähigkeiten-Check, Übersicht, `flexano check`): Reichen die Modelle für Denken, Prüfer, Bilder sehen, Hören, Sprechen, Telefonieren, Bilder malen, Musik und Video? Er zeigt, was fehlt, welcher Anbieter helfen würde, und richtet auf Knopfdruck ein, was mit deinen Keys geht. Einmal am Tag prüft er selbst – je nach Einstellung richtet er ein (**auto**), gibt nur Bescheid (**fragen**) oder ist aus.
 
 ## Chat-Befehle (Menü wie bei Telegram)
-Tipp im Chat „/“ – dann erscheint das Menü: `/anruf`, `/neu`, `/stopp`, `/regler`, `/staerke`, `/gedaechtnis`, `/sprache`, `/status`, `/check`, `/hilfe` (im Dashboard zusätzlich `/nebenbei`, `/inkognito`, `/vorlesen`).
+Tipp im Chat „/“ – dann erscheint das Menü: `/anruf`, `/neu`, `/stopp`, `/regler`, `/staerke`, `/gedaechtnis`, `/sprache`, `/status` (zeigt auch, wie viele Anfragen heute noch gehen), `/check`, `/hilfe` (im Dashboard zusätzlich `/nebenbei`, `/inkognito`, `/vorlesen`).
 - **Telegram:** Flexano meldet das Menü selbst an (Knopf „Menü“ neben dem Eingabefeld). Befehle mit Auswahl zeigen Knöpfe zum Antippen.
 - **Discord:** echte Slash-Befehle mit Auswahllisten, dazu `/frag` für Fragen im Server.
 - **Signal, Matrix, Slack, E-Mail:** haben kein Menü – die Befehle funktionieren trotzdem, `/hilfe` zeigt sie.
@@ -46,7 +46,7 @@ Richter vereint das Beste), **Modell je Aufgabe** (eigenes Modell fürs Programm
 
 ## Was Flexano kann
 
-- **PC**: Befehle, Dateien finden und lesen (auch PDF, Word, Excel …), Python, Programme/Webseiten öffnen, Screenshots, Zwischenablage, Tippen
+- **PC**: Befehle, Dateien finden und lesen (auch PDF, Word, Excel …), **Dateien aufräumen**, Python, Programme/Webseiten öffnen, Screenshots, Zwischenablage, Tippen
 - **Internet**: Suche (ohne Key und Konto über You.com und Exa, danach Bing/DuckDuckGo/Wikipedia; auf Wunsch mit eigenem
   Key bei Brave, Tavily …), Webseiten und PDFs aus dem Netz lesen, echtes **Wetter**, **Wikipedia**
 - **Bilder**: Bilder/Screenshots verstehen (auch per Telegram/Discord), **Bilder malen**
@@ -61,6 +61,13 @@ Richter vereint das Beste), **Modell je Aufgabe** (eigenes Modell fürs Programm
 - **Aufgabenliste** (Kanban), **Rückgängig** für jede Dateiänderung, **Papierkorb** für 30 Tage, **Inkognito-Chat**, Chat-Export, **Sicherung** (jede Woche von selbst) mit Einspielen
 - **Modell-Scout**: findet neue Modelle und benotet sie mit Tests
 - **MCP-Server** einbinden, Skills von Hermes/OpenClaw importieren
+
+## Dateien aufräumen
+- „Räum meinen Download-Ordner auf“, „Sortier die Fotos nach Jahr und Monat“, „Benenn die Bilder in Norderney 1, 2, 3 um“. Auch für viele Dateien kommt nur **eine** Rückfrage – mit jedem Namen.
+- **Überschrieben wird nie etwas.** Gibt es den Namen schon, kommt eine Nummer dazu. Was weg soll, liegt 30 Tage im Papierkorb.
+- **Alles auf einmal zurücknehmen:** „Mach das rückgängig“ oder Einstellungen → Sicherung & Papierkorb → „Aufgeräumte Dateien“.
+- „Was belegt so viel Platz?“ zeigt große, alte und doppelte Dateien, leere Ordner und abgebrochene Downloads. Dabei wird nichts verändert.
+- Systemordner, Schlüssel-Ordner und Flexanos eigene Daten rührt es nicht an.
 
 ## Aufbau des Dashboards
 - **Einfache Ansicht** (Standard): Jede Seite zeigt nur das Wichtigste. Zahlen, Tabellen und Profi-Einstellungen liegen hinter „Mehr anzeigen“. Wer alles auf einmal sehen will, schaltet unter Einstellungen → „Einfache Ansicht“ (oder Aussehen → Ansicht) um.
@@ -86,6 +93,9 @@ Unter „Regler & Stärke“ steht bei jeder Wahl, was sie für **Dauer, Tokens 
 - **Bilder verstehen:** automatisch, immer beschreiben lassen (geht mit jedem Textmodell) oder direkt ans Hauptmodell.
 
 ## Chats & Projekte
+- **Mehrere Gespräche gleichzeitig:** Während Flexano in einem Gespräch arbeitet, kannst du im nächsten schon schreiben. Ein kleiner Kreis in der Liste zeigt, wo gerade etwas läuft.
+- **Antworten gehen weiter**, auch wenn du die Seite neu lädst, das WLAN kurz weg ist oder du am Handy weiterliest.
+- **Gelöschte Gespräche** liegen 30 Tage im Papierkorb (Einstellungen → Sicherung & Papierkorb).
 - Jeder Chat lässt sich **umbenennen, anpinnen, archivieren, in ein Projekt verschieben oder löschen**: über die drei Punkte oder einen Rechtsklick.
 - **Projekte** bündeln Chats. Ein neuer Chat in einem Projekt kennt das Wissen **aller Chats** des Projekts und die Projekt-Notizen.
 - Die Projekt-Chats werden automatisch zusammengefasst. Mit dem Gehirn-Knopf lässt sich das Wissen auffrischen.
@@ -93,8 +103,9 @@ Unter „Regler & Stärke“ steht bei jeder Wahl, was sie für **Dauer, Tokens 
 
 ## Sprechen
 - Seite **Sprechen**: einmal antippen und reden. Oder „Dauerhaft zuhören“ einschalten: Flexano reagiert dann, sobald du **„Flexano, …“** sagst. Eigene Weckwörter kannst du hinzufügen.
-- **Stimmen:** Browser (lokal, Standard), Google Gemini, OpenAI, Piper (komplett offline). Microsoft Edge nur auf Wunsch: inoffizieller Dienst, nur für private Nutzung.
-- **Erkennung:** Cloud (Groq Whisper) oder **lokal** (faster-whisper, offline). Bei lokaler Erkennung verlässt nichts den PC. Das empfiehlt sich fürs Dauerzuhören.
+- **Stimmen:** Browser (lokal, Standard), Google Gemini, OpenAI, Mistral, ElevenLabs, Deepgram, Piper (komplett offline, Stimmen lassen sich auf der Seite herunterladen). Microsoft Edge nur auf Wunsch: inoffizieller Dienst, nur für private Nutzung.
+- **Vorlesen beginnt sofort:** Flexano liest schon vor, während die Antwort noch geschrieben wird.
+- **Erkennung:** im Internet (z. B. Groq Whisper) oder **auf dem PC** (Parakeet oder faster-whisper, offline). Auf dem PC verlässt nichts das Gerät. Das empfiehlt sich fürs Dauerzuhören. Reine Geräusche gehen nie ins Internet.
 - Nach einer Antwort kannst du ein paar Sekunden ohne Weckwort weiterreden.
 - Die Diktierfunktion im Chat (Mikrofon-Knopf) nutzt dieselbe Erkennung.
 - **Dazwischenreden:** Redest du, während Flexano spricht, hört es zu. Während es arbeitet, baut es deine Ergänzung gleich ein. „Stopp“ bricht ab.
@@ -152,7 +163,16 @@ Mit dem Werkzeug `pc` kann Flexano den Laptop selbst bedienen:
 Ein paar Hinweise:
 - **„Volle Kontrolle“** (Einstellungen → Zugriff & Rechte, oder auf der Sprechen-Seite): Dann darf Flexano das alles ohne Nachfrage. Bei „Sicher“ fragt es vor Änderungen. Harmloses wie Lautstärke, Helligkeit oder Nachsehen geht immer ohne Nachfrage.
 - **Admin-Rechte:** Dein PC-Passwort einmal im Tresor als „Admin-Passwort“ ablegen. Flexano kann dann installieren und Systemänderungen machen, ohne das Passwort je zu sehen. Fehlt es, fragt Flexano danach.
-- **Im Sprechmodus** fragt Flexano bei Bedarf per Stimme um Erlaubnis. Antworte einfach mit „ja“, „nein“ oder „immer“, oder tippe auf den Knopf. Erlaubnis-Anfragen erscheinen außerdem auf jeder Seite oben rechts.
+- **Im Sprechmodus** fragt Flexano per Stimme um Erlaubnis. **Erlauben geht nur mit dem Knopf**, „Nein“ kannst du auch sagen. So erlaubt kein Fernseher und kein Verhörer etwas. Erlaubnis-Anfragen erscheinen außerdem auf jeder Seite oben rechts.
+
+## Live-Steuerung (Extra-Funktion)
+Einschalten unter Einstellungen → Extra-Funktionen. Dann sagst oder schreibst du, was du willst, und Flexano bedient deinen Bildschirm – oder zeigt dir, wo du klicken musst.
+- **Anhalten:** Taste Esc, „Stopp“ oder der Knopf. Bewegst du die Maus, macht es sofort Pause.
+- **Nur dieser PC** (Voreinstellung) oder **Gratis-KI, nur Text**: Dann plant ein großes Modell mit. Hinaus gehen dein gesprochener Text, der Gesprächsverlauf, Programm- und Fensternamen und bei Fragen zum Bildschirm der Text des vorderen Fensters – nie Ton oder Bilder.
+- **Der Assistent hilft mit:** „Trag mir morgen um 10 den Zahnarzt ein“ erledigt er nebenbei, wie im Chat. Maus, Tastatur und Terminal bekommt er nicht. Abschaltbar mit „Assistent hilft mit“ auf der Seite Live-Steuerung.
+- **Diktat:** „Schreib mit“ – ab dann tippt Flexano, was du sagst, bis „Diktat Ende“.
+- **Fenster ordnen:** „Leg Firefox nach links“, „Leg das Fenster nach rechts“. Gibt es einen Knopf mehrmals, bekommen die Treffer Nummern, und du sagst einfach die Nummer.
+- Senden, Kaufen, Löschen, Installieren und Eingaben ins Terminal erlaubst du immer mit dem Knopf.
 
 ## Zugriff & Rechte
 - **Wo:** Überall lesen (Standard) · Nur Arbeitsordner · Ausgewählte Ordner · Ganzer PC.
@@ -207,6 +227,7 @@ Bei größeren Aufgaben schickt Flexano **eine** Nachricht mit Checkliste. Sie a
 - **Hell / Dunkel:** Mond-/Sonnen-Knopf unten links neben „Einstellungen“. Unter Aussehen auch automatisch: **wie der PC**, **nach Uhrzeit** (z. B. dunkel 19–7 Uhr) oder **nach Sonne** (dunkel nach Sonnenuntergang an deinem Ort). Selbstgebaute Erweiterungs-Seiten passen sich mit an.
 - **Aussehen** (Einstellungen → Aussehen): 8 Farbwelten oder eigene Farben; **runde Ecken** von eckig bis sehr rund; Abstände; Schriftgröße und Schriftart; Linien-Symbole oder Emojis; Glas-Effekt; Animationen. Änderungen wirken sofort.
 - **Nutzung & Kosten:** Aufrufe, Tokens, Kosten und Ersparnis gegenüber Premium-KI. Dazu ein Diagramm pro Tag, **jeder API-Key einzeln** (Aufrufe, Limits, Pause, aktiv), jedes Modell mit Erfolgsquote, die echte Abrechnung direkt vom Anbieter (z. B. OpenRouter-Guthaben) und Links zu den Abrechnungsseiten.
+- **Was heute noch geht:** Unter „Modelle & Keys“ und „Nutzung & Kosten“ steht, wie viele Anfragen du heute noch hast, wann neue dazukommen und bis wann ein Modell Pause macht.
 - **Modelle & Keys:** Oben die Regler „welche KI?“ und „wie gründlich?“. In jeder Anbieter-Karte steht die Nutzung der letzten 30 Tage, pro Key und pro Modell.
 
 ## Stärke (Schnell · Medium · Stark · Ultra)
@@ -257,6 +278,10 @@ Im Dashboard unter **👥 Team** siehst du alle Agenten als Stammbaum. Oben steh
 - **📦 Team-Vorlagen**: Recherche, Software, Content und Alltag mit einem Klick.
 - **Export/Import**: Ein Team als Datei sichern oder weitergeben.
 - **Live**: Arbeitende Agenten und ihre Verbindungen leuchten grün. Die Zahl oben rechts an der Karte zeigt, wie oft der Agent eingesetzt wurde.
+
+## Zeitpläne in Worten
+Sag oder schreib einfach, wann: „jeden Morgen um 7“, „jeden zweiten Montag um 18:30“, „alle 2 Stunden von 8 bis 20 Uhr“. Flexano zeigt sofort, was es verstanden hat und wann es das nächste Mal läuft.
+Klappt ein Lauf nicht, holt es ihn nach. Erinnerungen kommen auch ohne KI-Modell.
 
 ## Eigener Browser, Anzeige, Programme, Rückfragen, Mithilfe
 **🌐 Browser:** Flexano hat einen eigenen Browser (dein installiertes Chrome, aber mit einem eigenen, getrennten Profil). Dein normaler Browser bleibt unberührt.

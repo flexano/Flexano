@@ -47,10 +47,11 @@ After reading web content, Flexano always asks before running programs. Details:
 
 ## Was Flexano kann
 
-- **Chatten und erledigen:** Aufgaben in Schritten, mit Websuche, Dateien, Werkzeugen und einem Prüfer
+- **Chatten und erledigen:** Aufgaben in Schritten, mit Websuche, Dateien, Werkzeugen und einem Prüfer – auch mehrere Gespräche gleichzeitig
 - **Einfach sprechen:** Weckwort, Dazwischenreden, Stimmerkennung – und **telefonieren** (Flexano ruft dich an)
 - **Überall erreichbar:** eigene **Android-App** mit Widgets, dazu Telegram, Discord, Signal, Matrix, Slack und E-Mail
 - **PC bedienen:** Programme, Dateien, Browser, Lautstärke, Maus & Tastatur – mit Rechten, die du festlegst
+- **Dateien aufräumen:** ganze Ordner sortieren und umbenennen, mit einer Rückfrage und komplett zurücknehmbar
 - **Persönlicher Assistent:** Kalender, Aufgaben, Notizen, Antwort-Vorschläge in deinem Stil und ein Überblick am Morgen
 - **Lernt dazu:** merkt sich Wichtiges und räumt nachts sein Gedächtnis auf – jede Änderung lässt sich zurücknehmen
 - **Apps verbinden:** Home Assistant, Notion, Todoist und tausende mehr über MCP – pro App legst du fest, was erlaubt ist
@@ -69,7 +70,7 @@ Flexano startet schlank. Alles Weitere schaltest du unter **Einstellungen → Ex
 | Fernseher | Fire TV und Android TV steuern, „Mach Netflix an“ |
 | GitHub | Issues, Pull-Requests und rote Builds im Blick, Fehler per KI beheben |
 | Team | eigene Agenten mit festen Rollen |
-| Live-Steuerung | Sag, was du willst, und Flexano bedient deinen Bildschirm, während du zuschaust – oder zeigt dir, wo du klicken musst |
+| Live-Steuerung | Sag, was du willst, und Flexano bedient deinen Bildschirm, während du zuschaust – oder zeigt dir, wo du klicken musst. Auch zum Diktieren |
 | Plan & Regeln | ein Arbeitsplan, den Flexano selbstständig abarbeitet |
 | Browser · Anzeige | live beim Surfen zusehen · alles Gezeigte an einem Ort |
 

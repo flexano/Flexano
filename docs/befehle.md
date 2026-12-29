@@ -35,7 +35,7 @@ Alles, was im Dashboard geht, geht auch im Terminal. Deutsche Namen funktioniere
 | `flexano channels ntfy` | Push aufs Handy mit der App ntfy |
 | `flexano autostart an` / `aus` | Nach der Anmeldung automatisch im Hintergrund starten |
 | `flexano language` (Alias `sprache`) | Zeigt die Sprache der Oberfläche und die möglichen Sprachen |
-| `flexano language KÜRZEL` | Sprache ändern: `auto` (wie der Computer), `de`, `en`, `fr`, `es`, `it`, `pt`, `tr`, `pl`, `ru`, `zh`, `ja` |
+| `flexano language KÜRZEL` | Sprache ändern: `auto` (wie der Computer), `de` oder `en` |
 
 ## Benutzen
 

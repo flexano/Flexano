@@ -16,21 +16,25 @@ STILLE = 600  # so lange (Sekunden) wartet er auf den nächsten Satz
 _SATZ = r"(?:^|[.,;:!?–-])\s*(?:und |so |okay |ok )?"  # am Anfang oder nach einem Satzzeichen: „Er hat das Diktat fertig“ ist Text
 ENDE = re.compile(r"(?:^|[\s.,;:!?–-])(?:ende )?diktat\W*(?:ende|beenden)\W*$|" + _SATZ + r"(?:(?:das )?diktat\W*(?:aus|ausmachen|ausschalten|stopp?|fertig|vorbei|schluss)|ende (?:des |vom )?diktats?|"
                   r"beende (?:mal )?(?:das )?diktat|(?:hör|hört) (?:jetzt |bitte |mal )*auf (?:mitzuschreiben|zu schreiben|mit(?: dem)? (?:diktat|diktieren|mitschreiben|schreiben))|"
-                  r"schreib (?:jetzt |bitte )?nicht mehr mit|(?:ich bin )?fertig mit (?:dem )?(?:diktat|diktieren))\W*$", re.I)
-WEG = re.compile(r"^\W*(?:streich|lösch|nimm|mach)\w* (?:bitte |mal )*(?:das|den satz|das letzte|den letzten satz)(?: bitte| mal| wieder| nochmal)*(?: weg| raus| zurück)?\W*$|^\W*(?:das|das letzte|den letzten satz) (?:wieder )?(?:weg|streichen|löschen|raus)\W*$", re.I)
-ZEICHEN = {"komma": ",", "punkt": ".", "fragezeichen": "?", "ausrufezeichen": "!", "ausrufungszeichen": "!", "doppelpunkt": ":", "strichpunkt": ";", "semikolon": ";"}
-MITTENDRIN = re.compile(r"[ \t,.;:!?]*\b(" + "|".join(k for k in ZEICHEN if k != "punkt") + r")\b[ \t,.;:!?]*", re.I)  # „Punkt“ ist mitten im Satz meist ein Wort
-UMBRUCH = re.compile(r"[ \t]*,?[ \t]*\b(neue zeile|nächste zeile|neuer absatz|nächster absatz)\b[ \t,.;:!?]*", re.I)
+                  r"schreib (?:jetzt |bitte )?nicht mehr mit|(?:ich bin )?fertig mit (?:dem )?(?:diktat|diktieren)|"
+                  r"(?:and |then )?(?:please )?(?:(?:end|stop|finish) (?:the )?dictation|dictation (?:end|off|over|stop|finished|done)|stop (?:dictating|writing (?:this |that |it )?down)|(?:i['’]?m )?done dictating))\W*$", re.I)
+WEG = re.compile(r"^\W*(?:streich|lösch|nimm|mach)\w* (?:bitte |mal )*(?:das|den satz|das letzte|den letzten satz)(?: bitte| mal| wieder| nochmal)*(?: weg| raus| zurück)?\W*$|^\W*(?:das|das letzte|den letzten satz) (?:wieder )?(?:weg|streichen|löschen|raus)\W*$|"
+                 r"^\W*(?:delete|remove|scratch|undo|strike) (?:that|the last (?:sentence|one|part))(?: again| please)*\W*$", re.I)
+ZEICHEN = {"komma": ",", "punkt": ".", "fragezeichen": "?", "ausrufezeichen": "!", "ausrufungszeichen": "!", "doppelpunkt": ":", "strichpunkt": ";", "semikolon": ";",
+           "comma": ",", "period": ".", "full stop": ".", "question mark": "?", "exclamation mark": "!", "exclamation point": "!", "semicolon": ";"}
+MITTENDRIN = re.compile(r"[ \t,.;:!?]*\b(" + "|".join(k for k in ZEICHEN if k not in ("punkt", "period")) + r")\b[ \t,.;:!?]*", re.I)  # „Punkt“ ist mitten im Satz meist ein Wort
+UMBRUCH = re.compile(r"[ \t]*,?[ \t]*\b(neue zeile|nächste zeile|neuer absatz|nächster absatz|"
+                     r"(?<!\ba )(?<!\bthe )(?<!\bthis )(?<!\bour )(?<!\bmy )new (?:line|paragraph))\b[ \t,.;:!?]*", re.I)  # „a new line of shoes“ ist Text
 
 
 def schrift(text: str) -> str:
     """Gesprochenes so, wie es dastehen soll: „Hallo Anna Komma neue Zeile wie geht es dir Fragezeichen“ → „Hallo Anna,⏎wie geht es dir?“"""
     text = text.strip()
-    if (allein := re.sub(r"\W+", "", text).lower()) in ZEICHEN:
+    if (allein := re.sub(r"[^\w ]+", "", text).strip().lower()) in ZEICHEN:
         return ZEICHEN[allein]
     if re.fullmatch(r"\W*absatz\W*", text, re.I):
         return "\n\n"
-    text = UMBRUCH.sub(lambda m: "\n\n" if "absatz" in m[1].lower() else "\n", text)
+    text = UMBRUCH.sub(lambda m: "\n\n" if re.search("absatz|paragraph", m[1], re.I) else "\n", text)
     text = MITTENDRIN.sub(lambda m: ZEICHEN[m[1].lower()] + " ", text)
     return re.sub(r"\n([a-zäöü])", lambda m: "\n" + m[1].upper(), re.sub(r"[ \t]+(?=\n|$)", "", text))
 

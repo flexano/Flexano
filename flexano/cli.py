@@ -756,7 +756,7 @@ def _help() -> str:
         l("flexano update", _t("neue Version von GitHub holen (Daten bleiben)"), "aktualisieren"),
         l("flexano update prüfen", _t("nur nachsehen") + " · update zurück = " + _t("rückgängig") + " · update kanal stabil|neueste"),
         l("flexano backup [ORT]", _t("Sicherung deiner Daten") + " · backup zurück " + _t("DATEI") + " · backup liste", "sicherung"),
-        l("flexano version", ""),
+        l("flexano version", _t("zeigt die Version und den Ordner")),
         l("flexano dev …", _t("Werkzeuge für Entwickler (Erweiterungen bauen)")),
         "",
         f"  {D}" + _t("Daten: {pfad}", pfad=DATA) + "   ·   " + _t("Dashboard: {url}", url=url()) + X,

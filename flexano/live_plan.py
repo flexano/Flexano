@@ -78,9 +78,12 @@ RULES: list[tuple[list[str], str, dict]] = [
     ([r"fenster", r"klein|kleiner|minimier\w*|unten|runter|ablegen|verkleiner\w*"], "pack\\w*|leg\\w*|weg|nach|ab", {"do": "min"}),
     ([r"fenster", r"links?|linke"], "leg\\w*|schieb\\w*|pack\\w*|tu\\w*|mach\\w*|stell\\w*|setz\\w*|nach|auf|zur|seite|hälfte|hin|bildschirmhälfte", {"do": "half_left"}),
     ([r"fenster", r"rechts|rechte"], "leg\\w*|schieb\\w*|pack\\w*|tu\\w*|mach\\w*|stell\\w*|setz\\w*|nach|auf|zur|seite|hälfte|hin|bildschirmhälfte", {"do": "half_right"}),
+    ([r"window", r"left"], "put|move|snap|place|the|this|on|to|side|half|of|screen|please", {"do": "half_left"}),
+    ([r"window", r"right"], "put|move|snap|place|the|this|on|to|side|half|of|screen|please", {"do": "half_right"}),
     # Diktat
     ([r"diktat|diktier\w*|diktiermodus|mitschreiben"], "an\\w*|start\\w*|beginn\\w*|los|modus|ein\\w*|mach\\w*|nimm|auf\\w*|jetzt|ich|möchte|will|was", {"do": "dictate"}),
     ([r"schreib\w*", r"mit"], "alles|was|ich|jetzt|sage?|jedes|wort", {"do": "dictate"}),
+    ([r"dictat\w*"], "take|start|begin|switch|turn|i|want|wanna|to|let|me|on|some|something|a|the|would|like|now|please", {"do": "dictate"}),
     # Seite
     ([r"seite|webseite|das", r"neu|aktualisier\w*", r"laden|lade?|aktualisier\w*"], "nochmal", _KEY["neu laden"]),
     ([r"aktualisier\w*|refresh|reload"], "seite|webseite", _KEY["neu laden"]),

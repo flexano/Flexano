@@ -45,13 +45,16 @@ def heft(kopf):
     ("Viele Grüße, Fabian. Diktat Ende.", ("ende", "Viele Grüße, Fabian.")), ("Bis bald. Fertig mit dem Diktat.", ("ende", "Bis bald.")), ("Diktatende.", ("ende", "")), ("Hör auf mitzuschreiben", ("ende", "")),
     ("Er hat das Diktat fertig.", ("text", "Er hat das Diktat fertig.")), ("Das Diktat ist aus dem Buch", ("text", "Das Diktat ist aus dem Buch")),
     ("Streich das.", ("weg", "")), ("Lösch das bitte wieder.", ("weg", "")), ("Streich das nächste Treffen aus dem Kalender", ("text", "Streich das nächste Treffen aus dem Kalender")),
-    ("Pause", ("pause", "")), ("Weiter", ("weiter", ""))])
+    ("Pause", ("pause", "")), ("Weiter", ("weiter", "")),
+    ("Dear Anna, comma, new line, how are you, question mark.", ("text", "Dear Anna,\nHow are you?")), ("Full stop.", ("text", ".")), ("It was a long period of time.", ("text", "It was a long period of time.")),
+    ("We have a new line of shoes.", ("text", "We have a new line of shoes.")), ("Best wishes, Fabian. End dictation.", ("ende", "Best wishes, Fabian.")), ("Stop dictation", ("ende", "")),
+    ("The end of the dictation was hard.", ("text", "The end of the dictation was hard.")), ("Delete that.", ("weg", "")), ("Delete that file tomorrow", ("text", "Delete that file tomorrow"))])
 def test_was_beim_diktat_gemeint_ist(satz, soll):
     assert live_diktat.verstehen(satz) == soll
 
 
 @pytest.mark.parametrize("satz, do", [
-    ("Schreib mit", "dictate"), ("Schreib bitte alles mit, was ich sage", "dictate"), ("Diktat starten", "dictate"), ("Ich möchte was diktieren", "dictate"), ("Leg das Fenster nach links", "half_left"),
+    ("Schreib mit", "dictate"), ("Schreib bitte alles mit, was ich sage", "dictate"), ("Diktat starten", "dictate"), ("Take dictation", "dictate"), ("I want to dictate something", "dictate"), ("Stop dictation", None), ("Move the window to the left", "half_left"), ("Close the left window", None), ("Ich möchte was diktieren", "dictate"), ("Leg das Fenster nach links", "half_left"),
     ("Schieb das Fenster auf die rechte Seite", "half_right"), ("Leg Firefox nach rechts", None), ("Mach Firefox links zu", None), ("Schreib mit freundlichen Grüßen", None), ("Schreib mir einen Brief", None), ("Mach das Fenster links zu", None), ("Klick links", None), ("Rechtsklick auf das Fenster", None)])
 def test_befehle_ohne_ki(satz, do):
     assert (live_plan.quick(satz) or {}).get("do") == do
