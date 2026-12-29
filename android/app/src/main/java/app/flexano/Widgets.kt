@@ -60,14 +60,14 @@ class InfoWidget : AppWidgetProvider() {
             val v = RemoteViews(c.packageName, R.layout.widget_info)
             if (d == null) {
                 v.setTextViewText(R.id.w_title, "Flexano")
-                v.setTextViewText(R.id.w_body, if (Store.paired) "Lade …" else "Öffne die Flexano-App und koppele sie mit deinem PC.")
+                v.setTextViewText(R.id.w_body, c.getString(if (Store.paired) R.string.w_loading else R.string.w_pair_first))
                 v.setTextViewText(R.id.w_foot, note ?: "")
             } else {
                 v.setTextViewText(R.id.w_title, "${d.optString("icon")} ${d.optString("title")}".trim())
                 val lines = d.optJSONArray("lines")
                 v.setTextViewText(R.id.w_body, (0 until (lines?.length() ?: 0)).joinToString("\n") { lines!!.optString(it) })
                 val at = fmt.format(Date((d.optDouble("updated", 0.0) * 1000).toLong()))
-                v.setTextViewText(R.id.w_foot, note ?: "Stand $at")
+                v.setTextViewText(R.id.w_foot, note ?: c.getString(R.string.w_as_of, at))
             }
             v.setOnClickPendingIntent(R.id.w_root, openApp(c, d?.optString("action")?.ifEmpty { null } ?: "/", 2000 + id))
             v.setOnClickPendingIntent(R.id.w_refresh, PendingIntent.getBroadcast(c, 3000 + id,
@@ -89,7 +89,7 @@ class InfoWidget : AppWidgetProvider() {
                 render(c, id)
             } catch (_: Exception) {
                 val old = WidgetStore.data(c, key)
-                render(c, id, if (old != null) "PC nicht erreichbar · Stand ${fmt.format(Date((old.optDouble("updated", 0.0) * 1000).toLong()))}" else "PC nicht erreichbar")
+                render(c, id, c.getString(R.string.w_unreachable) + if (old != null) " · " + c.getString(R.string.w_as_of, fmt.format(Date((old.optDouble("updated", 0.0) * 1000).toLong()))) else "")
             }
         }
     }
@@ -105,7 +105,7 @@ class InfoWidget : AppWidgetProvider() {
         if (i.action == REFRESH) {
             val id = i.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
             if (id < 0) return
-            render(c, id, "Aktualisiere …")
+            render(c, id, c.getString(R.string.w_refreshing))
             val p = goAsync()
             thread { try { fetch(c, id, true) } finally { p.finish() } }
         }

@@ -136,7 +136,10 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .spin{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;display:inline-block;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 .approval{border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 8%,var(--panel));border-radius:12px;padding:10px 12px;margin:6px 0}
-.approval pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font-family:var(--mono);font-size:12px;max-height:200px;overflow:auto}
+.approval pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font-family:var(--mono);font-size:12px;max-height:min(44vh,380px);overflow:auto}
+#callBox .approval pre{max-height:26vh}
+#voiceLog .approval pre{max-height:118px}#voiceLog .approval{scroll-margin-bottom:90px}#voiceLog .approval .row{padding:0;background:none}#voiceLog:has(.approval){max-height:460px}
+.approval .weiter{margin:0 0 8px;font-size:12.5px;font-weight:600;color:var(--link)}
 .composer{padding:12px 18px 18px}
 #downBtn{position:relative;align-self:center;height:0;padding:0;border:0;overflow:visible;z-index:5}
 .composer .box{position:relative}

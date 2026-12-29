@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import java.io.File
 
 /** Ziel im Teilen-Menü: nimmt Text/Dateien entgegen (Dateien werden sofort in die App kopiert – die Leseerlaubnis der
@@ -24,11 +25,16 @@ class ShareActivity : Activity() {
         if (i.action == Intent.ACTION_SEND_MULTIPLE) uris += uris(i)
         val dir = File(cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         val files = mutableListOf<File>(); val mimes = mutableListOf<String>()
-        for (u in uris.take(10)) {
+        for ((n, u) in uris.take(10).withIndex()) {
             try {
-                val f = File(dir, name(u).replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120))
+                val clean = name(u).replace(Regex("[\\\\/:*?\"<>|]"), "_").takeLast(120)
+                var f = File(dir, clean)
+                if (f.exists()) f = File(dir, "${n + 1}-$clean")  // zwei Dateien mit gleichem Namen (aus verschiedenen Ordnern)
                 contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { out -> inp.copyTo(out) } }
-                if (f.length() in 1..60_000_000) { files += f; mimes += (contentResolver.getType(u) ?: "application/octet-stream") } else f.delete()
+                if (f.length() in 1..60_000_000) { files += f; mimes += (contentResolver.getType(u) ?: "application/octet-stream") } else {
+                    if (f.length() > 0) Toast.makeText(this, getString(R.string.share_too_big, clean), Toast.LENGTH_LONG).show()
+                    f.delete()
+                }
             } catch (_: Exception) {}
         }
         LocalActivity.share = Payload(text, subject, files, mimes)

@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
         EventService.start(this)
         web.loadUrl(ASSETS + "laden.html")
-        connect(intent.getStringExtra("path"))
+        connect(page(intent))
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val list = web.copyBackForwardList()
@@ -258,6 +258,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Nur Seiten des eigenen Dashboards: Diese Ansicht können auch andere Apps öffnen. */
+    private fun page(i: Intent): String? = i.getStringExtra("path")?.takeIf { it.startsWith("/") }
+
     private fun connect(path: String?) {
         thread {
             val r = try { Net.resolve() } catch (_: Net.LoggedOut) { "LOGOUT" }
@@ -281,7 +284,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val p = intent.getStringExtra("path")
+        val p = page(intent)
         if (p != null) base?.let { web.loadUrl(it + p) } ?: connect(p)
     }
 
@@ -293,7 +296,7 @@ class MainActivity : ComponentActivity() {
     /** Downloads aus Flexano (Bilder, Musik, Projekte …) über die geprüfte Verbindung holen und öffnen/teilen. */
     private fun download(url: String, disposition: String?, mime: String?) {
         val b = base ?: return
-        if (!url.startsWith(b)) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}; return }
+        if (!url.startsWith("$b/")) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}; return }
         val name = URLUtil.guessFileName(url, disposition, mime)
         Toast.makeText(this, "⬇ $name", Toast.LENGTH_SHORT).show()
         thread {
@@ -301,7 +304,7 @@ class MainActivity : ComponentActivity() {
                 val dir = File(cacheDir, "downloads").apply { mkdirs() }
                 val f = File(dir, name)
                 Net.client(b, read = 300).newCall(Net.req(b, url.removePrefix(b)).build()).execute().use { r ->
-                    if (!r.isSuccessful) throw Exception("Fehler ${r.code}")
+                    if (!r.isSuccessful) throw Exception("HTTP ${r.code}")
                     f.outputStream().use { out -> r.body!!.byteStream().copyTo(out) }
                 }
                 val uri = FileProvider.getUriForFile(this, "$packageName.files", f)

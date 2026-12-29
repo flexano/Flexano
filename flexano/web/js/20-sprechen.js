@@ -361,11 +361,11 @@ function hearOnce(ms = 12000) {
 }
 const YESONLY = /^\W*((ja|jawohl|ok(ay)?|mach( das)?|erlaub(en|t)?|klar|gerne|sicher|los|passt|yes|immer|bitte)\W*)+$/i, NO = /\b(nein|nö|nicht|stopp|abbrechen|lass( es)?|no)\b/i;
 async function voiceApproval(ev) {
-  const short = String(ev.reason || ev.tool).split("\n")[0].slice(0, 140);
+  const short = String(ev.reason || ev.tool).split("\n")[0].slice(0, 140);  // vorgelesen wird der Anfang, zu sehen ist alles
   const box = CALLMODE ? document.querySelector("#callBox .callcard") : $("voiceLog");  // im Anruf liegt das Anruf-Fenster über allem
-  box.insertAdjacentHTML("beforeend", `<div class="approval" id="vap-${ev.id}" style="text-align:left"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das?")}</b><div class="small" style="margin:4px 0">${esc(short)}</div>
+  box.insertAdjacentHTML("beforeend", `<div class="approval" id="vap-${ev.id}" style="text-align:left"><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das?")}</b>${grundHtml(ev.reason || ev.tool)}
     <div class="row"><button class="btn pri sm" onclick="vAnswer('${ev.id}',true)">${t("Erlauben")}</button>${alwaysBtn(ev, "vAnswer")}<button class="btn sm bad" onclick="vAnswer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`);
-  $("voiceLog").scrollTop = 1e9; if (CALLMODE || $("p-voice").classList.contains("on")) document.querySelector("#qDock #ap-" + ev.id)?.remove();
+  $("voiceLog").scrollTop = 1e9; setTimeout(() => $("vap-" + ev.id)?.scrollIntoView({ block: "nearest" }), 80); if (CALLMODE || $("p-voice").classList.contains("on")) document.querySelector("#qDock #ap-" + ev.id)?.remove();
   vState("speak", t("Frage …"), t("Erlauben geht nur mit dem Knopf")); await say(t("Darf ich das machen? {text}. Zum Erlauben drück bitte den Knopf. Nein kannst du auch sagen.", { text: plain(short) }));
   if (!$("vap-" + ev.id)) return;  // schon per Knopf beantwortet
   const heard = await hearOnce(15000);

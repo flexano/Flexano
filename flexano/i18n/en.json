@@ -4816,5 +4816,6 @@
  "Tageslimit erreicht, etwas frei in {zeit}": "daily limit reached, some free in {zeit}",
  "zu langsam": "too slow",
  "{n} Min.": "{n} min",
- "{n} Std.": "{n} h"
+ "{n} Std.": "{n} h",
+ "Es geht noch weiter – zum Lesen nach unten scrollen": "There is more – scroll down to read it"
 }

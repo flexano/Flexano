@@ -114,8 +114,11 @@ class EventService : Service() {
             "approval" -> approval(ev)
             "question" -> question(ev)
             "question_done", "approval_done" -> nm().cancel(notifId(ev.optString("id")))
-            "job_done" -> if (!App.foreground) info(ev.optString("name", "Flexano"), ev.optString("text"))
-            "calendar_changed", "assistent_changed", "widgets_changed", "job_done", "todos_changed" -> InfoWidget.refreshAll(this)
+            "job_done" -> {
+                if (!App.foreground) info(ev.optString("name", "Flexano"), ev.optString("text"))
+                InfoWidget.refreshAll(this)
+            }
+            "calendar_changed", "assistent_changed", "widgets_changed", "todos_changed" -> InfoWidget.refreshAll(this)
             "app_update" -> ev.optString("version").let { if (Updater.newer(it, BuildConfig.VERSION_NAME)) updateNotice(it) }
         }
     }

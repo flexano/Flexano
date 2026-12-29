@@ -243,8 +243,17 @@ function alwaysBtn(ev, fn) {
 }
 const WERKZEUG = { shell: "Terminal", python: "Python", pc: "PC", desktop: "PC", browser: "Browser", write_file: t("Datei schreiben"), edit_file: t("Datei ändern"), organize_files: t("Dateien aufräumen"), http_request: t("Internet-Anfrage"), assistant_send: t("Nachricht senden"), open_with: t("Programm öffnen"),
   adb: t("Handy"), ssh: t("Anderer Rechner"), github: "GitHub", project_publish: t("Veröffentlichen"), project_run: t("Projekt starten"), model3d_create: t("3D-Modell"), live_control: t("Live-Steuerung"), skill_delete: t("Skill löschen"), extra_feature: t("Zusatzfunktion") };
+/** Rückfragen mit langen Listen: sagen, dass es unten weitergeht – bis man dort war. */
+function langPruefen(p) {
+  const h = p.nextElementSibling; if (h?.classList.contains("weiter")) h.classList.toggle("hide", p.scrollTop + p.clientHeight >= p.scrollHeight - 6);
+}
+/** Der ganze Inhalt der Rückfrage – erlaubt wird nur, was man auch lesen kann. */
+function grundHtml(text) {
+  requestAnimationFrame(() => document.querySelectorAll(".approval pre").forEach(langPruefen));
+  return `<pre tabindex="0" onscroll="langPruefen(this)">${esc(text)}</pre><p class="weiter hide">${ic("chevron-down", "ic sm")} ${t("Es geht noch weiter – zum Lesen nach unten scrollen")}</p>`;
+}
 function approvalHtml(ev) {
-  return `<div class="question approval" id="ap-${ev.id}"${ev.always === "gespraech" ? ' data-nur="1"' : ""}><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das? ({tool})", { tool: esc(WERKZEUG[ev.tool] || ev.tool) })}</b><pre>${esc(ev.reason)}</pre>
+  return `<div class="question approval" id="ap-${ev.id}"${ev.always === "gespraech" ? ' data-nur="1"' : ""}><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das? ({tool})", { tool: esc(WERKZEUG[ev.tool] || ev.tool) })}</b>${grundHtml(ev.reason)}
     <div class="row"><button class="btn pri sm" onclick="answer('${ev.id}',true)">${t("Erlauben")}</button>${alwaysBtn(ev, "answer")}<button class="btn sm bad" onclick="answer('${ev.id}',false)">${t("Ablehnen")}</button></div></div>`;
 }
 async function answer(id, ok, always = false) {

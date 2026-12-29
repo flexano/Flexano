@@ -17,10 +17,10 @@ class ActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             val msg = try {
-                val base = Net.resolve() ?: throw Exception("PC nicht erreichbar")
+                val base = Net.resolve() ?: throw Exception(c.getString(R.string.w_unreachable))
                 val (path, body) = if (kind == "approval") "/api/approvals/$id" to JSONObject().put("ok", i.getBooleanExtra("ok", false))
                 else "/api/questions/$id" to JSONObject().put("answer", i.getStringExtra("answer") ?: "")
-                Net.postJson(base, path, body).use { r -> if (!r.isSuccessful) throw Exception("Fehler ${r.code}") }
+                Net.postJson(base, path, body).use { r -> if (!r.isSuccessful) throw Exception("HTTP ${r.code}") }
                 c.getSystemService(NotificationManager::class.java).cancel(EventService.notifId(id))
                 c.getString(R.string.done)
             } catch (e: Exception) {

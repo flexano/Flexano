@@ -64,11 +64,16 @@ object Net {
 
     /** Welche Adresse geht gerade? Erst WLAN (schnell), dann Tunnel. Übernimmt neue Adressen, die der PC meldet. */
     fun resolve(): String? {
-        // Reihenfolge: zuletzt erfolgreich → WLAN → privates Netz (Ende-zu-Ende) → Tunnel
-        val tries = listOf(Store.lastBase, Store.lan, Store.vpn, Store.tunnel).filter { it.isNotEmpty() }.distinct()
+        // Reihenfolge: WLAN (zu Hause ohne Umweg übers Internet) → zuletzt erfolgreich → privates Netz (Ende-zu-Ende) → Tunnel
+        val tries = listOf(Store.lan, Store.lastBase, Store.vpn, Store.tunnel).filter { it.isNotEmpty() }.distinct()
         for (base in tries) {
+            val wait = when {
+                base == Store.lan && base != Store.lastBase -> 1L  // zuletzt war man unterwegs: nur kurz anklopfen
+                base == Store.lan || base == Store.vpn -> 3L
+                else -> 8L
+            }
             try {
-                get(base, "/api/handy/hallo", if (base == Store.lan || base == Store.vpn) 3 else 8).use { r ->
+                get(base, "/api/handy/hallo", wait).use { r ->
                     if (r.code == 401) throw LoggedOut()
                     if (r.isSuccessful) {
                         learn(JSONObject(r.body?.string() ?: "{}"))

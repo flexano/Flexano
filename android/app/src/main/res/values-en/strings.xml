@@ -30,4 +30,9 @@
     <string name="w_chat">Chat</string>
     <string name="w_assist">Assistant</string>
     <string name="w_home">Overview</string>
+    <string name="share_too_big">%1$s is larger than 60 MB and will not be sent.</string>
+    <string name="w_unreachable">PC not reachable</string>
+    <string name="w_as_of">As of %1$s</string>
+    <string name="w_refreshing">Refreshing …</string>
+    <string name="w_pair_first">Open the Flexano app and connect it to your PC.</string>
 </resources>
