@@ -220,7 +220,7 @@ function hubSearch(q) {
   if (!q) { $("hubResults").innerHTML = ""; return; }
   const all = [...HUB_COMMON, ...HUB_ADV, ...EXTRAS.map(([p, d]) => [p, PAGES[p][1] + (extraOn(p) ? "" : " · " + t("aus")), d]), ["calendar", t("Kalender"), t("Termine & Erinnerungen")], ["memory", t("Gedächtnis & Lernen"), t("Was Flexano weiß und lernt")]];
   const pages = all.filter(([p, pt, d]) => (pt + " " + d + " " + (PAGE_WORDS[p] || "")).toLowerCase().includes(q));
-  const hits = Object.entries(S.schema).filter(([k, [label, help]]) => (t(label) + " " + t(help) + " " + k).toLowerCase().includes(q));
+  const hits = Object.entries(S.schema).filter(([k]) => suchText(k).includes(q));
   const bySec = {}; hits.forEach(([k]) => (bySec[k.split(".")[0]] = bySec[k.split(".")[0]] || []).push(k));
   $("hubResults").innerHTML = (pages.length ? `<div class="hres"><div class="where">${ic("layout-dashboard", "ic sm")} ${t("Bereiche")}</div><div class="hubgrid">${pages.map(hubCard).join("")}</div></div>` : "")
     + (hits.length ? `<div class="hres"><div class="where">${ic("sliders-horizontal", "ic sm")} ${t("{n} Einstellung(en) – direkt hier ändern", { n: hits.length })}</div>${Object.entries(bySec).map(([sec, keys]) =>

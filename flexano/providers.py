@@ -13,6 +13,7 @@ import ast
 import asyncio
 import contextvars
 import json
+import math
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -276,9 +277,22 @@ def _stand(ref: str) -> dict:
     if not _stand_da:
         _stand_da = True
         for k, v in ablage.read_json(GRENZEN_FILE, {}, dict).items():
-            if isinstance(v, dict) and v.get("ts", 0) > time.time() - 14 * 86400:
-                STAND.setdefault(k, {}).update({x: v[x] for x in ("max", "ts", "fenster") if x in v})
+            if isinstance(v, dict) and (v.get("ts", 0) > time.time() - 14 * 86400 or v.get("tag_bis", 0) > time.time()):
+                STAND.setdefault(k, {}).update({x: v[x] for x in ("max", "ts", "fenster", *_TAGFELDER) if x in v})
     return STAND.setdefault(ref, {})
+
+
+_TAGFELDER = ("tag", "tag_rest", "tag_ab", "tag_bis")
+_gesichert = 0.0
+
+
+def _stand_sichern() -> None:
+    global _gesichert
+    _gesichert = time.time()
+    try:
+        ablage.write_json(GRENZEN_FILE, {k: {x: v[x] for x in ("max", "ts", "fenster", *_TAGFELDER) if x in v} for k, v in STAND.items() if v.get("max") or v.get("tag")})
+    except OSError:
+        swallowed()
 
 
 def _grenze_merken(ref: str, tokens: int, fenster: bool = False) -> None:
@@ -288,10 +302,7 @@ def _grenze_merken(ref: str, tokens: int, fenster: bool = False) -> None:
     neu = s.get("max") != tokens
     s.update(max=tokens, ts=time.time(), fenster=fenster)
     if neu:
-        try:
-            ablage.write_json(GRENZEN_FILE, {k: {"max": v["max"], "ts": v["ts"], "fenster": bool(v.get("fenster"))} for k, v in STAND.items() if v.get("max")})
-        except OSError:
-            swallowed()
+        _stand_sichern()
 
 
 def grenze(ref: str) -> int:
@@ -327,7 +338,9 @@ def _kopfzeilen(ref: str, h) -> None:
     tag = zahl("x-ratelimit-limit-requests-day", *(("x-ratelimit-limit-requests",) if groq else ()))
     rest = zahl("x-ratelimit-remaining-requests-day", *(("x-ratelimit-remaining-requests",) if groq else ()))
     if tag and rest is not None:
-        s.update(tag=tag, tag_rest=rest, tag_bis=time.time() + (dauer(str(h.get("x-ratelimit-reset-requests") or "")) or 86400))
+        s.update(tag=tag, tag_rest=rest, tag_ab=time.time(), tag_bis=time.time() + (dauer(str(h.get("x-ratelimit-reset-requests") or "")) or 86400))
+        if time.time() - _gesichert > 60:  # damit die Anzeige auch nach einem Neustart stimmt
+            _stand_sichern()
 
 
 def _grenze_aus_fehler(ref: str, msg: str) -> None:
@@ -346,14 +359,36 @@ def sparen(ref: str) -> bool:
 
 def knapp(ref: str, teil: float = .35) -> bool:
     """Gehen dem Modell heute bald die Anfragen aus (weniger als dieser Teil ist übrig)? Dann lieber für Wichtiges aufheben."""
-    s = _stand(mw.current(ref))
-    return bool(s.get("tag")) and s.get("tag_bis", 0) > time.time() and s["tag_rest"] < max(10, teil * s["tag"])
+    s = tagesstand(ref)
+    return bool(s) and s["left"] < max(10, teil * s["limit"])
 
 
 def tagesstand(ref: str) -> dict | None:
-    """Für die Anzeige: wie viele Anfragen heute noch gehen."""
-    s = _stand(ref)
-    return {"limit": s["tag"], "left": s["tag_rest"], "reset": s["tag_bis"]} if s.get("tag") and s.get("tag_bis", 0) > time.time() else None
+    """Wie viele Anfragen gerade noch gehen. Bei Groq füllt sich das Limit laufend nach (bei 100 am Tag alle 14 Minuten eine),
+    bei anderen auf einen Schlag. Woran man das merkt: Bis alles wieder frei ist, dauert es genau so lange, wie Anfragen fehlen."""
+    s, jetzt = _stand(mw.current(ref)), time.time()
+    if not s.get("tag") or s.get("tag_bis", 0) <= jetzt:
+        return None
+    takt, frei = 86400 / s["tag"], s["tag_rest"]
+    nach = abs(s["tag_bis"] - s.get("tag_ab", 0) - (s["tag"] - frei) * takt) < takt + 2
+    if nach:
+        frei = max(frei, s["tag"] - math.ceil((s["tag_bis"] - jetzt) / takt))
+    return {"limit": s["tag"], "left": frei, "reset": s["tag_bis"], "takt": round(takt) if nach else 0}
+
+
+def uebersicht() -> list[dict]:
+    """Für die Anzeige: eingestellte Modelle, bei denen ein Tageslimit bekannt ist oder die gerade Pause haben."""
+    m = settings.get("models") or {}
+    refs = [r for k in ("free_main", "free_fast", "free_checker", "vision", "premium") for r in m.get(k) or []] + [r for l in (m.get("routes") or {}).values() for r in l or []]
+    da = settings.providers()
+    out = []
+    for ref in dict.fromkeys(mw.current(r) for r in [*refs, *(r for r in STAND if STAND[r].get("tag"))]):
+        if not da.get(ref.split(":", 1)[0], {}).get("has_key"):
+            continue
+        tag, p = tagesstand(ref), pause(ref)
+        if tag or p:
+            out.append({"ref": ref, "day": tag, "pause": {"until": p.until, "kind": p.kind} if p else None})
+    return out
 
 
 # ------------------------------------------------------------------ Key-Rotation
@@ -377,6 +412,9 @@ def keys_status() -> dict:
 def key_changed(provider: str) -> None:
     """Neuer oder gelöschter Key: alles Gemerkte über die alten vergessen."""
     KEY_ACTIVE.pop(provider, None)
+    for ref in [r for r in STAND if r.split(":", 1)[0] == provider]:  # die Restzahlen gehörten zum alten Key
+        for x in _TAGFELDER:
+            STAND[ref].pop(x, None)
     for k in [k for k in KEY_COOLDOWN if k[0] == provider]:
         KEY_COOLDOWN.pop(k, None)
     for ref in [r for r in PAUSEN if r.split(":", 1)[0] == provider]:

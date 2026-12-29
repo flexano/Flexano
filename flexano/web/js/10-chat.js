@@ -241,7 +241,7 @@ function alwaysBtn(ev, fn) {
   if (ev.always === "") return "";
   return `<button class="btn sm" onclick="${fn}('${ev.id}',true,true)">${ev.always === "gespraech" ? t("In diesem Gespräch erlauben") : t("Immer erlauben")}</button>`;
 }
-const WERKZEUG = { shell: "Terminal", python: "Python", pc: "PC", desktop: "PC", browser: "Browser", write_file: t("Datei schreiben"), edit_file: t("Datei ändern"), http_request: t("Internet-Anfrage"), assistant_send: t("Nachricht senden"), open_with: t("Programm öffnen"),
+const WERKZEUG = { shell: "Terminal", python: "Python", pc: "PC", desktop: "PC", browser: "Browser", write_file: t("Datei schreiben"), edit_file: t("Datei ändern"), organize_files: t("Dateien aufräumen"), http_request: t("Internet-Anfrage"), assistant_send: t("Nachricht senden"), open_with: t("Programm öffnen"),
   adb: t("Handy"), ssh: t("Anderer Rechner"), github: "GitHub", project_publish: t("Veröffentlichen"), project_run: t("Projekt starten"), model3d_create: t("3D-Modell"), live_control: t("Live-Steuerung"), skill_delete: t("Skill löschen"), extra_feature: t("Zusatzfunktion") };
 function approvalHtml(ev) {
   return `<div class="question approval" id="ap-${ev.id}"${ev.always === "gespraech" ? ' data-nur="1"' : ""}><b>${ic("lock-keyhole", "ic sm")} ${t("Darf ich das? ({tool})", { tool: esc(WERKZEUG[ev.tool] || ev.tool) })}</b><pre>${esc(ev.reason)}</pre>
@@ -256,15 +256,22 @@ async function answer(id, ok, always = false) {
 function approvalDone(id) { frageWeg("ap-" + id); frageWeg("vap-" + id); }
 
 // ================================================================ Formulare aus dem Schema
+/** Auswahlmöglichkeit in Worten: „ask“ → „Fragen“. */
+function optName(path, o) {
+  if (path === "general.ui_language") return o === "auto" ? t("Automatisch") : (window.LANGS || {})[o] || o;
+  const l = S.options[path]?.[o]; return l ? t(l) : o;
+}
+/** Alles, wonach man eine Einstellung suchen könnte. */
+function suchText(path) { const [label, help] = S.schema[path]; return [t(label), t(help), path, ...Object.values(S.options[path] || {}).map((x) => t(x))].join(" ").toLowerCase(); }
 function field(path) {
   const [label, help, type, opts] = S.schema[path] || [path, "", "text", null]; const v = get(path); const id = "f_" + path.replace(/\./g, "_");
   let input;
   if (type === "bool") return `<div style="margin-bottom:12px"><label class="row"><span class="switch"><input type="checkbox" id="${id}" ${v ? "checked" : ""} onchange="setSetting('${path}',this.checked)"><i></i></span> <b style="font-size:13px">${esc(t(label))}</b></label>${help ? `<small class="muted" style="display:block;margin-left:48px;font-size:12px">${esc(t(help))}</small>` : ""}</div>`;
   if (type === "select") {
-    const optName = (o) => path === "general.ui_language" ? (o === "auto" ? t("Automatisch") : (window.LANGS || {})[o] || o) : (OPT_BY[path] || {})[o] || OPT_NAMES[o] || o;
     const onch = path === "general.ui_language" ? `setSetting('${path}',this.value).then(()=>location.reload())` : `setSetting('${path}',this.value)`;
-    input = `<select id="${id}" onchange="${onch}">${opts.map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(o))}</option>`).join("")}</select>`;
+    input = `<select id="${id}" onchange="${onch}">${opts.map((o) => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(optName(path, o))}</option>`).join("")}</select>`;
   }
+  else if (type === "ziel") input = `<select id="${id}" onchange="setSetting('${path}',this.value)">${[...DELIVER, ...(DELIVER.some(([k]) => k === (v || "dashboard")) ? [] : [[v, v]])].map(([k, l]) => `<option value="${esc(k)}" ${k === (v || "dashboard") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   else if (type === "textarea") input = `<textarea id="${id}" rows="4" onchange="setSetting('${path}',this.value)">${esc(v)}</textarea>`;
   else if (type === "number" || type === "range") input = `<input type="number" id="${id}" value="${esc(v)}" step="any" onchange="setSetting('${path}',+this.value)">`;
   else if (type === "password") input = `<input type="password" id="${id}" value="${esc(v)}" onchange="setSetting('${path}',this.value)">`;
@@ -339,6 +346,19 @@ async function renderModels(keep) {
     <div class="list" id="ml_${k}" style="display:none;margin-top:8px"></div></div>`;
   }).join("") + (simpleHide.length ? `<div class="card" style="display:grid;place-items:center;text-align:center;cursor:pointer;border-style:dashed" onclick="MODELS_ALL=true;renderModels(true)">
       <div>${ic("plus", "ic lg")}<div style="font-weight:650;margin-top:6px">${t("Weitere Anbieter ({n})", { n: simpleHide.length })}</div><div class="small muted">${t("Claude, ChatGPT, Mistral, lokale KI …")}</div></div></div>` : "") || `<p class="muted">${t("Keine Treffer.")}</p>`;
+}
+/** „Noch 33 von 100 Anfragen“ und „Pause bis 14:32“ für die eingestellten Modelle. */
+const PAUSE_GRUND = { limit: t("kurz am Limit"), tag: t("Tageslimit erreicht"), guthaben: t("Guthaben aufgebraucht"), key: t("Key abgelehnt"), weg: t("gibt es dort nicht mehr"), stoerung: t("Anbieter gestört"), zeit: t("antwortet zu langsam"), verbindung: t("keine Verbindung") };
+async function limitsZeigen(id) {
+  const el = $(id); if (!el) return;
+  const l = await api("GET", "/api/limits").catch(() => []), uhr = (s) => new Date(s * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" });
+  el.classList.toggle("hide", !l.length); if (!l.length) return;
+  el.innerHTML = `<div class="panelhead"><b><span class="hic">${ic("gauge")}</span>${t("Was heute noch geht")}</b></div>` + l.map((m) => {
+    const d = m.day, p = m.pause, wenig = d && d.left < Math.max(5, d.limit * 0.15);
+    return `<div style="padding:9px 0;border-bottom:1px solid var(--line)"><div class="row between" style="gap:8px"><b class="small" title="${esc(m.ref)}">${esc(prettyModel(m.ref))}</b>
+      <span class="row" style="gap:8px">${d ? `<span class="small"${wenig ? ' style="color:var(--warn)"' : ""}>${t("Noch {n} von {alle} Anfragen", { n: num(d.left), alle: num(d.limit) })}</span>` : ""}${p ? `<span class="badge warn">${t("Pause bis {zeit}", { zeit: uhr(p.until) })} · ${PAUSE_GRUND[p.kind] || t("Fehler")}</span>` : ""}</span></div>
+      ${d ? `<div class="meter"><i style="width:${Math.round((d.left / d.limit) * 100)}%${wenig ? ";background:var(--warn)" : ""}"></i></div><div class="small muted" style="margin-top:4px">${d.left >= d.limit ? t("Alles frei") : d.takt ? t("Etwa alle {n} Min. kommt eine dazu.", { n: Math.max(1, Math.round(d.takt / 60)) }) : t("Wieder alles frei: {wann}", { wann: fmtTime(d.reset) })}</div>` : ""}</div>`;
+  }).join("") + `<p class="small muted" style="margin:10px 0 0">${t("Ist ein Modell am Limit oder gestört, nimmt Flexano von selbst das nächste. Die Zahlen stammen vom Anbieter; nicht jeder verrät sie.")}</p>`;
 }
 let MODELS_ALL = false;
 let KEYS = {};
@@ -678,9 +698,6 @@ function activeSummary() {
 }
 const FB_MODE = { beides: [t("Beides"), "layers", t("Erst deine Liste, dann sucht Flexano automatisch weitere.")], eigene: [t("Nur meine"), "list-checks", t("Nur die Modelle, die du unten einträgst.")],
   automatisch: [t("Automatisch"), "wand-sparkles", t("Flexano wählt selbst die besten funktionierenden (nach Modell-Scout-Test).")] };
-const OPT_BY = { "general.window": { programm: t("Eigenes Programm-Fenster"), browser: t("Tab im Browser") }, "voice.call_model": { schnell: t("Schnell (großes Modell im Hintergrund)"), gruendlich: t("Gründlich (großes Modell antwortet)") },  "appearance.theme": { auto: t("Wie der PC"), zeit: t("Nach Uhrzeit"), sonne: t("Nach Sonne"), light: t("Hell"), dark: t("Dunkel") } };
-const OPT_NAMES = { nur_gratis: t("Nur Standard"), gratis_zuerst: t("Standard zuerst"), alle: t("Auch Premium"), sofort: t("Sofort reagieren"), pruefen: t("Erst prüfen, ob ich gemeint bin"),
-  eigene: t("Eigene"), automatisch: t("Automatisch"), beides: t("Beides") };
 const FB_COST = { nur_gratis: [t("Nur Standard"), "leaf", t("Ersatz kommt nur aus den Standard-Modellen.")],
   gratis_zuerst: [t("Standard zuerst"), "shield-check", t("Erst die Standard-Modelle – Premium nur als letzte Rettung.")], alle: [t("Auch Premium"), "gem", t("Einfach die besten, ob Standard oder Premium. Der Budget-Wächter gilt weiter.")] };
 async function renderFallbacks() {

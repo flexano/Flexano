@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import dateien, osapi, prozesse, rechner, takt, zeit
+from . import dateien, ordnen, osapi, prozesse, rechner, takt, zeit
 from .config import settings
 from . import schutz, store
 from .fehler import swallowed
@@ -252,6 +252,48 @@ async def t_find(a, ctx):
         return await _files(work)
     finally:
         stop.set()  # „Stopp“: auch die Suche im Hintergrund beenden
+
+
+def _ordnen_approval(a: dict) -> str | None:
+    plan = ordnen.vorbereitet(a) or ordnen.vorbereiten(a)
+    if not plan.schritte and not plan.neue:
+        return None  # nichts zu tun
+    if not ordnen.loescht(a.get("ops")) and all(_inside_workdir(p) for p in plan.pfade()):
+        return None
+    return ordnen.beschreibe(plan)
+
+
+@tool("organize_files", "write_file", "Räumt Dateien und Ordner auf: verschieben, kopieren, umbenennen, in den Papierkorb legen, Ordner anlegen – viele in EINEM Aufruf, der Nutzer bestätigt einmal. "
+      "Überschreibt nie etwas, lässt sich als Ganzes zurücknehmen (undo). Dafür nie shell benutzen. from darf ein Muster sein (*.pdf, **/*.{jpg,png} – trifft nur Dateien, mit / am Ende nur Ordner). "
+      "In to gehen {typ} (Bilder, Dokumente …), {jahr} {monat} {tag} (bei Fotos Aufnahmetag), {endung}, {name}, {nr}. Beispiele: "
+      '{"do":"move","from":"~/Downloads/*","to":"~/Downloads/{typ}/"} · {"do":"move","from":"~/Bilder/*.jpg","to":"~/Bilder/{jahr}/{monat}/"} · '
+      '{"do":"rename","from":"~/Bilder/Urlaub/*.jpg","to":"Urlaub {nr}"} · {"do":"trash","from":"~/Downloads/*.zip","older_days":90}',
+      {"ops": {"type": "array", "description": "Schritte, der Reihe nach", "items": {"type": "object", "properties": {
+          "do": {"type": "string", "enum": ["move", "copy", "rename", "trash", "mkdir"]}, "from": S("Datei, Ordner oder Muster (bei mkdir: der neue Ordner)"),
+          "to": S("Zielordner mit / am Ende, neuer Pfad oder bei rename nur der neue Name"), "older_days": S("nur, was so viele Tage nicht geändert wurde (optional)", "integer")},
+          "required": ["do", "from"]}}}, ["ops"], _ordnen_approval)
+async def t_ordnen(a, ctx):
+    stop = threading.Event()
+
+    def work():
+        plan = ordnen.vorbereitet(a, weg=True) or ordnen.planen(a["ops"])
+        if not plan.schritte and not plan.neue:
+            return "\n".join(["Nichts zu tun.", *plan.hinweise[:12]])
+        return ordnen.ausfuehren(plan, stop)
+    try:
+        return await _files(work)
+    finally:
+        stop.set()
+
+
+@tool("folder_report", "list_dir", "Überblick über einen Ordner mit allen Unterordnern: Was belegt den Platz? Größte und alte Dateien, doppelte Dateien, leere Ordner, Arten. "
+      "Vor dem Aufräumen zuerst das hier.", {"path": S("Ordner, z. B. ~/Downloads (Standard: Arbeitsordner)")})
+async def t_ordner_bericht(a, ctx):
+    stop = threading.Event()
+    try:
+        return _cut(await _files(ordnen.bericht, _path(a.get("path") or "."), stop))
+    finally:
+        stop.set()
 
 
 # ------------------------------------------------------------------ Python
@@ -535,7 +577,7 @@ def melde_ziel(wunsch, ctx, alt: dict | None = None) -> tuple[str, str]:
 
 @tool("schedule_create", "schedule",
       "Plant eine wiederkehrende oder spätere Aufgabe oder Erinnerung. schedule in Worten oder als Cron: 'täglich um 8', 'jeden Montag 18:30', 'werktags 7 Uhr', "
-      "'alle 30 Minuten', '0 8 * * *' – oder einmalig: 'morgen um 9', 'in 20 Minuten', '24.12.2026 09:00'. Für reine Erinnerungen und Wecker remind=true: Dann ist prompt der fertige "
+      "'jeden zweiten Montag um 9', 'am letzten Freitag im Monat 17 Uhr', 'alle 30 Minuten', '0 8 * * *' – oder einmalig: 'morgen um 9', 'in 20 Minuten', '24.12.2026 09:00'. Für reine Erinnerungen und Wecker remind=true: Dann ist prompt der fertige "
       "Satz an den Nutzer und kommt genau so an. Mit id wird eine vorhandene Aufgabe geändert.",
       {"name": S("Name"), "schedule": S("Zeitplan"), "prompt": S("Was soll dann gemacht werden – bei remind=true der fertige Erinnerungs-Satz"),
        "remind": {"type": "boolean", "description": "true = nur erinnern, nichts erledigen"},
@@ -767,7 +809,7 @@ def angaben(args: dict, schema: dict) -> dict:
 
 _NUR_LESEN = {"calculator", "now", "weather", "web_search", "web_fetch", "wikipedia", "deep_research", "knowledge_search", "session_search", "skill_list", "skill_view", "tool_list",
               "feature_list", "agent_list", "schedule_list", "trigger_list", "project_list", "model3d_list", "media_info", "look_at_image", "secret_list", "app_search",
-              "read_file", "list_dir", "search_files", "delegate", "image_generate"}  # die letzten beiden erzeugen nur Neues und dürfen nebeneinander laufen
+              "read_file", "list_dir", "search_files", "folder_report", "delegate", "image_generate"}  # die letzten beiden erzeugen nur Neues und dürfen nebeneinander laufen
 _LESE_AKTION = {"list", "read", "search", "free", "inbox", "briefing", "style", "info", "open", "overview", "issues", "prs", "scan", "ping", "ports", "status", "which", "test"}
 
 
@@ -790,7 +832,7 @@ def sieht_nur_nach(name: str, args: dict, t: Tool | None = None) -> bool:
 
 
 # ------------------------------------------------------------------ „Immer erlauben“
-_NUR_GESPRAECH = {"python", "ssh", "tool_create", "extension_create", "pc:admin", "pc:install", "pc:power"}  # zu mächtig, um es für immer freizugeben
+_NUR_GESPRAECH = {"python", "ssh", "organize_files:trash", "tool_create", "extension_create", "pc:admin", "pc:install", "pc:power"}  # zu mächtig, um es für immer freizugeben
 GESPRAECH_OK: set[tuple[str, str]] = set()  # (Gespräch, Schlüssel): bis zum Neustart ohne Nachfrage
 
 
@@ -803,6 +845,8 @@ def immer_schluessel(name: str, args: dict) -> str:
     if name in _JE_AKTION:
         act = str(args.get("action") or "").strip().lower()
         return f"{name}:{act}" if act else name
+    if name == "organize_files":  # Verschieben ist etwas anderes als Wegwerfen
+        return f"{name}:{'trash' if ordnen.loescht(args.get('ops')) else 'move'}"
     if name == "http_request":
         host = _target_host(name, args)
         return f"{name}:{host}" if host else name
@@ -845,6 +889,14 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
     blocked, extra_reason = access_check(name, args)
     if blocked:
         return blocked, True
+    if name == "organize_files":  # erst alles durchrechnen: Rückfrage und Ausführung benutzen denselben Plan
+        try:
+            await asyncio.to_thread(ordnen.vorbereiten, args)
+        except (dateien.GehtNicht, OSError) as e:
+            return str(e), True
+        blocked, extra_reason = access_check(name, args)
+        if blocked:
+            return blocked, True
     reason = t.needs_approval(args) if t.needs_approval else None
     if reason and _schon_erlaubt(name, args, ctx):
         reason = None
@@ -864,7 +916,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
     if reason:
         lvl = settings.get("access.level") or "nachfragen"
         mode = {"voll": "auto", "klug": "smart", "nachfragen": "ask", "ohne_loeschen": "ask"}.get(lvl, settings.get("tools.approval", "ask"))
-        if lvl == "ohne_loeschen" and name in ("write_file", "edit_file") and not (extra_reason or taint or t.force_ask):
+        if lvl == "ohne_loeschen" and name in ("write_file", "edit_file", "organize_files") and not (extra_reason or taint or t.force_ask):
             mode = "auto"  # Bearbeiten ist in dieser Stufe ausdrücklich erlaubt
         if (extra_reason or taint or t.force_ask) and mode in ("auto", "smart"):
             mode = "ask"  # außerhalb der freigegebenen Ordner / nach fremden Inhalten / App auf „nachfragen“: immer fragen
@@ -954,10 +1006,10 @@ def _target_host(name: str, args: dict, ctx: Ctx | None = None) -> str:
 
 
 # ------------------------------------------------------------------ Zugriff & Rechte
-PC_TOOLS = {"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "search_files", "tool_create",
+PC_TOOLS = {"shell", "python", "desktop", "open_with", "undo", "read_file", "write_file", "edit_file", "list_dir", "search_files", "organize_files", "folder_report", "tool_create",
             "extension_create", "live_control"}
-WRITE_TOOLS = {"shell", "python", "write_file", "edit_file", "undo", "tool_create", "extension_create", "open_with"}
-READ_TOOLS = {"read_file", "list_dir", "search_files", "show"}  # sehen nur nach
+WRITE_TOOLS = {"shell", "python", "write_file", "edit_file", "organize_files", "undo", "tool_create", "extension_create", "open_with"}
+READ_TOOLS = {"read_file", "list_dir", "search_files", "folder_report", "show"}  # sehen nur nach
 PATH_TOOLS = READ_TOOLS | {"write_file", "edit_file", "open_with"}
 # Werkzeuge, die fremden Text ins Gespräch holen – und die, nach denen dann immer gefragt wird
 UNTRUSTED_TOOLS = {"web_fetch", "web_search", "browser", "wikipedia", "deep_research", "http_request", "github", "assistant"}
@@ -979,6 +1031,8 @@ def taint_sensitive(name: str, args: dict) -> bool:
         return name != "ssh" or str(args.get("action") or "run").lower() != "test"
     if name == "http_request":
         return str(args.get("method") or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
+    if name == "organize_files":
+        return ordnen.loescht(args.get("ops"))
     if name == "adb":
         return str(args.get("action") or "").lower() in ("shell", "install", "uninstall", "url", "text")
     if name == "github":  # fremde Texte aus Issues/PRs dürfen nicht unbemerkt Schreib-Aktionen auslösen
@@ -1032,6 +1086,8 @@ def deletes(name: str, args: dict) -> str:
             return "Befehl löscht etwas"
     if name == "python" and _DEL_PY.search(str(a.get("code") or "")):
         return "Python-Code löscht etwas"
+    if name == "organize_files" and ordnen.loescht(a.get("ops")):
+        return "Dateien in den Papierkorb legen"
     if name == "adb" and str(a.get("action") or "").lower() == "uninstall":
         return "App deinstallieren"
     if name == "http_request" and str(a.get("method") or "GET").upper() == "DELETE":
@@ -1104,6 +1160,10 @@ def access_check(name: str, args: dict) -> tuple[str, str]:
     if lvl == "nur_lesen":
         if name in WRITE_TOOLS or (name == "desktop" and args.get("action") not in ("screenshot", "clipboard_get", "info", "notify")):
             return "Nur-Lesen-Modus: Ich darf nichts verändern oder ausführen. Sag dem Nutzer, was du tun würdest.", ""
+    if name == "organize_files":
+        plan = ordnen.vorbereitet(args)  # Geschütztes ist dort schon aussortiert
+        fremd = list(dict.fromkeys(str(p.parent) for p in plan.pfade() if not _in_roots(p))) if plan else []
+        return "", ("Zugriff außerhalb der freigegebenen Ordner: " + ", ".join(fremd[:8]) + (" …" if len(fremd) > 8 else "")) if fremd else ""
     if not name.startswith("mcp__") and name not in ("github", "http_request"):
         eng, fremd = (settings.get("access.scope") or "lesen_ueberall") in ("arbeitsordner", "ordner") and name not in PATH_TOOLS, []
         for x in _file_args(args):  # auch Wissensbasis, Medien, Anhänge …

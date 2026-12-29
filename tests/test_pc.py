@@ -273,3 +273,25 @@ def test_schild_waehrend_der_aufnahme(monkeypatch):
             await asyncio.sleep(.01)
     asyncio.run(go())
     assert gemeldet[-1] == ("aufnahme", False)
+
+
+def test_bildschirm_ohne_bild_modell_liest_wenigstens_den_text(monkeypatch, tmp_path):
+    from PIL import Image
+
+    from flexano import features, live_lesen
+    bild = tmp_path / "b.png"
+    Image.new("RGB", (40, 20), "white").save(bild)
+
+    async def foto():
+        return bild
+
+    async def keins(images, question=""):
+        return "(Kein Bild-Modell eingerichtet – unter Regler & Booster eins eintragen.)"
+    monkeypatch.setattr(pc, "screenshot", foto)
+    monkeypatch.setattr(pc, "screen_size", lambda: (40, 20))
+    monkeypatch.setattr(features, "describe_images", keins)
+    monkeypatch.setattr(live_lesen, "recognize", lambda img: "Hallo vom Bildschirm")
+    r = tu(action="look")
+    assert "Hallo vom Bildschirm" in r and "nur der gelesene Text" in r
+    monkeypatch.setattr(live_lesen, "recognize", lambda img: "")
+    assert "Kein Bild-Modell" in tu(action="look")

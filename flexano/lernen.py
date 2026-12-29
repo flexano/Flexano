@@ -128,7 +128,7 @@ _TECHNIK = (r"pc|computer|laptop|rechner|bildschirm|desktop|ordner|datei\w*|down
 _MEIN = re.compile(rf"\b(?:mein|unser|my|our)(?:e|en|em|er|es)?\s+(?!(?:{_TECHNIK})\b)[\wäöüß-]{{3,}}", re.I)
 _DAUERHAFT = re.compile(r"\bab (?:jetzt|sofort|heute)\b|\bin zukunft\b|\bkünftig\b|\bnenn(?:e)? mich\b|\blieblings|\bgeburtstag\b|\bam liebsten\b|\ballergi|\bvegetar|\bvegan\b|\bimmer\b|\bnie(?:mals)?\b|"
                         r"\bfrom now on\b|\bfavou?rite\b|\bbirthday\b", re.I)
-_VERAENDERT = {"write_file", "edit_file", "shell", "pc", "project_build", "feature_build", "github", "app_connect", "schedule_create", "trigger_create", "ssh", "model3d_create", "extension_create", "tool_create"}
+_VERAENDERT = {"write_file", "edit_file", "organize_files", "shell", "pc", "project_build", "feature_build", "github", "app_connect", "schedule_create", "trigger_create", "ssh", "model3d_create", "extension_create", "tool_create"}
 
 
 def persoenlich(text: str) -> bool:

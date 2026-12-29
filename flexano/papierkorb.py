@@ -24,8 +24,14 @@ def _da(p: Path) -> bool:
     return p.exists() or p.is_symlink()
 
 
-def weg(pfad, art: str = "datei", titel: str = "") -> str:
-    """Legt eine Datei oder einen Ordner in den Papierkorb. Gibt die Nummer zum Zurückholen zurück ('' = gab es nicht)."""
+def eintragen(neue: dict) -> None:
+    with ablage.lock(INDEX):
+        ablage.write_json(INDEX, {**ablage.read_json(INDEX, {}), **neue})
+
+
+def weg(pfad, art: str = "datei", titel: str = "", sammeln: dict | None = None) -> str:
+    """Legt eine Datei oder einen Ordner in den Papierkorb. Gibt die Nummer zum Zurückholen zurück ('' = gab es nicht).
+    sammeln: Bei sehr vielen auf einmal kommen die Einträge hier hinein – danach einmal eintragen() statt tausendmal schreiben."""
     pfad = Path(os.path.abspath(pfad))
     if not _da(pfad):
         return ""
@@ -36,10 +42,11 @@ def weg(pfad, art: str = "datei", titel: str = "") -> str:
     except OSError:
         shutil.rmtree(ORT / kid, ignore_errors=True)
         raise
-    with ablage.lock(INDEX):
-        alle = ablage.read_json(INDEX, {})
-        alle[kid] = {"pfad": str(pfad), "art": art, "titel": titel or pfad.name, "ts": time.time()}
-        ablage.write_json(INDEX, alle)
+    eintrag = {kid: {"pfad": str(pfad), "art": art, "titel": titel or pfad.name, "ts": time.time()}}
+    if sammeln is None:
+        eintragen(eintrag)
+    else:
+        sammeln.update(eintrag)
     return kid
 
 
@@ -51,18 +58,31 @@ def liste() -> list[dict]:
     return sorted(out, key=lambda e: -e["ts"])
 
 
-def _vergessen(kid: str) -> dict | None:
+def _vergessen(*kids: str) -> dict | None:
     with ablage.lock(INDEX):
         alle = ablage.read_json(INDEX, {})
-        e = alle.pop(kid, None)
-        if e:
+        e = [alle.pop(k, None) for k in kids]
+        if any(e):
             ablage.write_json(INDEX, alle)
-    return e
+    return e[0] if e else None
 
 
-def zurueck(kid: str) -> Path:
+def zurueck_viele(kids: list[str]) -> tuple[int, list[str]]:
+    """Wie zurueck(), aber der Index wird nur einmal gelesen und geschrieben. → (wie viele, was nicht ging)"""
+    alle, da, fehler = ablage.read_json(INDEX, {}), [], []
+    for k in kids:
+        try:
+            zurueck(k, alle)
+            da.append(k)
+        except (OSError, ValueError, shutil.Error) as e:
+            fehler.append(f"{(alle.get(k) or {}).get('titel') or k}: {getattr(e, 'strerror', None) or e}")
+    _vergessen(*da)
+    return len(da), fehler
+
+
+def zurueck(kid: str, index: dict | None = None) -> Path:
     """Holt etwas an seinen alten Platz zurück. Liegt dort inzwischen etwas anderes, bekommt es eine Nummer dazu."""
-    e = ablage.read_json(INDEX, {}).get(kid)
+    e = (ablage.read_json(INDEX, {}) if index is None else index).get(kid)
     quelle = ORT / kid / Path(e["pfad"]).name if e else None
     if not quelle or not _da(quelle):
         raise Eingabefehler(_t("Das liegt nicht mehr im Papierkorb."))
@@ -78,7 +98,8 @@ def zurueck(kid: str) -> Path:
         n += 1
     ziel.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(quelle), str(ziel))
-    _vergessen(kid)
+    if index is None:
+        _vergessen(kid)
     shutil.rmtree(ORT / kid, ignore_errors=True)
     return ziel
 

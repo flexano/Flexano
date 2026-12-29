@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import osapi, schutz, store
+from . import osapi, prozesse, schutz, store
 from .config import DATA, settings
 from .i18n import t as _t
 from .tools import S, tool
@@ -31,21 +31,18 @@ KNOWN_HOSTS = DATA / "ssh_known_hosts"
 
 async def _run(*cmd, timeout: float = 20, binary: bool = False):
     """Programm unsichtbar starten → (Rückgabecode, Ausgabe)."""
+    if not binary:
+        r = await prozesse.run(list(cmd), timeout=timeout)
+        return (-1, f"(nach {int(timeout)} s abgebrochen)") if r.timed_out else (r.code, r.out.replace("\r\n", "\n").strip())
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                                                 stdin=asyncio.subprocess.DEVNULL, **osapi.hidden())
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
         proc.kill()
-        return -1, (b"" if binary else f"(nach {int(timeout)} s abgebrochen)")
-    if binary:
-        return proc.returncode, out
-    enc = "oem" if osapi.IS_WIN else "utf-8"
-    try:
-        txt = out.decode(enc, "replace")
-    except LookupError:
-        txt = out.decode("utf-8", "replace")
-    return proc.returncode, txt.replace("\r\n", "\n").strip()
+        await proc.wait()
+        return -1, b""
+    return proc.returncode, out
 
 
 def _cut(txt: str, n: int = 8000) -> str:
@@ -361,8 +358,17 @@ async def t_http_request(a, ctx):
         kw["content"] = str(a["body"]).encode("utf-8")
     t = max(1, min(300, int(a.get("timeout") or 30)))
     try:
-        async with httpx.AsyncClient(timeout=t, follow_redirects=m in SAFE_METHODS, verify=True) as c:
-            r = await c.request(m, url, headers=headers, **kw)
+        async with httpx.AsyncClient(timeout=t, follow_redirects=False, verify=True) as c:
+            for _ in range(10):
+                r = await c.request(m, url, headers=headers, **kw)
+                if m not in SAFE_METHODS or not r.has_redirect_location:
+                    break
+                neu = str(httpx.URL(url).join(r.headers["location"]))
+                if not neu.lower().startswith(("http://", "https://")) or schutz.own_address(neu):
+                    return f"Blockiert: Die Adresse leitet weiter nach {neu[:200]} – dorthin darf die KI nicht."
+                if httpx.URL(neu).netloc != httpx.URL(url).netloc:  # Anmeldungen gelten nur für die Adresse, für die sie gedacht waren
+                    headers = {k: v for k, v in headers.items() if k.lower() in ("user-agent", "accept", "accept-language")}
+                url = neu
     except httpx.HTTPError as e:
         return f"Fehler: {type(e).__name__}: {e}"
     ct = r.headers.get("content-type", "")

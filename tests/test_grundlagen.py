@@ -220,3 +220,64 @@ def test_ssh_befehl_datei_und_schluesselwechsel(tmp_path):
     assert "lief: hostname" in out["run"] and "Exit-Code 0" in out["run"]
     assert (tmp_path / "oben.txt").read_text("utf-8") == "Servus" and "✅" in out["up"]
     assert "ACHTUNG" in out["neu"]
+
+
+# ------------------------------------------------------------------ Weiterleitungen
+class _Weiter(BaseHTTPRequestHandler):
+    ziel = ""
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(302 if self.path == "/los" else 200)
+        if self.path == "/los":
+            self.send_header("Location", self.ziel)
+        text = json.dumps({"auth": self.headers.get("Authorization", ""), "weg": self.path}).encode()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(text)))
+        self.end_headers()
+        self.wfile.write(text)
+
+
+@pytest.fixture
+def zwei_server():
+    server = [HTTPServer(("127.0.0.1", 0), type("H", (_Weiter,), {})) for _ in range(2)]
+    for s in server:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield server
+    for s in server:
+        s.shutdown()
+        s.server_close()
+
+
+def test_weiterleitung_fuehrt_nie_zu_flexano_selbst(zwei_server):
+    eins, _ = zwei_server
+    eins.RequestHandlerClass.ziel = f"http://127.0.0.1:{int(settings.get('server.port') or 8765)}/api/state"
+    assert run(TOOLS["http_request"].fn({"url": f"http://127.0.0.1:{eins.server_port}/los"}, Ctx())).startswith("Blockiert")
+    eins.RequestHandlerClass.ziel = "file:///etc/hostname"
+    assert run(TOOLS["http_request"].fn({"url": f"http://127.0.0.1:{eins.server_port}/los"}, Ctx())).startswith("Blockiert")
+
+
+def test_anmeldung_geht_nicht_mit_auf_andere_rechner(zwei_server):
+    eins, zwei = zwei_server
+    kopf = {"Authorization": "Bearer nur-fuer-eins"}
+    eins.RequestHandlerClass.ziel = f"http://127.0.0.1:{zwei.server_port}/da"
+    r = run(TOOLS["http_request"].fn({"url": f"http://127.0.0.1:{eins.server_port}/los", "headers": kopf}, Ctx()))
+    assert "/da" in r and "nur-fuer-eins" not in r
+    eins.RequestHandlerClass.ziel = "/hier"
+    r = run(TOOLS["http_request"].fn({"url": f"http://127.0.0.1:{eins.server_port}/los", "headers": kopf}, Ctx()))
+    assert "/hier" in r and "nur-fuer-eins" in r
+
+
+def test_keys_aus_der_umgebung_werden_geschwaerzt(monkeypatch):
+    from flexano import schutz
+    monkeypatch.setenv("GROQ_API_KEY", "probe-schluessel-4711-abc")
+    assert "4711" not in schutz.scrub("Der Key ist probe-schluessel-4711-abc.")
+
+
+def test_programm_mit_zeitlimit():
+    code, out = run(g._run(sys.executable, "-c", "print('da')"))
+    assert (code, out) == (0, "da")
+    code, out = run(g._run(sys.executable, "-c", "import time; time.sleep(30)", timeout=1))
+    assert code == -1 and "abgebrochen" in out

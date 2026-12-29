@@ -287,7 +287,7 @@ function openPalette() { $("palette").style.display = "flex"; $("palIn").value =
 function closePalette() { $("palette").style.display = "none"; }
 function renderPalette() {
   const q = $("palIn").value.toLowerCase();
-  const sets = S ? Object.entries(S.schema).map(([k, [label, help]]) => ["⚙️", t("Einstellung:") + " " + t(label), () => { show("hub"); $("hubSearch").value = t(label); hubSearch(t(label)); }, t(help) + " " + k]) : [];
+  const sets = S ? Object.entries(S.schema).map(([k, [label]]) => ["⚙️", t("Einstellung:") + " " + t(label), () => { show("hub"); $("hubSearch").value = t(label); hubSearch(t(label)); }, suchText(k)]) : [];
   PAL = [...Object.entries(PAGES).map(([k, [i, pt]]) => [i, t("Gehe zu:") + " " + pt, () => show(k), PAGE_WORDS[k] || ""]), ...ACTIONS, ...sets]
     .filter((x) => (x[1] + " " + (x[3] || "")).toLowerCase().includes(q)).slice(0, 40);
   PALSEL = 0; drawPal();
@@ -567,6 +567,7 @@ async function loadStats() {
     + kpi("layers", t("Tokens"), num(tt.tin + tt.tout), t("{a} rein · {b} raus", { a: num(tt.tin), b: num(tt.tout) }), "pink")
     + kpi("wallet", t("Kosten"), money(tt.cost), t("diesen Monat {betrag}", { betrag: money(u.budget.month) }), u.budget.over ? "warn" : "", u.budget.monthly_limit ? (u.budget.month / u.budget.monthly_limit) * 100 : undefined)
     + kpi("shield-check", t("Zuverlässigkeit"), all ? Math.round((tt.calls / all) * 100) + " %" : "–", t("{n}× Limit · {m} sonstige Fehler", { n: tt.limits, m: tt.errors - tt.limits }), tt.errors > tt.calls * 0.1 ? "warn" : "good");
+  limitsZeigen("usageLimits");
   $("usageChart").innerHTML = barChart((uc || u).daily.slice(-Math.max(7, Math.min(UDAYS, 60))));
   const byProv = {}; u.keys.forEach((k) => (byProv[k.provider] = (byProv[k.provider] || 0) + k.calls));
   $("usageKeys").innerHTML = u.keys.length ? u.keys.map((k) => {
@@ -781,13 +782,15 @@ async function modelsTop() {
     <div><div class="small muted" style="font-weight:700;margin-bottom:6px">${t("REGLER – welche KI?")}</div><div class="seg">${LEVEL_INFO.map(([n, l]) => `<button class="${+n === lv ? "on" : ""}" onclick="setLevel(${n}).then(modelsTop)">${ic(["leaf", "shield-check", "crown", "gem"][n], "ic sm")} ${l}</button>`).join("")}</div></div>
     <div><div class="small muted" style="font-weight:700;margin-bottom:6px">${t("STÄRKE – wie gründlich?")}</div><div class="seg">${Object.entries(STR_INFO).filter(([k]) => k !== "eigene").map(([k, [l, i]]) => `<button class="${k === st ? "on" : ""}" onclick="setStrength('${k}').then(modelsTop)">${ic(i, "ic sm")} ${l}</button>`).join("")}</div></div>
     <div class="row" style="gap:18px"><div><div class="small muted">${t("30 Tage")}</div><b style="font-size:18px">${num(tt.calls)}</b> <span class="small muted">${t("Aufrufe")}</span></div><button class="btn sm" onclick="show('stats')">${ic("chart-column", "ic sm")} ${t("Details")}</button></div></div>`;
+  if (!$("modelsLimits")) top.insertAdjacentHTML("afterend", '<div class="card hide" id="modelsLimits"></div>');
+  limitsZeigen("modelsLimits");
 }
 function provUsage(k) {
   if (!MUSAGE) return "";
   const keys = MUSAGE.keys.filter((x) => x.provider === k), ms = MUSAGE.models.filter((m) => m.provider === k);
   if (!keys.length) return "";
   const calls = keys.reduce((a, x) => a + x.calls, 0), tok = keys.reduce((a, x) => a + x.tokens, 0), lim = keys.reduce((a, x) => a + x.limits, 0), cost = keys.reduce((a, x) => a + x.cost, 0);
-  return `<div class="pusage"><div class="row small" style="gap:12px"><b>${t("{n} Aufrufe", { n: num(calls) })}</b><span class="muted">${t("{n} Tokens", { n: num(tok) })}</span>${cost ? `<span>${money(cost)}</span>` : '<span class="muted">0 €</span>'}${lim ? `<span style="color:var(--warn)">${t("{n}× Limit", { n: lim })}</span>` : ""}<span class="muted">· ${t("30 Tage")}</span></div>
+  return `<div class="pusage"><div class="row small" style="gap:12px"><b>${t("{n} Aufrufe", { n: num(calls) })}</b><span class="muted">${t("{n} Tokens", { n: num(tok) })}</span>${cost ? `<span>${money(cost)}</span>` : '<span class="muted">0 $</span>'}${lim ? `<span style="color:var(--warn)">${t("{n}× Limit", { n: lim })}</span>` : ""}<span class="muted">· ${t("30 Tage")}</span></div>
     ${keys.length > 1 ? keys.map((x) => `<div class="row small" style="gap:8px;margin-top:4px"><span class="mono muted" style="width:46px">${t("Key {n}", { n: x.key_no })}</span><div class="meter" style="flex:1;margin:0"><i style="width:${(x.calls / Math.max(1, calls)) * 100}%"></i></div><span class="muted" style="width:70px;text-align:right">${num(x.calls)}</span></div>`).join("") : ""}
     ${ms.slice(0, 3).map((m) => `<div class="row between small" style="margin-top:4px"><span class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%">${esc(prettyModel(m.model).split(" · ")[0])}</span><span>${num(m.calls)} · ${m.ok_rate} %</span></div>`).join("")}</div>`;
 }

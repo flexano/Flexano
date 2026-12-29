@@ -147,6 +147,46 @@ def test_grenzen_aus_kopfzeilen_und_wieder_da_nach_neustart(netz, monkeypatch):
     assert providers.grenze("nvidia:irgendwas") == 0 and providers.grenze("groq:neu") == 8000
 
 
+def test_anfragen_fuellen_sich_nach_und_bleiben_nach_neustart(netz, monkeypatch):
+    kopf = {"x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "33", "x-ratelimit-reset-requests": "16h4m48s"}  # 67 fehlen, jede braucht 864 s
+    netz.antworten = [httpx.Response(200, json=OK, headers=kopf)]
+    monkeypatch.setattr(providers, "_gesichert", 0.0)
+    frage()
+    t = providers.tagesstand(REF)
+    assert t["left"] == 33 and t["takt"] == 864
+    jetzt = time.time()
+    monkeypatch.setattr(providers.time, "time", lambda: jetzt + 3 * 864 + 5)
+    assert providers.tagesstand(REF)["left"] == 36  # drei sind inzwischen dazugekommen
+    providers.STAND.clear()
+    monkeypatch.setattr(providers, "_stand_da", False)
+    assert providers.tagesstand(REF)["left"] == 36  # aus der Datei
+    monkeypatch.setattr(providers.time, "time", lambda: jetzt + 86400)
+    assert providers.tagesstand(REF) is None
+
+
+def test_limit_auf_einen_schlag_zaehlt_nicht_hoch(netz, monkeypatch):
+    netz.antworten = [httpx.Response(200, json=OK, headers={"x-ratelimit-limit-requests-day": "1000", "x-ratelimit-remaining-requests-day": "100", "x-ratelimit-reset-requests": "3h"})]
+    frage()
+    jetzt = time.time()
+    monkeypatch.setattr(providers.time, "time", lambda: jetzt + 7200)
+    t = providers.tagesstand(REF)
+    assert t["left"] == 100 and not t["takt"]
+
+
+def test_uebersicht_fuer_die_anzeige(netz, monkeypatch):
+    netz.antworten = [httpx.Response(200, json=OK, headers={"x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "12", "x-ratelimit-reset-requests": "21h7m12s"}), fehler(429, "Rate limit reached for requests per day (RPD): Limit 100, Used 100. Please try again in 14m24s")]
+    echt = settings.providers
+    monkeypatch.setattr(settings, "providers", lambda: {k: {**v, "has_key": v["has_key"] or k == "groq"} for k, v in echt().items()})
+    frage()
+    assert [(x["day"]["left"], x["pause"]) for x in providers.uebersicht() if x["ref"] == REF] == [(12, None)]
+    with pytest.raises(ProviderError):
+        frage()
+    p = next(x for x in providers.uebersicht() if x["ref"] == REF)["pause"]
+    assert p["kind"] == "tag" and 800 < p["until"] - time.time() < 900
+    providers.key_changed(REF.split(":")[0])
+    assert not [x for x in providers.uebersicht() if x["ref"] == REF]
+
+
 def test_stoerung_einmal_nochmal_dann_laenger_werdende_pausen(netz, frisch):
     netz.antworten = [fehler(503, "overloaded"), OK]
     assert frage().text == "Hallo!" and frisch == [1.5]

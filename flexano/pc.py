@@ -832,6 +832,12 @@ async def _ansehen(a, v, ziel, ctx):
     frage = str(a.get("text") or v or "") + (f"\nDer Bildschirm ist {w}x{h} Pixel groß. Nenne für die wichtigen Fenster, Knöpfe und Felder ungefähre "
                                              "Mittelpunkt-Koordinaten als (x, y) in Pixeln, damit man sie anklicken kann.")
     text = await describe_images([{"mime": "image/png", "data": base64.b64encode(await asyncio.to_thread(f.read_bytes)).decode()}], frage)
+    if text.startswith("("):  # kein Bild-Modell da oder keins hat geantwortet: wenigstens den Text lesen, hier auf dem PC
+        from PIL import Image
+
+        from . import live_lesen
+        if gelesen := live_lesen.tidy(await asyncio.to_thread(lambda: live_lesen.recognize(Image.open(f).convert("L")))):
+            return f"Bildschirm ({w}x{h}). Ein Bild-Modell war nicht erreichbar, das hier ist nur der gelesene Text (ohne Koordinaten):\n{gelesen}"
     return f"Bildschirm ({w}x{h}):\n{text}"
 
 

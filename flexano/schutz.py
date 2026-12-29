@@ -16,7 +16,7 @@ import socket
 from pathlib import Path
 
 from . import osapi
-from .config import DATA, WORKSPACE, settings
+from .config import DATA, SECRET_NAMES, WORKSPACE, settings
 
 # Diese Namen sind überall tabu (auch Sicherungskopien wie secrets.json.bak)
 PROTECTED = ("secrets.json", "vault.json", "vault.key", "sessions.json", "notizen.json", "projekte.key")
@@ -226,6 +226,10 @@ def _known_secrets() -> list[tuple[str, str]]:
         for x in v if isinstance(v, list) else [v]:
             if isinstance(x, str) and len(x) >= 12 and not x.startswith(("http://", "https://")):
                 out.append((name, x))
+    for name in SECRET_NAMES:  # Keys dürfen auch als Umgebungsvariable gesetzt sein
+        x = os.environ.get(name.upper(), "").strip()
+        if len(x) >= 12 and not x.startswith(("http://", "https://")):
+            out.append((name, x))
     pw = settings.get("server.password") or ""
     if len(pw) >= 12:
         out.append(("dashboard-passwort", pw))

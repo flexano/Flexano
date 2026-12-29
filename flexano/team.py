@@ -36,7 +36,7 @@ TEMPLATES = {
         {"name": "entwickler", "icon": "💻", "role": "Programmieren", "parent": "tech-lead",
          "description": "Schreibt Code in Dateien und führt ihn aus.",
          "prompt": "Schreibe sauberen, kommentierten Code in Dateien, führe ihn aus und behebe Fehler, bevor du fertig meldest.",
-         "tools": ["shell", "python", "read_file", "write_file", "edit_file", "list_dir", "search_files", "web_search", "web_fetch"]},
+         "tools": ["shell", "python", "read_file", "write_file", "edit_file", "organize_files", "list_dir", "folder_report", "search_files", "web_search", "web_fetch"]},
         {"name": "tester", "icon": "🧪", "role": "Testen", "parent": "tech-lead",
          "description": "Testet Programme gründlich und meldet Fehler genau.",
          "prompt": "Teste das Programm mit normalen und kniffligen Eingaben. Melde jeden Fehler mit Schritten zum Nachstellen.",

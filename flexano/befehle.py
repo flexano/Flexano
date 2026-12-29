@@ -113,11 +113,13 @@ async def run(name: str, arg: str, key, state: dict, reply, source: str = "", re
         await reply("🔊 " + _t("Sprachnachrichten:") + " " + {"immer": _t("immer"), "nie": _t("nie (nur Text)"), "wenn_sprache": _t("wenn du selbst sprichst")}[cur]
                     + ("" if m else "\n" + _t("Ändern: /sprache an · aus · auto")))
     elif name == "status":
+        from . import providers
         lv = regler.get(key, settings.get("regler.level"))
         st = staerke.get(key) or settings.get("boost.strength") or "stark"
         await reply("🎚 " + _t("Regler {lv}: {info}", lv=lv, info=_t(REGLER_TEXT[lv])) + "\n💪 " + _t("Stärke: {name}", name=_t(STRENGTH.get(st, {}).get("label", st))) + "\n"
                     + "🧠 " + _t("Gedächtnis: {info}", info=_t(MEMORY_LEVELS[int(settings.get("memory.level", 2))])) + "\n"
-                    + "🤖 " + _t("Modell: {name}", name=(settings.get("models.free_main") or ["-"])[0]))
+                    + "🤖 " + _t("Modell: {name}", name=(settings.get("models.free_main") or ["-"])[0])
+                    + "".join("\n📊 " + _t("{name}: noch {n} von {alle} Anfragen", name=x["ref"].split("/")[-1], n=x["day"]["left"], alle=x["day"]["limit"]) for x in providers.uebersicht() if x["day"]))
     elif name == "check":
         from . import faehigkeiten
         sym = {"ok": "✅", "teilweise": "⚠️", "fehlt": "❌", "optional": "▫️"}

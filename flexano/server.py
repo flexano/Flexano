@@ -20,11 +20,11 @@ import time as _time
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
-from .config import PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS_DIR, DATA
+from .config import OPTIONEN, PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS_DIR, DATA
 from . import i18n, push as push_mod
 from .i18n import t as _t
 from . import agent as agent_mod, ausloeser, automatisch, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, schlafen, scheduler, store, takt, telegram
-from . import ablage, neustart, papierkorb, sicherung, strom
+from . import ablage, neustart, ordnen, papierkorb, sicherung, strom
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
 from . import extras, live
@@ -427,7 +427,7 @@ async def web_file(name: str):
 @app.get("/api/state")
 async def state():
     return {
-        "settings": settings.public(), "schema": {k: list(v) for k, v in SCHEMA.items()},
+        "settings": settings.public(), "schema": {k: list(v) for k, v in SCHEMA.items()}, "options": OPTIONEN,
         "providers": settings.providers(), "secrets": settings.secrets_status(),
         "regler": agent_mod.REGLER_TEXT,
         "tools": [{"name": t.name, "group": t.group, "description": t.description} for t in TOOLS.values()],
@@ -1282,6 +1282,16 @@ async def checkpoint_restore(cid: str):
     return {"msg": features.checkpoint_restore(cid)}
 
 
+@app.get("/api/aufgeraeumt")
+async def aufgeraeumt_liste():
+    return {"items": await asyncio.to_thread(ordnen.verlauf)}
+
+
+@app.post("/api/aufgeraeumt/{kid}/zurueck")
+async def aufgeraeumt_zurueck(kid: str):
+    return {"msg": await asyncio.to_thread(ordnen.zurueck, kid)}
+
+
 @app.get("/api/papierkorb")
 async def papierkorb_liste():
     return {"items": papierkorb.liste()}
@@ -1617,6 +1627,11 @@ async def overview():
 async def keys_list():
     st = providers.keys_status()
     return {p: {"previews": settings.key_previews(p), **st.get(p, {})} for p in settings.providers() if settings.api_keys(p)}
+
+
+@app.get("/api/limits")
+async def limits_list():
+    return providers.uebersicht()
 
 
 @app.post("/api/keys/{provider}")

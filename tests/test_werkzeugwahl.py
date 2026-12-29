@@ -30,7 +30,7 @@ def namen(text, **kw):
     ("Öffne Firefox", ["pc", "open_with"]),
     ("Mach das Fenster zu", ["pc"]),
     ("Mach einen Screenshot", ["pc"]),
-    ("Räum meinen Download-Ordner auf", ["list_dir", "shell"]),
+    ("Räum meinen Download-Ordner auf", ["organize_files", "folder_report"]),
     ("Lies die Datei ~/notizen.txt", ["read_file"]),
     ("Finde alle PDFs auf dem Desktop", ["search_files"]),
     ("Mal mir ein Bild von einem Fuchs", ["image_generate"]),

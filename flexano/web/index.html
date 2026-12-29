@@ -1702,6 +1702,11 @@ main:focus-visible,.fxdlg:focus-visible,.bwscreen:focus-visible{outline-offset:-
     <div class="row"><button class="btn pri" onclick="siJetzt(this)">💾 Jetzt sichern</button><button class="btn" onclick="location.href='/api/backup'">⬇ Herunterladen</button><button class="btn" onclick="$('siIn').click()">⬆ Aus Datei einspielen</button><input type="file" id="siIn" accept=".zip,.gz" class="hide" onchange="siHoch(this.files[0]);this.value=''"></div>
     <div id="siListe" style="margin-top:8px"></div>
   </div>
+  <div id="aufTeil" class="hide">
+  <h2>📁 Aufgeräumte Dateien</h2>
+  <p class="small muted">Was Flexano verschoben, umbenannt oder weggeworfen hat, lässt sich hier jeweils als Ganzes zurücknehmen.</p>
+  <div class="card" style="padding:4px 12px" id="aufListe"></div>
+  </div>
   <h2>🗑 Papierkorb</h2>
   <p class="small muted">Gelöschte Gespräche, Projekte, 3D-Modelle, Erweiterungen, Skills, Werkzeuge, Agenten und Dateien aus der Galerie bleiben hier noch 30 Tage.</p>
   <div class="card" style="padding:4px 12px" id="pkListe"></div>
@@ -1717,6 +1722,7 @@ main:focus-visible,.fxdlg:focus-visible,.bwscreen:focus-visible{outline-offset:-
   <div class="row between" style="margin-bottom:14px"><div class="seg" id="usageDays"><button data-d="1">Heute</button><button data-d="7" class="on">7 Tage</button><button data-d="30">30 Tage</button><button data-d="90">90 Tage</button></div>
     <button class="btn sm" onclick="loadStats()"><svg class="ic sm"><use href="#i-refresh-cw"/></svg> Aktualisieren</button></div>
   <div class="kpis" id="usageKpis"></div>
+  <div class="card hide" id="usageLimits"></div>
   <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-chart-column"/></svg></span>Aufrufe pro Tag</b></div><div id="usageChart"></div></div>
   <button class="morebtn" onclick="toggleMore(this)" data-l="Details anzeigen (Keys, Modelle, Abrechnung, Budget, Protokoll)"><svg class="ic sm"><use href="#i-chevron-down"/></svg> <span>Details anzeigen (Keys, Modelle, Abrechnung, Budget, Protokoll)</span></button>
   <div class="adv">

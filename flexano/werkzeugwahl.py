@@ -49,11 +49,11 @@ BUENDEL: list[Bund] = [
     Bund("Wetter", _w(r"wetter|regn|=regen|schnei|schnee|sonnig|=sonne|temperatur|gewitter|=wind|windig|sturm|regenschirm|=schirm|wie (?:warm|kalt)|weather|rain|forecast"), ("weather",), 2, False),
     Bund("Wikipedia", _w(r"wikipedia|wer (?:war|ist|sind)|was (?:ist|sind|war) (?:ein|eine|der|die|das)\b|biograf|geboren|=einwohner|hauptstadt|who (?:is|was)"), ("wikipedia",), .6, False),
     Bund("Dateien", _w(r"datei|ordner|verzeichnis|download|=dokumente?|dokumenten?ordner|=pdfs?|=word|=excel|tabellen?dokument|=pfad|speicher\w* .{0,40}(?:=als|=in|=unter|=im)|abspeicher|"
-                       r"umbenenn|verschieb|aufräum|räum\w* .{0,30}=auf|sortier|duplikat|schreibtisch|=desktop|=files?|folder|directory|"
+                       r"umbenenn|verschieb|aufräum|räum\w* .{0,40}=auf|sortier|duplikat|doppelte|papierkorb|speicherplatz|=platz|lösch\w* .{0,40}(?:datei|ordner|bild|foto|video|=alle)|rename|clean ?up|duplicates?|disk space|schreibtisch|=desktop|=files?|folder|directory|"
                        r"*\.(?:txt|md|py|js|ts|html?|css|csv|tsv|docx?|xlsx?|pptx?|odt|ods|json|ya?ml|log|ini|conf|pdf|epub|eml|xml|sh)\b|*(?:^|\s)~?/[\w.-]+|*[A-Z]:\\"),
-         ("search_files", "read_file", "list_dir", "write_file", "edit_file", "undo"), 1.2),
+         ("search_files", "read_file", "list_dir", "write_file", "edit_file", "organize_files", "folder_report", "undo"), 1.2),
     Bund("Befehle & Code", _w(r"befehl|terminal|kommandozeile|=shell|=bash|skript|=script|python|programmier|=code|codier|installier|=git|=npm|=pip|docker|=dienst|=prozesse?|kompilier|"
-                              r"umbenenn|verschieb|aufräum|räum\w* .{0,40}=auf|sortier|duplikat|lösch\w* .{0,40}(?:datei|ordner|bild|foto|=alle)|entpack|=zip|komprimier|verkleiner|konvertier|umwandel|"
+                              r"entpack|=zip|komprimier|verkleiner|konvertier|umwandel|"
                               r"debug|speicherplatz|festplatte|arbeitsspeicher|=ram|=cpu|auslastung|systeminfo|=linux|=logs?|=server|berechne .{0,40}(?:liste|alle|primzahl)|run |execute|command"),
          ("shell", "python"), 1),
     Bund("PC", _w(r"öffne|=öffnen|aufmachen|=mach .{0,40}(?:=auf|=zu|=an|=aus)|starte|=starten|schließ|programm|=apps?|fenster|lautstärke|=lauter|=leiser|stummschalt|=stumm|=ton|helligkeit|=heller|=dunkler|"

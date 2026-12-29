@@ -94,13 +94,18 @@ async def t_kadd(a, ctx):
 
 
 # ------------------------------------------------------------------ Rückgängig
-@tool("undo", "undo", "Macht Dateiänderungen rückgängig. Ohne id: zeigt die letzten Sicherungspunkte. Mit id: stellt diesen Stand wieder her.",
-      {"id": S("Sicherungspunkt-ID (optional)")})
+@tool("undo", "undo", "Macht Dateiänderungen rückgängig, auch ein ganzes Aufräumen mit organize_files. Ohne id: zeigt die letzten Änderungen. Mit id: stellt diesen Stand wieder her.",
+      {"id": S("ID aus der Liste (optional)")})
 async def t_undo(a, ctx):
-    if a.get("id"):
-        return features.checkpoint_restore(str(a["id"]))
-    cps = features.checkpoints_list(15)
-    return "\n".join(f"- {c['id']}: {c['path']} ({time.strftime('%d.%m. %H:%M', time.localtime(c['ts']))})" for c in cps) or "Keine Sicherungspunkte."
+    from . import ordnen
+    kid = str(a.get("id") or "").strip()
+    if kid.startswith("auf-"):
+        return await asyncio.to_thread(ordnen.zurueck, kid)
+    if kid:
+        return features.checkpoint_restore(kid)
+    zeilen = [(c["ts"], f"{c['id']}: {c['path']}") for c in features.checkpoints_list(15)]
+    zeilen += [(v["ts"], f"{v['id']}: Aufgeräumt in {', '.join(v['wo'])} ({v['titel']})") for v in ordnen.verlauf(10) if not v["zurueck"]]
+    return "\n".join(f"- {text} ({time.strftime('%d.%m. %H:%M', time.localtime(ts))})" for ts, text in sorted(zeilen, reverse=True)) or "Noch nichts, was sich zurücknehmen ließe."
 
 
 # ------------------------------------------------------------------ Eigene Werkzeuge

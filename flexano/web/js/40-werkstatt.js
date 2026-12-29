@@ -467,15 +467,22 @@ async function siEinspielen(name, r) {
   const e = await api("POST", `/api/sicherungen/${encodeURIComponent(name)}/einspielen`);
   toast(t("Eingespielt – Flexano startet neu …") + (e.wartet.length ? " " + t("Wartet auf Freigabe: {liste}", { liste: e.wartet.join(", ") }) : ""), 8000); waitRestart(); return true;
 }
+let PK_VIELE = 100;
+async function aufZurueck(id, b) { b.disabled = true; const r = await api("POST", `/api/aufgeraeumt/${id}/zurueck`); toast(r.msg, 7000); loadUndo(); }
 async function loadUndo() {
   siListe();
-  const [pk, cps] = await Promise.all([api("GET", "/api/papierkorb"), api("GET", "/api/checkpoints")]);
-  $("pkListe").innerHTML = pk.items.map((e) => `<div class="row between fest zeile">
+  const [pk, cps, auf] = await Promise.all([api("GET", "/api/papierkorb"), api("GET", "/api/checkpoints"), api("GET", "/api/aufgeraeumt")]);
+  $("aufTeil").classList.toggle("hide", !auf.items.length);
+  $("aufListe").innerHTML = auf.items.map((e) => `<div class="row between fest zeile"><div style="min-width:0;flex:1"><div class="ell"><b>${esc(e.titel)}</b></div>
+      <div class="small muted ell">${fmtTime(e.ts)} · ${esc(e.wo.join(", "))}</div></div>
+    ${e.zurueck ? `<span class="small muted">${t("zurückgenommen")}</span>` : `<button class="btn sm" onclick="aufZurueck(${js(e.id)},this)">↩ ${t("Rückgängig")}</button>`}</div>`).join("");
+  $("pkListe").innerHTML = pk.items.slice(0, PK_VIELE).map((e) => `<div class="row between fest zeile">
     <div style="min-width:0;flex:1"><div class="ell"><b>${esc(e.titel)}</b></div>
       <div class="small muted" title="${esc(e.pfad)}">${esc(e.was)} · ${t("gelöscht {wann} · noch {n} Tage hier", { wann: fmtTime(e.ts), n: Math.max(1, Math.ceil((e.bis - Date.now() / 1000) / 86400)) })}</div></div>
     <div class="row fest" style="gap:4px"><button class="btn sm" onclick="pkZurueck(${js(e.id)})">↩ ${t("Zurückholen")}</button>
       <button class="btn sm bad" title="${t("Endgültig löschen")}" onclick="pkWeg(${js(e.id)},${js(e.titel)})">✕</button></div></div>`).join("")
     || `<div class="muted small" style="padding:10px 6px">${t("Der Papierkorb ist leer.")}</div>`;
+  if (pk.items.length > PK_VIELE) $("pkListe").insertAdjacentHTML("beforeend", `<div style="padding:10px 6px"><button class="btn sm" onclick="PK_VIELE=1e9;loadUndo()">${t("Alle {n} zeigen", { n: num(pk.items.length) })}</button></div>`);
   $("cpTable").innerHTML = `<tr><th>${t("Wann")}</th><th>${t("Datei")}</th><th>${t("Anlass")}</th><th></th></tr>` + cps.map((c) => `<tr><td class="small">${fmtTime(c.ts)}</td><td class="mono">${esc(c.path)}</td><td class="small muted">${esc(c.reason || "")}${c.existed ? "" : " " + t("(war neu)")}</td>
     <td><button class="btn sm" onclick="restoreCp('${c.id}')">↩ ${t("Diesen Stand wiederherstellen")}</button></td></tr>`).join("") + (cps.length ? "" : `<tr><td colspan="4" class="muted">${t("Noch keine früheren Stände.")}</td></tr>`);
 }

@@ -86,3 +86,15 @@ def test_symbolknoepfe_und_auswahlfelder_haben_namen():
         if not re.search(r"\b(?:title|aria-label|placeholder)=", m.group(0)) and vor.rfind("<label") <= vor.rfind("</label") and not (wer and wer.group(1) in beschriftet):
             ohne.append(m.group(0)[:140])
     assert not ohne, "\n".join(ohne)
+
+
+def test_jede_auswahl_hat_einen_lesbaren_namen():
+    from flexano.config import DEFAULTS, OPTIONEN, SCHEMA
+    for pfad, (_, _, art, werte) in SCHEMA.items():
+        if art == "select" and pfad != "general.ui_language":
+            assert set(OPTIONEN.get(pfad, {})) == set(werte), pfad
+            stand = DEFAULTS
+            for teil in pfad.split("."):
+                stand = stand[teil]
+            assert stand in werte, pfad
+    assert set(OPTIONEN) <= set(SCHEMA)
