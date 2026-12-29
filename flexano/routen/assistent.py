@@ -99,7 +99,8 @@ async def vault_answer(body: dict):
 async def chat_btw(body: dict):
     """Schnelle Nebenfrage zum aktuellen Gespräch – wird nicht gespeichert und stört die laufende Arbeit nicht."""
     q = (body.get("message") or "").strip()
-    hist = [m for m in store.get_messages(body.get("session_id") or "") if m["role"] in ("user", "assistant")][-10:]
+    sid = body.get("session_id") or ""
+    hist = [m for m in (agent_mod.INKOGNITO[sid]["verlauf"] if sid in agent_mod.INKOGNITO else store.get_messages(sid)) if m["role"] in ("user", "assistant")][-10:]
     ctx = "\n".join(f"{m['role']}: {m['content'][:1500]}" for m in hist)[-8000:]
     models = agent_mod._usable(settings.get("models.free_fast")) + agent_mod._usable(settings.get("models.free_main"))
     for ref in models[:4]:

@@ -42,8 +42,8 @@ function drawMediaGallery() {
   const items = MEDIA.items.filter((x) => !GTAB || x.kind === GTAB);
   $("galCount").textContent = t("{n} Datei(en)", { n: items.length });
   $("galGrid").innerHTML = items.map((x) => { const f = `/api/file?path=${encodeURIComponent(x.path)}`; return `<div class="gitem">
-    ${x.kind === "image" ? `<img src="${f}" loading="lazy" onclick="showOpen(${js(x.path)});show('show')">` : x.kind === "video" ? `<video src="${f}" controls preload="metadata"></video>` : `<div class="gm">${ic("music")}</div><audio src="${f}" controls preload="none"></audio>`}
-    <div class="gi"><span title="${esc(x.name)}">${esc(x.name.replace(/^\d{8}-\d{6}_/, ""))}</span><a class="btn sm ghost" href="${f}" download>${ic("download", "ic sm")}</a><button class="btn sm ghost" onclick="galDel(${js(x.path)})">${ic("trash-2", "ic sm")}</button></div></div>`; }).join("")
+    ${x.kind === "image" ? `<img src="${f}" alt="${t("{name} ansehen", { name: esc(x.name) })}" loading="lazy" onclick="showOpen(${js(x.path)});show('show')">` : x.kind === "video" ? `<video src="${f}" controls preload="metadata"></video>` : `<div class="gm">${ic("music")}</div><audio src="${f}" controls preload="none"></audio>`}
+    <div class="gi"><span title="${esc(x.name)}">${esc(x.name.replace(/^\d{8}-\d{6}_/, ""))}</span><a class="btn sm ghost" title="${t("Herunterladen")}" href="${f}" download>${ic("download", "ic sm")}</a><button class="btn sm ghost" title="${t("Löschen")}" onclick="galDel(${js(x.path)})">${ic("trash-2", "ic sm")}</button></div></div>`; }).join("")
     || `<p class="muted">${t("Noch nichts erstellt. Probier oben z. B. „Ein Leuchtturm im Sonnenuntergang“.")}</p>`;
 }
 const galDel = (p) => wegDamit(t("Datei löschen?"), "/api/media?path=" + encodeURIComponent(p), loadMediaGallery);
@@ -68,7 +68,7 @@ async function loadLocal() {
         <div class="row between fest"><b class="ell" title="${esc(m.name)}">${esc(m.name)}</b><span class="row" style="gap:4px;flex-shrink:0">${m.cloud ? `<span class="badge warn" title="${t("Dieses Modell rechnet nicht hier, sondern bei Ollama im Internet.")}">${t("im Internet")}</span>` : ""}${roles.map((r) => `<span class="badge ok">${r}</span>`).join("")}</span></div>
         <div class="small muted">${[m.size_gb ? `${m.size_gb.toLocaleString(LANG)} GB` : "", ...(m.kann || []).map((k) => ({ tools: t("bedient Werkzeuge"), vision: t("sieht Bilder"), thinking: t("denkt nach") }[k])), m.ctx ? t("{n} Tokens im Blick", { n: m.ctx.toLocaleString(LANG) }) : ""].filter(Boolean).join(" · ")}</div>
         <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" onclick="localUse(${js(ref)},'main')">${t("Als Hauptmodell")}</button><button class="btn sm" onclick="localUse(${js(ref)},'fallback')">${t("Als Ersatz")}</button><button class="btn sm" onclick="localUse(${js(ref)},'fast')">${t("Schnellmodell")}</button>
-        ${m.eng === "ollama" ? `<button class="btn sm bad" onclick="localDel(${js(m.name)})">${ic("trash-2", "ic sm")}</button>` : ""}</div></div>`; }).join("") || `<p class="small muted">${t("Noch keine lokalen Modelle.")}</p>`}</div></div>`;
+        ${m.eng === "ollama" ? `<button class="btn sm bad" title="${t("Löschen")}" onclick="localDel(${js(m.name)})">${ic("trash-2", "ic sm")}</button>` : ""}</div></div>`; }).join("") || `<p class="small muted">${t("Noch keine lokalen Modelle.")}</p>`}</div></div>`;
 }
 async function localPull(n, b) {
   if (!n.trim()) return;
@@ -121,7 +121,7 @@ async function loadAccess() {
   $("accLevel").innerHTML = Object.entries(LEVEL_ACC).map(([k, [l, i, d]]) => `<div class="lv ${k === lv ? "on" : ""}" onclick="setSetting('access.level','${k}').then(loadAccess)"><b>${ic(i)}</b><div style="font-weight:600">${l}</div><div class="muted small">${d}</div></div>`).join("");
   const paths = get("access.paths") || [];
   $("accPaths").innerHTML = `<div class="small muted" style="font-weight:700;margin-bottom:6px">${t("FREIGEGEBENE ORDNER")}${sc === "ordner" ? "" : " " + t("(gelten bei „Ausgewählte Ordner“)")}</div>
-    <div class="list">${[S.paths.workspace + " " + t("(Arbeitsordner)"), ...paths].map((p, i) => `<div><span class="mono">${esc(p)}</span>${i ? `<button class="btn sm bad" onclick="accDel(${i - 1})">${ic("x", "ic sm")}</button>` : ""}</div>`).join("")}</div>
+    <div class="list">${[S.paths.workspace + " " + t("(Arbeitsordner)"), ...paths].map((p, i) => `<div><span class="mono">${esc(p)}</span>${i ? `<button class="btn sm bad" title="${t("Freigabe zurücknehmen")}" onclick="accDel(${i - 1})">${ic("x", "ic sm")}</button>` : ""}</div>`).join("")}</div>
     <div class="row" style="margin-top:8px"><input type="text" id="accNew" placeholder="${t("z. B. ~/Dokumente/Firma")}" style="flex:1" onkeydown="if(event.key==='Enter')accAdd()"><button class="btn" onclick="accAdd()">${ic("plus", "ic sm")} ${t("Freigeben")}</button></div>`;
 }
 async function accAdd() { const v = $("accNew").value.trim(); if (!v) return; await setSetting("access.paths", [...(get("access.paths") || []), v]); loadAccess(); }
@@ -141,7 +141,7 @@ async function loadRemote() {
       ${r.tunnel_wartet ? `<p class="small muted"><span class="spin"></span> ${t("Verbindung weg – der Tunnel wird von selbst neu aufgebaut.")}</p>` : ""}
       ${r.error ? `<p class="small" style="color:var(--bad)">${esc(r.error)}</p>` : ""}</div></div>
     <div class="card"><div class="panelhead"><b><span class="hic">${ic("lock-keyhole")}</span>${t("Passwort für den Fernzugriff")}</b></div>
-      ${r.password_set ? `<div class="row">${r.password ? `<span class="small muted">${t("Aktuell:")}</span><b class="mono" id="rpw" style="filter:blur(5px);cursor:pointer" onclick="this.style.filter=''" title="${t("Klicken zum Anzeigen")}">${esc(r.password)}</b>` : `<span class="small muted">${t("Gesetzt. Ansehen geht nur direkt am PC.")}</span>`}
+      ${r.password_set ? `<div class="row">${r.password ? `<span class="small muted">${t("Aktuell:")}</span><b class="mono" id="rpw" style="filter:blur(5px);cursor:pointer" onclick="this.style.filter=this.style.filter?'':'blur(5px)'" title="${t("Klicken zum Anzeigen")}">${esc(r.password)}</b>` : `<span class="small muted">${t("Gesetzt. Ansehen geht nur direkt am PC.")}</span>`}
         <button class="btn sm" onclick="remotePw(true)">${ic("refresh-cw", "ic sm")} ${t("Neues erzeugen")}</button><button class="btn sm" onclick="remotePw(false)">${ic("pencil", "ic sm")} ${t("Eigenes setzen")}</button></div>` : `<p class="small muted">${t("Wird beim Einschalten automatisch erzeugt.")}</p>`}
       <p class="small muted" style="margin-bottom:0">${t("Am PC selbst brauchst du kein Passwort. Von anderen Geräten einmal eingeben – danach bleibt man 90 Tage angemeldet. Tipp: Telegram ist die einfachste Art, Flexano unterwegs zu nutzen.")}</p></div>`;
 }
@@ -261,12 +261,12 @@ function drawTree() {
     const p = pos[root ? "" : a.name];
     const runs = root ? "" : (st[a.name] ? `${st[a.name].runs}×` : "");
     return `<div class="tnode ${root ? "root" : ""} ${TSEL === (root ? "" : a.name) ? "sel" : ""}" data-name="${root ? "" : esc(a.name)}" style="left:${p.x}px;top:${p.y}px"
-      ${root ? "" : 'draggable="true"'} onclick="teamEdit('${root ? "" : esc(a.name)}')">
+      ${root ? "" : 'draggable="true"'} onclick="teamEdit(${js(root ? "" : a.name)})">
       ${runs ? `<span class="tstat" title="${t("so oft eingesetzt")}">${runs}</span>` : ""}
-      <div class="ti">${root ? "✚" : esc(a.icon || "🤖")}</div><div class="tn">${esc(root ? TEAM.root.name : a.name)}</div>
+      <div class="ti">${root ? "✚" : esc(a.icon || "🤖")}</div><button type="button" class="tn kern">${esc(root ? TEAM.root.name : a.name)}</button>
       <div class="tr">${esc(root ? t("Chef · verteilt alles") : a.role || a.description || "")}</div>
       <div class="tm" title="${esc(root ? TEAM.root.model : a.model || "")}">${esc(root ? shortModel(TEAM.root.level === 3 ? TEAM.root.premium : TEAM.root.model) : shortModel(a.model))}</div>
-      <div class="tadd" title="${t("Unter-Agent hinzufügen")}" onclick="event.stopPropagation();teamNew('${root ? "" : esc(a.name)}')">＋</div></div>`;
+      <button type="button" class="tadd" title="${t("Unter-Agent hinzufügen")}" onclick="event.stopPropagation();teamNew(${js(root ? "" : a.name)})">＋</button></div>`;
   };
   $("treeWrap").style.width = W + "px"; $("treeWrap").style.height = Hh + "px";
   $("treeWrap").innerHTML = svg + node(null, true) + agents.map((a) => node(a, false)).join("");
@@ -293,7 +293,8 @@ function watchTreeBox() {
 }
 function teamFit() {
   TAUTO = true; const box = $("treeBox"), w = parseFloat($("treeWrap").style.width) || 1;
-  setZoom(Math.min(1, (box.clientWidth - 50) / w));
+  setZoom(Math.min(1, Math.max(innerWidth <= 700 ? 0.62 : 0.35, (box.clientWidth - 50) / w)));  // am Handy lieber schieben als unlesbar klein
+  box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
 }
 function toggleBox(id) { $(id).classList.toggle("hide"); }
 function modelOptions(cur) {
@@ -350,10 +351,10 @@ function teamEdit(name, tab) {
     const c = TCHAT[name] || (TCHAT[name] = { sid: null, log: [] });
     body = `<div class="tchat" id="tchatLog">${c.log.map((m) => `<div class="tm ${m.r}">${m.r === "a" ? md(m.t) : esc(m.t)}</div>`).join("") || `<p class="small muted">${isRoot ? t("Schreib {name} direkt – er antwortet in seiner Rolle.", { name: esc(a.name) }) : t("Schreib {name} direkt – er antwortet in seiner Rolle und mit seinen Werkzeugen.", { name: esc(a.name) })}</p>`}</div>
       <div class="row" style="flex-wrap:nowrap;margin-top:8px"><textarea id="tchatIn" rows="2" style="flex:1;font-family:var(--font);font-size:13.5px" placeholder="${t("Nachricht an {name} …", { name: esc(a.name) })}" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();teamChatSend(${js(name)})}"></textarea>
-      <button class="btn pri" onclick="teamChatSend(${js(name)})">${ic("send-horizontal", "ic sm")}</button></div>
+      <button class="btn pri" title="${t("Senden")}" onclick="teamChatSend(${js(name)})">${ic("send-horizontal", "ic sm")}</button></div>
       <div class="row between" style="margin-top:6px"><span class="small muted">${t("Eigenes Gespräch mit diesem Agenten")}</span><button class="btn sm ghost" onclick="TCHAT[${js(name)}]={sid:null,log:[]};teamEdit(${js(name)},'chat')">${t("Neu beginnen")}</button></div>`;
   }
-  box.innerHTML = `<div class="row between"><b>${esc(a.icon || "🤖")} ${esc(a.name)}${isRoot ? " (" + t("Chef") + ")" : ""}</b><button class="btn sm" onclick="$('teamEdit').classList.add('hide');TSEL=null;document.querySelectorAll('.tnode').forEach((n)=>n.classList.remove('sel'))">✕</button></div>
+  box.innerHTML = `<div class="row between"><b>${esc(a.icon || "🤖")} ${esc(a.name)}${isRoot ? " (" + t("Chef") + ")" : ""}</b><button class="btn sm" title="${t("Schließen")}" onclick="$('teamEdit').classList.add('hide');TSEL=null;document.querySelectorAll('.tnode').forEach((n)=>n.classList.remove('sel'))">✕</button></div>
     <div class="seg ttabs">${tabs.map(([k, l]) => `<button class="${k === tab ? "on" : ""}" onclick="teamEdit(${js(name)},'${k}')">${l}</button>`).join("")}</div>${body}`;
   if (tab === "chat") { const lg = $("tchatLog"); lg.scrollTop = 1e9; setTimeout(() => $("tchatIn")?.focus(), 50); }
 }
@@ -362,14 +363,13 @@ async function teamChatSend(name) {
   const inp = $("tchatIn"), text = inp.value.trim(); if (!text) return;
   const c = TCHAT[name]; c.log.push({ r: "u", t: text }); inp.value = "";
   teamEdit(name, "chat"); $("tchatLog").insertAdjacentHTML("beforeend", `<div class="tm a wait"><span class="wdots"><i></i><i></i><i></i><i></i></span> ${t("denkt nach …")}</div>`); $("tchatLog").scrollTop = 1e9;
-  let final = "";
+  let final = ""; const l = { sid: c.sid, frage: text };
   try {
-    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text, session_id: c.sid, agent: name || undefined }) });
-    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
-    while (true) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) { const line = buf.slice(0, i).split("\n").find((l) => l.startsWith("data: ")); buf = buf.slice(i + 2); if (!line) continue; const ev = JSON.parse(line.slice(6));
+    const wie = await stromLesen(l, { message: text, session_id: c.sid, agent: name || undefined }, (ev) => {
         if (ev.type === "session") c.sid = ev.session; if (ev.type === "final" && !ev.depth) final = ev.text;
-        if (ev.type === "tool_call" && $("tchatLog")) { const w = $("tchatLog").querySelector(".wait"); if (w) w.lastChild.textContent = " " + ((TOOLTXT[ev.name] ? TOOLTXT[ev.name](ev.args || {}) : ev.name) + " …"); } } }
+        if (ev.type === "tool_call" && $("tchatLog")) { const w = $("tchatLog").querySelector(".wait"); if (w) w.lastChild.textContent = " " + ((TOOLTXT[ev.name] ? TOOLTXT[ev.name](ev.args || {}) : ev.name) + " …"); }
+    });
+    if (wie === "weg") final = (await antwortNachsehen(l)).text;
   } catch (e) { final = "⚠️ " + e.message; }
   c.log.push({ r: "a", t: final || t("(keine Antwort)") });
   if (TSEL === name && $("teamEdit").dataset.tab === "chat") teamEdit(name, "chat");
@@ -417,7 +417,7 @@ async function teamApply() {
 let AUTO = [];
 async function autoModels() {
   AUTO = await api("GET", "/api/team/automodels"); const box = $("autoBox"); box.classList.remove("hide");
-  box.innerHTML = `<div class="row between"><b>🎯 ${t("Modell-Vorschläge")}</b><button class="btn sm" onclick="$('autoBox').classList.add('hide')">✕</button></div>
+  box.innerHTML = `<div class="row between"><b>🎯 ${t("Modell-Vorschläge")}</b><button class="btn sm" title="${t("Schließen")}" onclick="$('autoBox').classList.add('hide')">✕</button></div>
     <p class="small muted">${t("Passend zur Rolle jedes Agenten – Programmieren & Recherche bekommen das gründlichste Modell, einfache Aufgaben das schnellste. Tipp: Im Modell-Scout getestete Modelle werden besser zugeteilt.")}</p>
     ${AUTO.map((a, i) => `<div class="diff"><label class="row" style="gap:8px;flex-wrap:nowrap"><input type="checkbox" class="autoSel" value="${i}" checked><span><b>${esc(a.icon)} ${esc(a.name)}</b> <span class="muted small">(${esc(a.category)})</span><br>
       <span class="small">${esc(a.old ? prettyModel(a.old) : t("Standard"))} → <b>${esc(prettyModel(a.new))}</b> · <span class="muted">${esc(a.why)}</span></span></span></label></div>`).join("") || `<p class="small">${t("Alle Agenten haben schon passende Modelle.")} 👍</p>`}
@@ -468,9 +468,9 @@ function renderSkills() {
   const f = ($("skillFilter").value || "").toLowerCase(); const list = SKILLS.filter((s) => !f || (s.name + s.description).toLowerCase().includes(f));
   const who = { auto: "🧠 " + t("selbst gelernt"), agent: "🤖 " + t("vom Agenten"), nutzer: "🙂 " + t("von dir") };
   $("skillTable").innerHTML = `<tr><th>${t("An")}</th><th>${t("Name")}</th><th>${t("Beschreibung")}</th><th>${t("Herkunft")}</th><th></th></tr>` + list.map((s) => `<tr>
-    <td><span class="switch"><input type="checkbox" ${s.enabled ? "checked" : ""} onchange="toggleSkill(${js(s.dir)},this.checked)"><i></i></span></td>
+    <td><span class="switch"><input type="checkbox" aria-label="${t("{name} einschalten", { name: esc(s.name) })}" ${s.enabled ? "checked" : ""} onchange="toggleSkill(${js(s.dir)},this.checked)"><i></i></span></td>
     <td><b>${esc(s.name)}</b></td><td class="muted">${esc(s.description)}</td><td class="small">${who[s.created_by] || (s.path.includes("/importiert/") ? "📥 " + t("importiert") : "📦 " + t("mitgeliefert"))}</td>
-    <td style="white-space:nowrap"><button class="btn sm" onclick="editSkill(${js(s.dir)})">${t("Bearbeiten")}</button> <button class="btn sm bad" onclick="delSkill(${js(s.dir)})">✕</button></td></tr>`).join("");
+    <td style="white-space:nowrap"><button class="btn sm" onclick="editSkill(${js(s.dir)})">${t("Bearbeiten")}</button> <button class="btn sm bad" title="${t("Löschen")}" onclick="delSkill(${js(s.dir)})">✕</button></td></tr>`).join("");
 }
 async function editSkill(name) {
   let s = { dir: "", text: "---\nname: mein-skill\ndescription: Wann dieser Skill nützlich ist\n---\n\n# Mein Skill\n\n## Wann benutzen\n\n## Schritte\n1. \n\n## Fallstricke\n" };

@@ -39,7 +39,7 @@ def test_nichts_ist_doppelt():
 def test_knoepfe_rufen_nur_was_es_gibt():
     js, html = _js(), (WEB / "index.html").read_text("utf-8")
     da = set(re.findall(r"(?:function|const|let|var|class)\s+([\w$]+)", js)) | set(re.findall(r"window\.([\w$]+)\s*=", js)) | set(re.findall(r"[,{]\s*([\w$]+)\s*(?=[,}=])", js))
-    da |= {"if", "for", "setTimeout", "clearTimeout", "encodeURIComponent", "Number", "String", "parseInt", "parseFloat", "requestAnimationFrame", "fetch", "return", "function"}
+    da |= {"if", "for", "setTimeout", "clearTimeout", "encodeURIComponent", "Number", "String", "parseInt", "parseFloat", "requestAnimationFrame", "fetch", "return", "function", "blur"}  # blur(5px) steht in einem Stil
     ruft = {f for text in (js, html) for h in re.findall(r'\bon[a-z]+="([^"]*)"', text) for f in re.findall(r"(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(", h)}
     assert not ruft - da
 
@@ -68,3 +68,21 @@ def test_hintergrund_ergebnis_spricht_nur_das_fragende_geraet():
     js = _js()
     assert "if (!inVoice || !VSID || ev.voice_session !== VSID)" in js
     assert "window.FlexanoTTS" in js and "NATIVE_TTS?.stop()" in js
+
+
+def test_symbolknoepfe_und_auswahlfelder_haben_namen():
+    """Knöpfe nur mit Symbol brauchen einen title (daraus wird der Name zum Vorlesen), Auswahlfelder und Textfelder eine Beschriftung."""
+    js, html = _js(), (WEB / "index.html").read_text("utf-8")
+    ohne = []
+    for text in (js, html):
+        for m in re.finditer(r"<button\b((?:[^>\"]|\"[^\"]*\")*)>((?:(?!</button>).){0,400})</button>", text, re.S):
+            rest = re.sub(r"\$\{ic\([^}]*\)\}|<svg.*?</svg>|<[^>]*>|[\s×✕✖＋+−–]|&times;", "", m.group(2))
+            if not rest and not re.search(r"\b(?:title|aria-label)=", m.group(1)):
+                ohne.append(m.group(0)[:140])
+    beschriftet = set(re.findall(r'<label[^>]*\bfor="([^"]+)"', html))
+    for m in re.finditer(r"<(?:select|textarea)\b[^>]*>", html):
+        vor = html[:m.start()]
+        wer = re.search(r'\bid="([^"]+)"', m.group(0))
+        if not re.search(r"\b(?:title|aria-label|placeholder)=", m.group(0)) and vor.rfind("<label") <= vor.rfind("</label") and not (wer and wer.group(1) in beschriftet):
+            ohne.append(m.group(0)[:140])
+    assert not ohne, "\n".join(ohne)

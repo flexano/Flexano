@@ -5,9 +5,10 @@ und geplante Automatik-Aufgaben pausieren während Einträgen mit „Automatik p
 """
 from __future__ import annotations
 
+import math
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import store, zeit
 from .config import settings
@@ -87,22 +88,43 @@ def between(a: float, b: float) -> list[dict]:
     return sorted(out, key=lambda x: x["start"])
 
 
-def jobs_between(a: float, b: float) -> list[dict]:
-    """Geplante Automatik-Aufgaben als Kalender-Einträge (zum Anzeigen)."""
+JE_TAG = 12  # so viele Läufe einer Aufgabe stehen höchstens an einem Tag
+
+
+def _ab(plan: str, t: float, ziel: float) -> float | None:
+    """Der erste Lauf ab diesem Zeitpunkt. „Alle 2 Stunden“ zählt dabei vom bekannten Lauf t aus weiter, nicht vom Ziel."""
     from .scheduler import next_run
-    out = []
+    if t >= ziel:
+        return t
+    if not plan.strip().lower().startswith(("every", "alle")):
+        return next_run(plan, ziel - 1)
+    schritt = (next_run(plan, t) or 0) - t
+    return t + math.ceil((ziel - t) / schritt) * schritt if schritt > 0 else None
+
+
+def jobs_between(a: float, b: float) -> list[dict]:
+    """Geplante Automatik-Aufgaben als Kalender-Einträge (zum Anzeigen): was noch kommt, und wann jede zuletzt lief.
+    Von sehr häufigen Aufgaben stehen je Tag nur die ersten da – sonst wäre nach ein paar Tagen Schluss oder die Liste endlos."""
+    from .scheduler import next_run
+    out, jetzt = [], time.time()
     for j in store.jobs_all():
         if not j["enabled"]:
             continue
-        t, n = a - 1, 0
-        while n < 200:
+        zeiten = [j["last_run"]] if j["last_run"] and a <= j["last_run"] <= min(b, jetzt) else []
+        t = j["next_run"] if (j["next_run"] or 0) > jetzt else next_run(j["schedule"], jetzt)
+        t = _ab(j["schedule"], t, a) if t else None
+        tag, n = None, 0
+        while t and t <= b and len(zeiten) < 1000:
+            heute = datetime.fromtimestamp(t).date()
+            tag, n = heute, n + 1 if heute == tag else 1
+            if n > JE_TAG:  # weiter am nächsten Tag
+                t = _ab(j["schedule"], t, datetime.combine(heute + timedelta(days=1), datetime.min.time()).timestamp())
+                continue
+            zeiten.append(t)
             t = next_run(j["schedule"], t)
-            if not t or t > b:
-                break
-            out.append({"id": "job-" + j["id"], "job": j["id"], "title": j["name"], "start": t, "end": t + 900, "kind": "automatik",
-                        "notes": j["prompt"], "all_day": 0})
-            n += 1
-    return out
+        out += [{"id": "job-" + j["id"], "job": j["id"], "title": j["name"], "start": t, "end": t + 900, "kind": "automatik",
+                 "notes": j["prompt"], "all_day": 0} for t in zeiten]
+    return sorted(out, key=lambda x: x["start"])
 
 
 def free_slots(date: str, h0: int = 8, h1: int = 20, min_minutes: int = 30) -> list[tuple[float, float]]:

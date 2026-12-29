@@ -71,7 +71,7 @@ async function loadApps() {
   $("appsNeeds").innerHTML = (!n.npx || !n.uvx) ? `<div class="card"><b>${t("Für manche Apps fehlt noch etwas")}</b><p class="small muted" style="margin:4px 0 8px">
     ${!n.npx ? `• ${t("Node.js fehlt – für npm-Apps. Flexano kann es ohne Admin-Rechte selbst laden (von nodejs.org, ca. 35 MB).")}<br>` : ""}${!n.uvx ? `• ${t("uv fehlt – für Python-Apps. Flexano kann es ohne Admin-Rechte selbst installieren.")}` : ""}</p>
     <div class="row">${!n.npx ? `<button class="btn sm" onclick="appsInstallNode(this)">${t("Node.js laden")}</button>` : ""}${!n.uvx ? `<button class="btn sm" onclick="appsInstallUv(this)">${t("uv installieren")}</button>` : ""}</div></div>` : "";
-  if (!$("appsChips")) $("appsQ").closest(".row").insertAdjacentHTML("afterend", `<div class="row" id="appsChips" style="margin:-4px 0 12px;flex-wrap:wrap;gap:6px">${APP_TOPICS().map(([l, q]) => `<span class="chip" onclick="$('appsQ').value='${q}';appsSearch()">${esc(l)}</span>`).join("")}</div>`);
+  if (!$("appsChips")) $("appsQ").closest(".row").insertAdjacentHTML("afterend", `<div class="row" id="appsChips" style="margin:-4px 0 12px;flex-wrap:wrap;gap:6px">${APP_TOPICS().map(([l, q]) => `<button type="button" class="chip" onclick="$('appsQ').value='${q}';appsSearch()">${esc(l)}</button>`).join("")}</div>`);
   const inst = APPS.installed || [];
   if ($("cntApps")) { $("cntApps").textContent = "!"; $("cntApps").classList.toggle("hide", !inst.some((a) => a.error && a.enabled)); }
   $("appsInstalled").innerHTML = inst.map((a, i) => {
@@ -197,7 +197,7 @@ let PLANDATA = null;
 async function loadProjekte() {
   const r = await api("GET", "/api/projekte");
   $("projList").innerHTML = (r.items || []).map((p) => `<div class="card">
-    ${p.preview ? `<img class="pbild" src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="" loading="lazy" onclick="window.open(${js(p.link)},'_blank')">` : `<div class="pbild ohne">${ic(p.kind === "python" ? "laptop" : "globe")}</div>`}
+    ${p.preview ? `<img class="pbild" src="/api/projekte/${encodeURIComponent(p.name)}/vorschau?t=${p.updated}" alt="${t("{name} öffnen", { name: esc(p.title) })}" loading="lazy" onclick="window.open(${js(p.link)},'_blank')">` : `<div class="pbild ohne">${ic(p.kind === "python" ? "laptop" : "globe")}</div>`}
     <div class="row between fest"><b>${p.kind === "python" ? "💻" : "🌐"} ${esc(p.title)}</b><span class="small muted">${fmtTime(p.updated)}</span></div>
     <p class="small muted">${esc((p.request || "").slice(0, 160))}${p.aenderung ? `<br>${t("Zuletzt geändert:")} ${esc(p.aenderung.slice(0, 160))}` : ""}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
@@ -213,16 +213,16 @@ async function loadProjekte() {
 }
 function projBuild() {
   const w = $("projWish").value.trim(); if (!w) return;
-  $("projWish").value = ""; show("chat"); $("input").value = t("Bau mir als Projekt: {w}", { w }); send();
+  $("projWish").value = ""; chatAuftrag(t("Bau mir als Projekt: {w}", { w }));
 }
 async function projPublish(name) {
   const c = await fxChoose(t("Wo soll das Projekt online gehen?"), ["GitHub Pages", "Netlify", t("Abbrechen")]); if (c === null || c === 2) return;
   const where = c === 0 ? "GitHub Pages" : "Netlify";
-  show("chat"); $("input").value = t("Stell mein Projekt „{name}“ öffentlich online ({where}).", { name, where }); send();
+  chatAuftrag(t("Stell mein Projekt „{name}“ öffentlich online ({where}).", { name, where }));
 }
 async function projChange(name) {
-  const w = await fxPrompt(t("Was soll sich ändern?")); if (!w) return;
-  show("chat"); $("input").value = t("Ändere mein Projekt „{name}“: {w}", { name, w }); send();
+  const w = await fxPrompt(t("Was soll sich ändern?"), "", { mehr: true }); if (!w) return;
+  chatAuftrag(t("Ändere mein Projekt „{name}“: {w}", { name, w }));
 }
 async function projAct(name, action) {
   const r = await api("POST", `/api/projekte/${encodeURIComponent(name)}/${action}`);
@@ -236,7 +236,7 @@ async function projRun(name) {
     toast(t("Installiere …"), 60000); r = await api("POST", weg + "?pakete=true");
   }
   if (r.ok) { toast(r.text, 6000); return; }
-  if (await fxConfirm(r.text.slice(0, 1500), { ok: t("Beheben lassen") })) { show("chat"); $("input").value = t("Mein Programm „{name}“ bricht mit einem Fehler ab. Bitte beheben:", { name }) + "\n" + r.text.slice(-1500); send(); }
+  if (await fxConfirm(r.text.slice(0, 1500), { ok: t("Beheben lassen") })) chatAuftrag(t("Mein Programm „{name}“ bricht mit einem Fehler ab. Bitte beheben:", { name }) + "\n" + r.text.slice(-1500));
 }
 const projDel = (name, titel) => wegDamit(t("Projekt „{name}“ löschen?", { name: titel }), "/api/projekte/" + encodeURIComponent(name), loadProjekte);
 async function projLan(name) {
@@ -364,13 +364,13 @@ async function tvConnect() {
   if (String(r.text).includes("✅")) { await tvDo({ action: "default", target: ip }); toast(t("Verbunden")); }
   loadTv();
 }
-function tvFind() { show("chat"); $("input").value = t("Such im WLAN nach meinem Fire TV und verbinde ihn."); send(); }
+function tvFind() { chatAuftrag(t("Such im WLAN nach meinem Fire TV und verbinde ihn.")); }
 // ---------------- 3D-Werkstatt
 async function loadM3d() {
   const r = await api("GET", "/api/modelle3d");
   $("m3dMeshy").textContent = r.meshy ? "✨ " + t("Meshy verbunden – für Tiere/Figuren sagen: „mit Meshy“") : "";
   $("m3dList").innerHTML = (r.items || []).map((m) => `<div class="card">
-    ${m.preview ? `<img class="pbild" src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="" loading="lazy" onclick="m3dAct(${js(m.name)},'zeigen')">` : `<div class="pbild ohne">${ic("box")}</div>`}
+    ${m.preview ? `<img class="pbild" src="/api/modelle3d/${encodeURIComponent(m.name)}/datei/png?t=${m.updated}" alt="${t("{name} ansehen", { name: esc(m.title) })}" loading="lazy" onclick="m3dAct(${js(m.name)},'zeigen')">` : `<div class="pbild ohne">${ic("box")}</div>`}
     <div class="row between fest"><b>🧊 ${esc(m.title)}</b><span class="small muted">${fmtTime(m.updated)}</span></div>
     <p class="small muted">${m.size ? esc(m.size.join(" × ")) + " mm · " : ""}${m.triangles ? m.triangles + " " + t("Dreiecke") : ""}${m.source === "meshy" ? " · Meshy" : ""}</p>
     <div class="row" style="flex-wrap:wrap;gap:6px">
@@ -382,8 +382,8 @@ async function loadM3d() {
       <button class="btn sm bad" onclick="m3dDel(${js(m.name)},${js(m.title)})" title="${t("Löschen")}">🗑</button>
     </div></div>`).join("") || `<p class="small muted">${t("Noch keine 3D-Modelle – beschreib oben, was Flexano bauen soll.")}</p>`;
 }
-function m3dBuild() { const w = $("m3dWish").value.trim(); if (!w) return; $("m3dWish").value = ""; show("chat"); $("input").value = t("Erstelle ein 3D-Modell: ") + w; send(); }
-async function m3dChange(name) { const w = await fxPrompt(t("Was soll sich am Modell ändern?")); if (!w) return; show("chat"); $("input").value = t("Ändere mein 3D-Modell „{name}“: {w}", { name, w }); send(); }
+function m3dBuild() { const w = $("m3dWish").value.trim(); if (!w) return; $("m3dWish").value = ""; chatAuftrag(t("Erstelle ein 3D-Modell: ") + w); }
+async function m3dChange(name) { const w = await fxPrompt(t("Was soll sich am Modell ändern?"), "", { mehr: true }); if (!w) return; chatAuftrag(t("Ändere mein 3D-Modell „{name}“: {w}", { name, w })); }
 async function m3dAct(name, action) {
   if (action === "zeigen") show("show");  // erst die Seite, dann das Modell: So erscheint es dort von selbst
   const r = await api("POST", `/api/modelle3d/${encodeURIComponent(name)}/${action}`);
@@ -405,7 +405,7 @@ function ghAsk(kind, x = {}) {
     file: t("Erklär mir die Datei {p} im GitHub-Repository {r}.", { p: x.path, r }),
     overview: t("Was liegt bei GitHub für mich an? Was sollte ich zuerst machen?"),
   }[kind];
-  show("chat"); $("input").value = p; send();
+  chatAuftrag(p);
 }
 async function loadGithub() {
   GH.st = await api("GET", "/api/github/status");

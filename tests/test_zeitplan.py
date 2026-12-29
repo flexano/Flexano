@@ -164,3 +164,26 @@ def test_erinnerung_eine_woche_vorher(termin, monkeypatch):
     asyncio.run(kalender.remind_loop_tick(None))
     asyncio.run(kalender.remind_loop_tick(None))
     assert len(sent) == 1 and "Prüfung" in sent[0] and "Minuten" not in sent[0]
+
+
+def test_kalender_zeigt_haeufige_aufgaben_an_jedem_tag_und_nichts_erfundenes(job):
+    from datetime import datetime, timedelta
+    from flexano import kalender
+    make, _ = job
+    jetzt = time.time()
+    vorher = {x["id"] for x in kalender.jobs_between(0, jetzt + 400 * 86400)}
+    make("every 5m", jetzt + 60)
+    zwei = make("every 2h", jetzt + 600)
+    ab = datetime.combine(datetime.now().date() - timedelta(days=10), datetime.min.time())
+    alle = [x for x in kalender.jobs_between(ab.timestamp(), ab.timestamp() + 42 * 86400) if x["id"] not in vorher]
+    assert min(x["start"] for x in alle) >= jetzt  # beide liefen noch nie: in der Vergangenheit steht nichts
+    tage = {}
+    for x in alle:
+        tage.setdefault((x["job"], datetime.fromtimestamp(x["start"]).date()), []).append(x["start"])
+    assert max(len(v) for v in tage.values()) <= kalender.JE_TAG
+    assert len({t for _, t in tage}) >= 31  # auch in vier Wochen noch jeden Tag
+    j = zwei()
+    spaet = [x["start"] for x in kalender.jobs_between(jetzt + 30 * 86400, jetzt + 31 * 86400) if x["job"] == j["id"]]
+    assert spaet and all(abs((t - j["next_run"]) % 7200) < 1e-3 or abs((t - j["next_run"]) % 7200 - 7200) < 1e-3 for t in spaet)  # weiter im Takt
+    store.q("UPDATE jobs SET last_run=? WHERE id=?", (jetzt - 3600, j["id"]))
+    assert [x["start"] for x in kalender.jobs_between(jetzt - 86400, jetzt) if x["job"] == j["id"]] == [jetzt - 3600]

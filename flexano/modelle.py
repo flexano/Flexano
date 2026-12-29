@@ -112,11 +112,10 @@ def roles(level: int, profile: dict | None = None) -> dict:
         level = 3
     if not prem and level > 0:
         if not settings.get("models.local_only"):
-            note = note or "Kein Premium-Modell mit API-Key eingerichtet – nutze nur Standard-Modelle."
+            note = note or _t("Kein Premium-Modell mit API-Key eingerichtet – nutze nur Standard-Modelle.")
         level = 0
     if not free and not prem:
-        raise ProviderError("Noch kein Modell eingerichtet. Öffne das Dashboard → 'Modelle & Keys' und trage einen API-Key ein "
-                            "(z. B. bei build.nvidia.com oder openrouter.ai).")
+        raise ProviderError(_t("Noch kein Modell eingerichtet. Öffne das Dashboard → „Modelle & Keys“ und trage einen API-Key ein (z. B. von build.nvidia.com oder openrouter.ai)."))
     r = {"level": level, "note": note}
     if level == 0:
         r.update(worker=free, planner=free, checker=checker, fast=fast, escalate=[])
@@ -240,7 +239,7 @@ def _passend(ref: str, messages: list, tools: list, hoechstens: int = 0) -> tupl
         return messages, tools
     got = kontext.passend(messages, tools, platz)
     if got is None:
-        raise ProviderError(f"Anfrage zu lang für {kurzname(ref)} (höchstens {grenze or hoechstens} Tokens)", kind="zu_gross")
+        raise ProviderError(_t("Anfrage zu lang für {modell} (höchstens {n} Tokens)", modell=kurzname(ref), n=grenze or hoechstens), kind="zu_gross")
     return got
 
 
@@ -295,7 +294,7 @@ async def _frage(ref: str, messages: list, tools: list, namen: set, zeige, patie
                 effort = EFFORT.set("low")
             else:
                 break
-        raise ProviderError("Das Modell gab keine brauchbare Antwort", kind="fehler")
+        raise ProviderError(_t("Das Modell gab keine brauchbare Antwort"), kind="fehler")
     finally:
         if effort is not None:
             EFFORT.reset(effort)

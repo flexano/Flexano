@@ -322,18 +322,17 @@ async function ask(text) {
   const laut = VOPT?.settings?.speak_answers !== false, sprich = () => vState("speak", t("Spreche …"), t("Du kannst mich jederzeit unterbrechen"));
   const mit = laut ? new Mitleser({ beginn: () => { if (VMODE !== "speak") sprich(); }, warten: () => { if (RUN_ACTIVE && VMODE === "speak") vState("think", t("Denke nach …"), ""); } }) : null;
   try {
-    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: RUN_ABORT.signal,
-      body: JSON.stringify({ message: text, session_id: VSID, voice: true, context: callctx || undefined, strength: curStrength() === "ultra" ? "stark" : curStrength() }) });
-    const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
-    while (true) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) { const line = buf.slice(0, i).split("\n").find((l) => l.startsWith("data: ")); buf = buf.slice(i + 2); if (!line) continue; const ev = JSON.parse(line.slice(6));
+    const l = { sid: VSID, frage: text };
+    const wie = await stromLesen(l, { message: text, session_id: VSID, voice: true, context: callctx || undefined, strength: curStrength() === "ultra" ? "stark" : curStrength() }, (ev) => {
         if (!VCANCEL) mit?.ereignis(ev);
         if (ev.type === "session") VSID = ev.session; if (ev.type === "final" && !ev.depth) { final = ev.text; pending = ev.pending || []; model = ev.model || ""; }
         if (ev.type === "model" && !ev.depth && VMODE === "think" && get("chat.show_model") !== false) $("voiceHint").textContent = t("denkt mit") + " " + prettyModel(ev.model);
         if (ev.type === "status" && VMODE === "think") $("voiceHint").textContent = ev.text.slice(0, 80);
         if (ev.type === "steer" && ev.consumed) vLog("a", "✓ " + t("Eingebaut:") + " " + (ev.texts || []).join(" / ").slice(0, 100));
-        if (ev.type === "extras") applyExtras(ev.status); if (ev.type === "approval") voiceApproval(ev); if (ev.type === "question") voiceQuestion(ev); } }
-  } catch (e) { if (e.name !== "AbortError") throw e; } finally { RUN_ACTIVE = false; RUN_ABORT = null; }
+        if (ev.type === "extras") applyExtras(ev.status); if (ev.type === "approval") voiceApproval(ev); if (ev.type === "question") voiceQuestion(ev);
+    }, { signal: RUN_ABORT.signal, warten: (an) => { if (an && VMODE === "think") $("voiceHint").textContent = t("Verbindung weg – ich versuche es weiter …"); } });
+    if (wie === "weg") final = plain((await antwortNachsehen(l)).text);
+  } catch (e) { if (e.name !== "AbortError") final = e.message; } finally { RUN_ACTIVE = false; RUN_ABORT = null; }
   if (VCANCEL) return;
   const later = [...pending, ...VPENDING]; VPENDING = [];
   vLog("a", final, model);
@@ -390,7 +389,7 @@ async function voiceQuestion(ev) {
   let ans = heard;
   for (const [w, n] of Object.entries(nums)) if (new RegExp("\\b" + w + "\\b", "i").test(heard)) { ans = String(n); break; }
   const hit = opts.findIndex((o) => heard.toLowerCase().includes(o.toLowerCase())); if (hit >= 0) ans = String(hit + 1);
-  if (ans) { vLog("u", heard); await api("POST", "/api/questions/" + ev.id, { answer: ans }).catch(() => {}); document.querySelectorAll("#q-" + ev.id).forEach((e) => e.remove()); }
+  if (ans) { vLog("u", heard); await api("POST", "/api/questions/" + ev.id, { answer: ans }).catch(() => {}); frageWeg("q-" + ev.id); }
 }
 const TALKEND = /^\W*((ok|okay|danke|gut|alles klar)\W+)*(auflegen|leg auf|tschüss|tschau|ciao|bye|bis dann|bis später|gespräch beenden|mikrofon aus)(\W+flexano)?\W*$/i;
 function voiceBadge() { $("cntVoice").classList.toggle("hide", !WAKE && !VTALK); }

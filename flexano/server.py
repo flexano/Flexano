@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import secrets as _secrets
 import shutil
 import tempfile
@@ -23,7 +24,7 @@ from .config import PROVIDERS, SCHEMA, SECRET_NAMES, settings, WORKSPACE, SKILLS
 from . import i18n, push as push_mod
 from .i18n import t as _t
 from . import agent as agent_mod, ausloeser, automatisch, automation, channels, devkit, doctor, extensions, features, mcp, migrate, providers, schlafen, scheduler, store, takt, telegram
-from . import ablage, neustart, papierkorb, sicherung
+from . import ablage, neustart, papierkorb, sicherung, strom
 from . import research, featurebau, grundlagen  # noqa: F401  (Werkzeuge deep_research, feature_build, network/ssh/adb/http_request)
 from .tools import TOOLS, active_tools
 from . import extras, live
@@ -560,52 +561,67 @@ async def chat(body: dict):
     files = [f for f in (body.get("files") or []) if isinstance(f, dict) and f.get("path")][:6]
     if not text and not images and not files:
         raise HTTPException(400, _t("Leere Nachricht"))
-    sid = store.ensure_session(body.get("session_id"), project=body.get("project") or "")
+    nummer = str(body.get("lauf") or "")
+    if not re.fullmatch(r"[0-9a-f]{16}", nummer):
+        nummer = ""
+    elif schon := strom.suche("", nummer):  # dieselbe Nachricht noch einmal (die Verbindung brach beim Senden ab): nicht doppelt arbeiten
+        return _strom_antwort(schon)
+    inkognito = bool(body.get("incognito"))
+    sid = agent_mod.inkognito_gespraech(body.get("session_id")) if inkognito else store.ensure_session(body.get("session_id"), project=body.get("project") or "")
     prof = store.agent_get(body["agent"]) if body.get("agent") else None
     regler = body.get("regler")
     regler = int(regler) if regler is not None and str(regler) != "" else None
-    q: asyncio.Queue = asyncio.Queue()
-
-    started, want_push, voice = time.time(), bool(body.get("push")), bool(body.get("voice"))
+    voice, want_push = bool(body.get("voice")), bool(body.get("push"))
+    auftrag = strom.Strom(sid, text, inkognito, len(images) + len(files), nummer)
 
     async def emit(ev):
-        await q.put(ev)
+        auftrag.melden(ev)
         if ev["type"] in ("learned", "approval"):
             await broadcast(ev)
         if ev["type"] in ("approval", "question") and not voice:
             nebenbei(push_mod.run_needs(ev, sid))
 
     ag = agent_mod.Agent(emit, source="dashboard", profile=prof, regler=regler, strength=body.get("strength") or None,
-                         incognito=bool(body.get("incognito")), voice=voice)
+                         incognito=inkognito, voice=voice)
     ag.extra_context = str(body.get("context") or "")[:600]
 
     async def runner():
         try:
             answer = await ag.run(text, sid, images=images or None, files=files or None)
-            if not voice and not body.get("incognito"):
-                nebenbei(push_mod.run_done(answer, time.time() - started, sid, want_push))
+            if not voice and not inkognito:
+                nebenbei(push_mod.run_done(answer, time.time() - auftrag.start, sid, want_push))
         except asyncio.CancelledError:
-            q.put_nowait({"type": "final", "text": ag.abbruch_text, "session": sid, "cancelled": True})
+            auftrag.melden({"type": "final", "text": ag.abbruch_text, "session": sid, "cancelled": True})
         except Exception as e:
             swallowed()
-            await q.put({"type": "error", "text": str(e)})
-            await q.put({"type": "final", "text": f"⚠️ {e}", "session": sid})
+            auftrag.melden({"type": "error", "text": str(e)})
+            auftrag.melden({"type": "final", "text": f"⚠️ {e}", "session": sid})
+        finally:
+            auftrag.melden({"type": "final", "text": "", "session": sid})  # zählt nur, falls bis hier keine Antwort kam: Niemand soll ewig warten
+            if not inkognito:
+                nebenbei(broadcast({"type": "arbeitet", "session": sid, "lauf": auftrag.id, "an": False}))
 
     nebenbei(runner())
+    if not inkognito:
+        await broadcast({"type": "arbeitet", "session": sid, "lauf": auftrag.id, "an": True})
+    return _strom_antwort(auftrag)
 
-    async def stream():
-        yield f"data: {json.dumps({'type': 'session', 'session': sid})}\n\n"
-        while True:
-            try:
-                ev = await asyncio.wait_for(q.get(), 15)
-            except asyncio.TimeoutError:
-                yield ": ping\n\n"
-                continue
-            yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
-            if ev["type"] == "final" and not ev.get("depth"):
-                break
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+def _strom_antwort(auftrag: strom.Strom, ab: int = 0) -> StreamingResponse:
+    return StreamingResponse(auftrag.lesen(ab), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/chat/strom")
+async def chat_strom(session_id: str = "", ab: int = 0, lauf: str = "", laufend: bool = False):
+    """Einen laufenden (oder gerade fertigen) Auftrag weiterlesen – nach einer Unterbrechung oder auf einem zweiten Gerät."""
+    if not (auftrag := strom.suche(session_id, lauf, laufend)):
+        raise HTTPException(404, _t("Dieser Auftrag läuft nicht mehr."))
+    return _strom_antwort(auftrag, ab)
+
+
+@app.get("/api/chat/laufend")
+async def chat_laufend():
+    return strom.laufende()
 
 
 @app.post("/api/cancel")
@@ -695,8 +711,10 @@ async def session(sid: str):
 
 @app.delete("/api/sessions/{sid}")
 async def del_session(sid: str):
-    store.delete_session(sid)
-    return {"ok": True}
+    agent_mod.cancel(session_id=sid)
+    if agent_mod.INKOGNITO.pop(sid, None) is not None:
+        return {"ok": True, "papierkorb": ""}
+    return {"ok": True, "papierkorb": await asyncio.to_thread(store.gespraech_weg, sid)}
 
 
 @app.get("/api/search")

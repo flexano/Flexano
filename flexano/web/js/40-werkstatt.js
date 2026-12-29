@@ -77,7 +77,7 @@ async function extRollback(n) {
 }
 function featureWish() {
   const w = $("featureWish").value.trim(); if (!w) return $("featureWish").focus();
-  show("chat"); $("input").value = t("Bau Flexano eine neue Funktion:") + " " + w; send(); $("featureWish").value = "";
+  $("featureWish").value = ""; chatAuftrag(t("Bau Flexano eine neue Funktion:") + " " + w);
 }
 async function loadExtList() {
   EXTS = await api("GET", "/api/extensions");
@@ -162,7 +162,7 @@ function openEditor(kind, name, files, hint = "") {
 }
 function drawTabs() {
   const add = ED.kind === "extension" && !ED.files["page.html"] ? `<button class="btn sm" onclick="ED.files['page.html']='<!doctype html><html><body>Meine Seite</body></html>';switchTab('page.html')">＋ page.html</button>` : "";
-  $("edTabs").innerHTML = Object.keys(ED.files).map((f) => `<button class="btn sm ${f === ED.active ? "on" : ""}" onclick="switchTab('${f}')">${esc(f)}</button>`).join("") + add;
+  $("edTabs").innerHTML = Object.keys(ED.files).map((f) => `<button class="btn sm ${f === ED.active ? "on" : ""}" onclick="switchTab(${js(f)})">${esc(f)}</button>`).join("") + add;
   $("edCode").value = ED.files[ED.active] || "";
 }
 function switchTab(f) { ED.files[ED.active] = $("edCode").value; ED.active = f; drawTabs(); }
@@ -259,7 +259,7 @@ async function renderTools() {
   $("toolSafety").innerHTML = fields("tools.") + fields("security.") + `<label class="f"><span>${t("Ohne Nachfrage erlaubte Befehle")}</span><input type="text" value="${esc(get("tools.auto_allow").join(" "))}" onchange="setSetting('tools.auto_allow',this.value.split(/\\s+/).filter(Boolean))"><small>${t("Leerzeichen-getrennt. „Immer erlauben“ im Chat ergänzt diese Liste.")}</small></label>
     <label class="f"><span>${t("Werkzeuge ohne Nachfrage")}</span><input type="text" value="${esc((get("tools.always_tools") || []).join(" "))}" onchange="setSetting('tools.always_tools',this.value.split(/\\s+/).filter(Boolean))"><small>${t("Z. B. python, write_file.")}</small></label>
     <label class="f"><span>${t("Immer verbotene Befehlsteile")}</span><input type="text" value="${esc(get("tools.blocked").join(" | "))}" onchange="setSetting('tools.blocked',this.value.split('|').map(s=>s.trim()).filter(Boolean))"><small>${t("Mit | getrennt.")}</small></label>`;
-  $("toolList").innerHTML = Object.entries(groups).map(([g, ts]) => `<div class="card"><label class="row between"><b>${esc(g)}</b><span class="switch"><input type="checkbox" ${en.has(g) ? "checked" : ""} onchange="toggleTool('${g}',this.checked)"><i></i></span></label>
+  $("toolList").innerHTML = Object.entries(groups).map(([g, ts]) => `<div class="card"><label class="row between"><b>${esc(g)}</b><span class="switch"><input type="checkbox" ${en.has(g) ? "checked" : ""} aria-label="${esc(g)}" onchange="toggleTool(${js(g)},this.checked)"><i></i></span></label>
     ${ts.map((t) => `<div class="small muted" style="margin-top:6px"><code>${esc(t.name)}</code> ${esc(t.description.slice(0, 150))}</div>`).join("")}</div>`).join("")
     + `<div class="card"><label class="row between"><b>plugin</b><span class="switch"><input type="checkbox" ${en.has("plugin") ? "checked" : ""} onchange="toggleTool('plugin',this.checked)"><i></i></span></label><div class="small muted" style="margin-top:6px">${t("Deine freigegebenen eigenen Werkzeuge (siehe „Eigene Werkzeuge“).")}</div></div>`;
   const ss = S.secrets;
@@ -268,7 +268,7 @@ async function renderTools() {
     perplexity_api_key: "https://www.perplexity.ai/settings/api", searxng_url: "https://docs.searxng.org" };
   $("searchCard").innerHTML = `<p class="muted small" style="margin-top:0">${t("Die Suche geht ohne Key. Hast du einen eigenen, trag ihn ein und wähl den Dienst aus. Webseiten mit viel JavaScript liest Flexano auf Wunsch über Jina oder Firecrawl.")}</p>
     <div class="grid">${field("tools.web_search_engine")}${field("tools.web_reader")}</div>
-    ${Object.keys(SEARCH_LINKS).filter((k) => ss[k]).map((k) => `<div class="row" style="margin-bottom:8px"><span style="width:250px">${esc(ss[k].label)} <a class="small" href="${SEARCH_LINKS[k]}" target="_blank" rel="noopener">${t("Key holen")}</a></span><input type="password" id="s_${k}" placeholder="${ss[k].set ? t("gespeichert") : ""}" style="flex:1"><button class="btn sm" onclick="setSecret('${k}',$('s_${k}').value).then(renderTools)">${t("Speichern")}</button></div>`).join("")}`;
+    ${Object.keys(SEARCH_LINKS).filter((k) => ss[k]).map((k) => `<div class="row" style="margin-bottom:8px"><span style="width:250px">${esc(ss[k].label)} <a class="small" href="${SEARCH_LINKS[k]}" target="_blank" rel="noopener">${t("Key holen")}</a></span><input type="password" id="s_${k}" aria-label="${esc(ss[k].label)}" placeholder="${ss[k].set ? t("gespeichert") : ""}" style="flex:1"><button class="btn sm" onclick="setSecret('${k}',$('s_${k}').value).then(renderTools)">${t("Speichern")}</button></div>`).join("")}`;
   $("mcpJson").value = JSON.stringify(get("mcp.servers"), null, 2);
   $("mcpStatus").textContent = S.mcp.map((m) => `${m.name}: ${m.error ? t("Fehler –") + " " + m.error : t("{n} Werkzeuge", { n: m.tools.length })}`).join(" · ") || t("keine MCP-Server aktiv");
 }
@@ -288,7 +288,7 @@ const MEM_LV = [[t("Nichts merken"), t("Merkt sich nichts dauerhaft. Im Gespräc
 function drawMemRegler() {
   const lv = +(get("memory.level") ?? 3);
   $("memRegler").innerHTML = `<div class="row between" style="flex-wrap:wrap;gap:8px"><b>${ic("brain", "ic sm")} ${t("Wie viel soll sich Flexano merken?")}</b><span class="badge free">${lv} · ${MEM_LV[lv][0]}</span></div>
-    <input type="range" min="0" max="4" step="1" value="${lv}" style="width:100%;margin:14px 0 4px" oninput="this.nextElementSibling.querySelectorAll('span').forEach((x,i)=>x.style.fontWeight=i==this.value?800:400)" onchange="setSetting('memory.level',+this.value).then(drawMemRegler)">
+    <input type="range" min="0" max="4" step="1" value="${lv}" aria-label="${t("Wie viel soll sich Flexano merken?")}" style="width:100%;margin:14px 0 4px" oninput="this.nextElementSibling.querySelectorAll('span').forEach((x,i)=>x.style.fontWeight=i==this.value?800:400)" onchange="setSetting('memory.level',+this.value).then(drawMemRegler)">
     <div class="row between small muted">${MEM_LV.map(([l], i) => `<span style="font-weight:${i === lv ? 800 : 400}">${i} ${l}</span>`).join("")}</div>
     <p class="small" style="margin:10px 0 0">${MEM_LV[lv][1]}</p>
     <p class="small muted" style="margin:6px 0 0">${t("Tipp: Sag einfach „Merk dir, dass …“ oder „Vergiss …“. Im Chat: <code>/gedaechtnis</code> zeigt, was Flexano über dich weiß.")}</p>`;
@@ -298,7 +298,7 @@ async function loadMemory() {
 async function saveMem(tg) { await api("POST", "/api/memory", { target: tg, text: $({ user: "memUser", memory: "memMemory", lessons: "memLessons" }[tg]).value }); toast(t("Gespeichert")); }
 async function loadKnowledge() {
   const docs = await api("GET", "/api/knowledge");
-  $("kTable").innerHTML = `<tr><th>${t("Dokument")}</th><th>${t("Größe")}</th><th>${t("Hinzugefügt")}</th><th></th></tr>` + docs.map((d) => `<tr><td>📄 ${esc(d.name)}</td><td class="muted">${t("{n}k Zeichen", { n: Math.round(d.chars / 1000) })}</td><td class="muted">${fmtTime(d.added)}</td><td><button class="btn sm bad" onclick="kDel('${d.id}')">✕</button></td></tr>`).join("")
+  $("kTable").innerHTML = `<tr><th>${t("Dokument")}</th><th>${t("Größe")}</th><th>${t("Hinzugefügt")}</th><th></th></tr>` + docs.map((d) => `<tr><td>📄 ${esc(d.name)}</td><td class="muted">${t("{n}k Zeichen", { n: Math.round(d.chars / 1000) })}</td><td class="muted">${fmtTime(d.added)}</td><td><button class="btn sm bad" title="${t("Entfernen")}" onclick="kDel('${d.id}')">✕</button></td></tr>`).join("")
     + (docs.length ? "" : `<tr><td colspan="4" class="muted">${t("Noch leer.")}</td></tr>`);
   const z = $("kDrop");
   z.ondragover = (e) => e.preventDefault(); z.ondrop = (e) => { e.preventDefault(); kUpload(e.dataTransfer.files); };
@@ -316,7 +316,7 @@ async function loadTodos() {
   const cols = [["offen", "📝 " + t("Offen")], ["in_arbeit", "⚙️ " + t("In Arbeit")], ["erledigt", "✅ " + t("Erledigt")]];
   $("kanban").innerHTML = cols.map(([st, cl]) => `<div class="col"><h3>${cl} (${ts.filter((x) => x.status === st).length})</h3>${ts.filter((x) => x.status === st).map((x) => `<div class="todo">
     <div ${st === "erledigt" ? 'style="text-decoration:line-through;opacity:.6"' : ""}>${esc(x.text)}</div>${x.due ? `<div class="small muted">📅 ${esc(x.due)}</div>` : ""}${x.note ? `<div class="small muted">${esc(x.note)}</div>` : ""}
-    <div class="row">${cols.filter(([s]) => s !== st).map(([s, l]) => `<button class="btn sm" onclick="todoStatus(${x.id},'${s}').then(loadTodos)">${l.split(" ")[0]}</button>`).join("")}<button class="btn sm bad" onclick="todoDel(${x.id})">✕</button></div></div>`).join("")}</div>`).join("");
+    <div class="row">${cols.filter(([s]) => s !== st).map(([s, l]) => `<button class="btn sm" title="${esc(l.slice(l.indexOf(" ") + 1))}" onclick="todoStatus(${x.id},'${s}').then(loadTodos)">${l.split(" ")[0]}</button>`).join("")}<button class="btn sm bad" title="${t("Löschen")}" onclick="todoDel(${x.id})">✕</button></div></div>`).join("")}</div>`).join("");
 }
 async function addTodo() { if (!$("todoText").value.trim()) return; await api("POST", "/api/todos", { text: $("todoText").value, due: $("todoDue").value }); $("todoText").value = ""; $("todoDue").value = ""; loadTodos(); }
 async function todoStatus(id, status) { await api("POST", "/api/todos", { id, status }); }
@@ -328,7 +328,7 @@ const CH_DEF = {
     help: t("In Telegram <b>@BotFather</b> → <code>/newbot</code> → Token hier eintragen → einschalten → deinem Bot schreiben → hier freigeben. Fotos & Sprachnachrichten gehen auch.") },
   ntfy: { label: t("ntfy (Handy-Push)"), icon: "🔔", base: "channels.ntfy", secrets: ["ntfy_token"], fields: [["enabled", "bool", t("An")], ["server", "text", t("Server")], ["topic", "text", t("Thema (geheim halten!)")], ["listen", "bool", t("Auch Nachrichten vom Handy annehmen")]],
     help: t("Ohne Anmeldung: App <b>ntfy</b> installieren (Android/iPhone), ein schwer zu erratendes Thema abonnieren (Knopf „Zufällig“) und hier eintragen. Flexano schickt Meldungen dorthin – und du kannst zurückschreiben."), rand: "topic" },
-  discord: { label: "Discord", icon: "🎮", base: "channels.discord", secrets: ["discord_bot_token"], fields: [["enabled", "bool", t("An")], ["respond_in_servers", "select:mention,all,never", t("In Servern antworten")]],
+  discord: { label: "Discord", icon: "🎮", base: "channels.discord", secrets: ["discord_bot_token"], fields: [["enabled", "bool", t("An")], ["respond_in_servers", "select", t("In Servern antworten"), [["mention", t("Nur wenn ich erwähnt werde")], ["all", t("Auf alles")], ["never", t("Nie")]]]],
     help: t("<a href='https://discord.com/developers/applications' target='_blank'>Discord Developer Portal</a> → Neue App → Bot → Token kopieren, <b>Message Content Intent</b> einschalten → Bot in deinen Server einladen. Dann dem Bot eine DM schreiben und hier freigeben.") },
   slack: { label: "Slack", icon: "💼", base: "channels.slack", secrets: ["slack_bot_token", "slack_app_token"], fields: [["enabled", "bool", t("An")]],
     help: t("<a href='https://api.slack.com/apps' target='_blank'>Slack-App anlegen</a> → <b>Socket Mode</b> an (App-Token xapp-…) → Bot-Scopes <code>chat:write, im:history, app_mentions:read, files:read, files:write</code> → Events <code>message.im, app_mention</code> → installieren (Bot-Token xoxb-…).") },
@@ -353,15 +353,15 @@ async function renderChannels() {
       ${s.error ? `<p class="small" style="color:var(--bad)">${esc(s.error)}</p>` : ""}
       <p class="small muted">${d.help}</p>
       ${d.secrets.map((n) => `<div class="row" style="margin-bottom:8px"><input type="password" id="cs_${n}" placeholder="${esc(S.secrets[n].label)}${S.secrets[n].set ? " (" + t("gespeichert") + ")" : ""}" style="flex:1"><button class="btn sm" onclick="setSecret('${n}',$('cs_${n}').value).then(()=>chRestart('${k}'))">${t("Speichern")}</button></div>`).join("")}
-      ${d.fields.map(([f, ty, l]) => chField(`${d.base}.${f}`, ty, l, k, d.rand === f)).join("")}
+      ${d.fields.map(([f, ty, l, w]) => chField(`${d.base}.${f}`, ty, l, k, d.rand === f, w)).join("")}
       ${k !== "ntfy" ? `<label class="f"><span>${t("Freigegeben (IDs/Adressen)")}</span><input type="text" value="${esc((get(allowedPath) || []).join(", "))}" onchange="setSetting('${allowedPath}',this.value.split(',').map(s=>s.trim()).filter(Boolean)${k === "telegram" ? ".map(Number)" : ""})"></label>` : ""}
       <div class="row"><button class="btn sm" onclick="chRestart('${k}')">↻ ${t("Neu verbinden")}</button><button class="btn sm" onclick="testCh('${k}')">✉ ${t("Testnachricht")}</button></div></div>`;
   }).join("");
 }
-function chField(path, type, label, ch, rand) {
+function chField(path, type, label, ch, rand, wahl) {
   const v = get(path);
   if (type === "bool") return `<label class="row" style="margin-bottom:10px"><span class="switch"><input type="checkbox" ${v ? "checked" : ""} onchange="setSetting('${path}',this.checked).then(()=>chRestart('${ch}'))"><i></i></span> ${esc(label)}</label>`;
-  if (type.startsWith("select:")) return `<label class="f"><span>${esc(label)}</span><select onchange="setSetting('${path}',this.value)">${type.slice(7).split(",").map((o) => `<option ${o === v ? "selected" : ""}>${o}</option>`).join("")}</select></label>`;
+  if (type === "select") return `<label class="f"><span>${esc(label)}</span><select onchange="setSetting('${path}',this.value)">${wahl.map(([o, l]) => `<option value="${o}" ${o === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
   return `<label class="f"><span>${esc(label)}</span><div class="row" style="flex-wrap:nowrap"><input type="${type === "number" ? "number" : "text"}" id="cf_${path.replace(/\./g, "_")}" value="${esc(v ?? "")}" onchange="setSetting('${path}',${type === "number" ? "+this.value" : "this.value"})">${rand ? `<button class="btn sm" onclick="randTopic('${path}')">${t("Zufällig")}</button>` : ""}</div></label>`;
 }
 async function randTopic(path) { const a = new Uint8Array(10); crypto.getRandomValues(a); const v = "flexano-" + [...a].map((x) => x.toString(36)).join("").slice(0, 16); await setSetting(path, v); $("cf_" + path.replace(/\./g, "_")).value = v; toast(t("Thema: {name} – genau so in der ntfy-App abonnieren", { name: v }), 9000); }
@@ -390,7 +390,7 @@ async function loadMigrate() {
         <button class="btn" onclick="migRun('${k}','sync',this)" ${tg.found ? "" : "disabled"}>🔄 ${t("Jetzt abgleichen")}</button></div>
       <hr style="border:none;border-top:1px solid var(--line);margin:14px 0">
       <label class="row"><span class="switch"><input type="checkbox" ${tg.found ? "" : "disabled"} ${tg.sync.enabled ? "checked" : ""} onchange="migSet('${k}',{enabled:this.checked}).then(()=>toast(this.checked?${esc(JSON.stringify(t("Dauer-Abgleich an")))}:${esc(JSON.stringify(t("Dauer-Abgleich aus")))}))"><i></i></span> <b>${t("Dauerhaft abgleichen")}</b></label>
-      <div class="row small" style="margin-top:6px">${t("alle")} <input type="number" value="${tg.sync.interval || 30}" style="width:70px" onchange="migSet('${k}',{interval:+this.value})"> ${t("Minuten")} · ${t("zuletzt {wann}", { wann: tg.sync.last ? ago(tg.sync.last) : t("noch nie") })}</div>
+      <div class="row small" style="margin-top:6px">${t("alle")} <input type="number" min="1" aria-label="${t("Minuten")}" value="${tg.sync.interval || 30}" style="width:70px" onchange="migSet('${k}',{interval:+this.value})"> ${t("Minuten")} · ${t("zuletzt {wann}", { wann: tg.sync.last ? ago(tg.sync.last) : t("noch nie") })}</div>
       <p class="small muted" style="margin-bottom:0">${t("Beim Abgleich wandern neue Notizen und Skills in beide Richtungen; ändert sich ein Skill auf einer Seite, gewinnt die neuere Fassung.")}</p></div>`;
   }).join("");
 }
@@ -419,8 +419,8 @@ function drawDoctor(d) {
     .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
   const areas = [...new Set(f.map((x) => x.area))];
   const ic = { ok: '<span class="dot ok"></span>', warn: '<span class="badge warn">!</span>', fail: '<span class="badge bad">✘</span>' };
-  $("docList").innerHTML = areas.map((a) => `<div class="card"><b>${esc(a)}</b>${f.filter((x) => x.area === a).sort((x, y) => (x.status === "ok") - (y.status === "ok")).map((x) =>
-    `<div class="row between small" style="padding:5px 0;border-bottom:1px solid var(--line)"><span class="row" style="gap:8px">${ic[x.status] || ""} <b>${esc(x.name)}</b></span><span class="muted" style="text-align:right;max-width:65%">${esc(x.detail)} ${x.fixed ? `<span class="badge ok">${t("repariert")}</span>` : ""}</span></div>`).join("")}</div>`).join("")
+  $("docList").innerHTML = areas.map((a) => `<div class="card"><b>${esc(t(a))}</b>${f.filter((x) => x.area === a).sort((x, y) => (x.status === "ok") - (y.status === "ok")).map((x) =>
+    `<div class="row between small" style="padding:5px 0;border-bottom:1px solid var(--line)"><span class="row" style="gap:8px">${ic[x.status] || ""} <b>${esc(t(x.name))}</b></span><span class="muted" style="text-align:right;max-width:65%">${esc(t(x.detail))} ${x.fixed ? `<span class="badge ok">${t("repariert")}</span>` : ""}</span></div>`).join("")}</div>`).join("")
     || `<div class="card muted">${t("Noch nicht geprüft – auf „Prüfen & reparieren“ klicken.")}</div>`;
   const bad = n("fail"); $("cntDoctor").textContent = bad; $("cntDoctor").classList.toggle("hide", !bad);
 }
@@ -495,7 +495,7 @@ async function renderAll() {
   if ($("setSearch").value) filterSettings($("setSearch").value);
   $("pathsInfo").textContent = t("Daten: {a} · Skills: {b} · Arbeitsordner: {c}", { a: S.paths.data, b: S.paths.skills, c: S.paths.workspace });
 }
-async function saveRaw() { let v; try { v = JSON.parse($("rawJson").value); } catch (e) { return toast(t("Kein gültiges JSON:") + " " + e.message); } await api("PUT", "/api/settings/raw", v); toast("Gespeichert"); renderAll(); }
+async function saveRaw() { let v; try { v = JSON.parse($("rawJson").value); } catch (e) { return toast(t("Kein gültiges JSON:") + " " + e.message); } await api("PUT", "/api/settings/raw", v); toast(t("Gespeichert")); renderAll(); }
 function isLightMode() { return document.documentElement.dataset.theme === "light" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: light)").matches); }
 function toggleTheme() {
   const cur = isLightMode() ? "dark" : "light";
@@ -535,7 +535,7 @@ function openSecretBox(q) {
   $("secretBox").innerHTML = `<div class="row" style="gap:10px;margin-bottom:8px;flex-wrap:nowrap"><span class="kic" style="width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--acc-soft);color:var(--accent);flex-shrink:0">${ic("lock-keyhole")}</span>
       <div><b>${SECQ ? t("Flexano braucht „{name}“", { name: esc(sec.name) }) : t("Geheimnis in den Tresor legen")}</b><div class="small muted">${esc(sec.why || "")} ${t("Der Wert wird verschlüsselt gespeichert – Flexano benutzt ihn, ohne ihn zu sehen.")}</div></div></div>
     <div class="row" style="flex-wrap:nowrap"><input type="text" id="sbName" placeholder="${t("Name, z. B. Shop Passwort")}" value="${esc(sec.name || "")}" style="flex:1">
-      <select id="sbKind" style="width:auto">${Object.entries(VKIND).map(([k, [l]]) => `<option value="${k}" ${k === (sec.kind || "passwort") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <select id="sbKind" aria-label="${t("Art")}" style="width:auto">${Object.entries(VKIND).map(([k, [l]]) => `<option value="${k}" ${k === (sec.kind || "passwort") ? "selected" : ""}>${l}</option>`).join("")}</select></div>
     <div class="row" style="flex-wrap:nowrap;margin-top:8px"><input type="password" id="sbVal" autocomplete="new-password" placeholder="${t("Geheimer Wert")}" style="flex:1" onkeydown="if(event.key==='Enter')secretSave()">
       <button class="btn icon" title="${t("Anzeigen")}" onclick="const i=$('sbVal');i.type=i.type==='password'?'text':'password'">${ic("eye")}</button></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" onclick="secretSave()">${ic("lock-keyhole", "ic sm")} ${SECQ ? t("Sicher speichern & weiter") : t("Sicher speichern")}</button><button class="btn ghost" onclick="secretClose(true)">${t("Abbrechen")}</button></div>`;

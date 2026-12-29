@@ -245,6 +245,35 @@ def delete_session(sid):
     q("DELETE FROM sessions WHERE id=?", (sid,))
 
 
+def gespraech_weg(sid: str) -> str:
+    """Ein Gespräch löschen: Es liegt danach noch 30 Tage im Papierkorb. Gibt die Nummer zum Zurückholen zurück ('' = es war leer)."""
+    s, zeilen = session_get(sid), q("SELECT role, content, data, ts FROM messages WHERE session_id=? ORDER BY id", (sid,))
+    kid = ""
+    if s and zeilen:
+        from . import papierkorb
+        p = DATA / "gespraeche" / f"{sid}.json"
+        ablage.write_json(p, {"sitzung": s, "nachrichten": zeilen}, private=True)
+        kid = papierkorb.weg(p, "gespraech", s.get("title") or "")
+    delete_session(sid)
+    return kid
+
+
+def gespraech_zurueck(d: dict) -> str:
+    """Ein Gespräch aus dem Papierkorb wieder in die Datenbank legen."""
+    s = dict(d["sitzung"])
+    if session_get(s["id"]):
+        s["id"] = uuid.uuid4().hex[:12]
+    spalten = [c for c in (r["name"] for r in q("PRAGMA table_info(sessions)")) if c in s]
+    with _db_lock:
+        _db.execute(f"INSERT INTO sessions({','.join(spalten)}) VALUES({','.join('?' * len(spalten))})", [s[c] for c in spalten])
+        for m in d["nachrichten"]:
+            cur = _db.execute("INSERT INTO messages(session_id,role,content,data,ts) VALUES(?,?,?,?,?)", (s["id"], m["role"], m["content"], m["data"], m["ts"]))
+            if m["role"] in ("user", "assistant") and m["content"]:
+                _db.execute("INSERT INTO messages_fts(content,session_id,msg_id) VALUES(?,?,?)", (m["content"], s["id"], cur.lastrowid))
+        _db.commit()
+    return s["id"]
+
+
 def search_sessions(query: str, limit=10):
     terms = [t for t in re.findall(r"\w+", query) if len(t) > 1]
     if not terms:

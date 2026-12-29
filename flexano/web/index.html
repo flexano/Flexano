@@ -8,17 +8,9 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/web/brand/flexano-192.png">
 <meta name="theme-color" content="#1f2a33">
 <style>
-:root{
-  --bg:#0b0d12;--bg2:#10131a;--panel:#141822;--panel2:#1a1f2c;--line:#252b3a;--line2:#313a4f;--text:#e8eaf0;--muted:#8a92a8;
-  --accent:#7c9cff;--accent2:#a78bfa;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--free:#34d399;--prem:#f0abfc;
-  --r:14px;--font:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;--mono:ui-monospace,"JetBrains Mono","Fira Code",monospace;
-  --shadow:0 10px 30px #0006;--grad:linear-gradient(135deg,var(--accent),var(--accent2));
-}
-:root[data-theme="light"]{--bg:#f4f5f9;--bg2:#eceef4;--panel:#ffffff;--panel2:#f2f4f9;--line:#e1e5ee;--line2:#cfd5e2;--text:#171a23;--muted:#5f6679;--accent:#4f6ef7;--accent2:#7c3aed;--shadow:0 10px 30px #1a1f3a14}
-@media (prefers-color-scheme: light){:root:not([data-theme="dark"]):not([data-theme="light"]){--bg:#f4f5f9;--bg2:#eceef4;--panel:#ffffff;--panel2:#f2f4f9;--line:#e1e5ee;--line2:#cfd5e2;--text:#171a23;--muted:#5f6679;--accent:#4f6ef7;--accent2:#7c3aed;--shadow:0 10px 30px #1a1f3a14}}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.55 var(--font);-webkit-font-smoothing:antialiased}
-a{color:var(--accent)}
+a{color:var(--link)}
 button,input,select,textarea{font:inherit;color:inherit}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:10px;border:3px solid transparent;background-clip:content-box}
 .app{display:grid;grid-template-columns:236px 1fr;height:100vh}
@@ -32,7 +24,7 @@ nav .grp{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(
 nav button.nb{all:unset;cursor:pointer;padding:7px 12px;border-radius:9px;color:var(--muted);display:flex;gap:10px;align-items:center;font-size:13.5px}
 nav button.nb:hover{background:var(--panel);color:var(--text)}
 nav button.nb.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
-nav button.nb .cnt{margin-left:auto;background:var(--bad);color:#fff;border-radius:99px;font-size:10px;padding:0 6px;font-weight:700}
+nav button.nb .cnt{margin-left:auto;background:var(--bad-t);color:#fff;border-radius:99px;font-size:10px;padding:0 6px;font-weight:700}
 nav .grow{flex:1}
 nav .mini{font-size:12px;color:var(--muted);padding:10px 12px;border-top:1px solid var(--line);margin-top:8px}
 main{overflow:auto;position:relative}
@@ -62,7 +54,7 @@ textarea{resize:vertical;min-height:80px;font-family:var(--font);font-size:14px;
 textarea.mono,#edCode,#mcpJson,#rawJson,#sText{font-family:var(--mono);font-size:13px}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:7px 12px;cursor:pointer;white-space:nowrap;transition:.15s}
 .btn:hover{border-color:var(--accent)}
-.btn.pri{background:var(--grad);border-color:transparent;color:#fff}
+.btn.pri{background:var(--grad-t);border-color:transparent;color:#fff}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.bad{color:var(--bad)}
 .btn.sm{padding:4px 9px;font-size:12px}
@@ -71,7 +63,7 @@ textarea.mono,#edCode,#mcpJson,#rawJson,#sText{font-family:var(--mono);font-size
 .quickask input{border:none!important;background:none!important;padding:8px 0!important;font-size:15px}
 .quickask:focus-within{border-color:var(--accent)}
 .btn.icon{padding:7px 9px}
-.btn.on{border-color:var(--accent);color:var(--accent)}
+.btn.on{border-color:var(--accent);color:var(--link)}
 .badge{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;font-weight:600;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
 .badge.free{color:var(--free);border-color:color-mix(in srgb,var(--free) 40%,transparent)}
 .badge.prem{color:var(--prem);border-color:color-mix(in srgb,var(--prem) 40%,transparent)}
@@ -102,6 +94,7 @@ table.t th{color:var(--muted);font-weight:600;font-size:12px}
 .sessions .s{padding:8px 10px;border-radius:9px;cursor:pointer;display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:13px}
 .sessions .s:hover,.sessions .s.on{background:var(--panel)}
 .sessions .s .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.kern{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;cursor:pointer;display:block;min-width:0;max-width:100%}
 .sessions .s .x{opacity:0;color:var(--muted);cursor:pointer}
 .sessions .s:hover .x{opacity:1}
 .chat{display:flex;flex-direction:column;height:100vh;min-width:0;position:relative}
@@ -112,32 +105,40 @@ table.t th{color:var(--muted);font-weight:600;font-size:12px}
 .msgs{flex:1;overflow:auto;padding:22px 20px;display:flex;flex-direction:column;gap:16px}
 .msg{max-width:880px;width:100%;margin:0 auto;display:flex;gap:12px}
 .msg .av{width:30px;height:30px;border-radius:10px;flex:none;display:grid;place-items:center;font-size:14px;background:var(--panel2)}
-.msg.a .av{background:var(--grad);color:#fff}
+.msg.a .av{background:var(--grad-t);color:#fff}
 .msg .body{flex:1;min-width:0}
 .msg.u{flex-direction:row-reverse}.msg.u .body{display:flex;flex-direction:column;align-items:flex-end}
 .msg.u .bubble{background:color-mix(in srgb,var(--accent) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:14px 14px 4px 14px;padding:10px 14px;display:inline-block;white-space:pre-wrap;max-width:90%}
-.msg .mdl{font-size:11.5px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:5px;cursor:default}.msg .mdl:empty{display:none}.msg .mdl.live{color:var(--accent)}
+.msg .mdl{font-size:11.5px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:5px;cursor:default}.msg .mdl:empty{display:none}.msg .mdl.live{color:var(--link)}
 .msg .acts{display:flex;gap:4px;margin-top:4px;opacity:0;transition:.15s}.msg:hover .acts{opacity:1}
 .msg .acts button{all:unset;cursor:pointer;color:var(--muted);font-size:12px;padding:2px 6px;border-radius:6px}.msg .acts button:hover{background:var(--panel2);color:var(--text)}
 .thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.thumbs img{height:70px;border-radius:8px;border:1px solid var(--line)}
 .md p{margin:.45em 0}.md pre{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto}
 .md code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);padding:1px 5px;border-radius:5px}
 .md pre code{background:none;padding:0}
-.md h3{font-size:15px;margin:.9em 0 .3em}
+.md h3{font-size:15px;margin:.9em 0 .3em}.md h4{font-size:14px;margin:.8em 0 .25em}.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md hr{border:0;border-top:1px solid var(--line);margin:1em 0}.md blockquote{margin:.5em 0;padding:2px 14px;border-left:3px solid var(--acc-line);color:var(--muted)}
+.md li.mdk{list-style:none;margin-left:-20px}.md li.mdk input{margin:0 4px 0 0;vertical-align:-2px}
+.md .mdt{overflow-x:auto;margin:.5em 0}.md .mdt table{margin:0}.md th{border:1px solid var(--line);padding:5px 9px;background:var(--panel2);text-align:left}
+.codeb{margin:.5em 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg2)}.codeb pre{margin:0!important;border:0!important;border-radius:0!important}
+.codeh{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 6px 3px 12px;border-bottom:1px solid var(--line);font-size:11.5px;color:var(--muted)}
+.codeh button{all:unset;display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 8px;border-radius:7px}.codeh button:hover{background:var(--panel3);color:var(--text)}
+.md .mdb{margin:4px 0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .md ul,.md ol{padding-left:22px;margin:.3em 0}
 .md table{border-collapse:collapse;margin:.5em 0}.md td{border:1px solid var(--line);padding:4px 9px}
 .md img,.genimg{max-width:min(460px,100%);border-radius:12px;border:1px solid var(--line);margin:6px 0;display:block}
 details.trace{margin:4px 0 8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:12.5px}
-details.trace summary{cursor:pointer;padding:7px 12px;color:var(--muted);list-style:none;display:flex;gap:8px;align-items:center}
+details.trace summary{cursor:pointer;padding:7px 12px;color:var(--muted);list-style:none;display:flex;gap:8px;align-items:center}.sumtxt{min-width:0;overflow-wrap:anywhere}
 details.trace summary::-webkit-details-marker{display:none}
 details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 .ev .k{font-weight:600}
-.ev.tool .k{color:var(--accent)}.ev.ok .k{color:var(--ok)}.ev.bad .k{color:var(--bad)}.ev.warn .k{color:var(--warn)}.ev.learn .k{color:var(--accent2)}
+.ev.tool .k{color:var(--link)}.ev.ok .k{color:var(--ok)}.ev.bad .k{color:var(--bad)}.ev.warn .k{color:var(--warn)}.ev.learn .k{color:var(--link)}
 .spin{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;display:inline-block;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 .approval{border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 8%,var(--panel));border-radius:12px;padding:10px 12px;margin:6px 0}
-.approval pre{white-space:pre-wrap;margin:6px 0;font-family:var(--mono);font-size:12px;max-height:200px;overflow:auto}
+.approval pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font-family:var(--mono);font-size:12px;max-height:200px;overflow:auto}
 .composer{padding:12px 18px 18px}
+#downBtn{position:relative;align-self:center;height:0;padding:0;border:0;overflow:visible;z-index:5}
 .composer .box{position:relative}
 @media (max-width:700px){
   main .row[style*="nowrap"]:not(.fest):not(:has(>.switch)){flex-wrap:wrap!important}
@@ -156,7 +157,7 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .arow-h .switch{margin-top:2px}
 .arow-t{flex:1;min-width:0;overflow-wrap:anywhere}
 .arow-b{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.arow.off .arow-t{opacity:.6}
+.arow.off .arow-t{color:var(--muted)}
 .arow .res{margin-top:6px;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .arow code.url{display:block;overflow-wrap:anywhere;margin-top:4px;font-size:12px}
 @media (max-width:700px){.arow-h{flex-wrap:wrap}.arow-t{flex-basis:calc(100% - 60px)}.arow-b{width:100%;justify-content:flex-start;padding-left:52px}}
@@ -197,7 +198,7 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .tnode:hover{border-color:var(--accent);transform:translateY(-2px)}
 .tnode.sel{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}
 .tnode.drop{border-color:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 35%,transparent)}
-.tnode.root{background:var(--grad);color:#fff;border:none}
+.tnode.root{background:var(--grad-t);color:#fff;border:none}
 .tnode.root .muted{color:#ffffffcc}
 .tnode .ti{font-size:22px;line-height:1}.tnode .tn{font-weight:700;font-size:13.5px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tnode .tr{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -250,7 +251,7 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .bwbar input{flex:1}
 .bwtabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .bwtab{border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:4px 10px;font-size:12px;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bwtab.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+.bwtab.on{border-color:var(--accent);color:var(--link);font-weight:600}
 .bwscreen{position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg2);aspect-ratio:1280/800;max-height:calc(100vh - 260px);margin:0 auto;outline:none}
 .bwscreen:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
 .bwscreen img{width:100%;height:100%;object-fit:contain;display:block;cursor:pointer}
@@ -280,21 +281,31 @@ details.trace .ev{padding:4px 12px;border-top:1px dashed var(--line);white-space
 .question{border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--panel));border-radius:12px;padding:10px 12px;margin:6px 0}
 .question .opts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 #qDock{position:fixed;right:18px;top:18px;width:min(420px,calc(100vw - 36px));z-index:60;display:flex;flex-direction:column;gap:8px}
-#qDock .question{box-shadow:var(--shadow);background:var(--panel)}
+#qDock .question{box-shadow:var(--shadow);background:var(--panel)}.zumchat{margin-top:8px;max-width:100%;color:var(--muted)}.zumchat span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:800px){.showwrap{flex-direction:column}.showlist{width:100%;max-height:200px}.showmain{width:100%}}
 /* ================================================================== Flexano Design 2 */
 :root{
   --r:18px;--r-sm:calc(var(--r)*.62);--r-lg:calc(var(--r)*1.35);--r-pill:999px;--fs:14px;--d:1;
+  --font:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;--mono:ui-monospace,"JetBrains Mono","Fira Code",monospace;
   --accent:#1fb3cf;--accent2:#2f6f95;--grad:linear-gradient(135deg,var(--accent),var(--accent2));
+  /* Die Akzentfarbe ist frei wählbar: --link ist sie als gut lesbare Schrift, --grad-t der Verlauf unter weißer Schrift */
+  --link:var(--accent);--grad-t:linear-gradient(135deg,color-mix(in srgb,var(--accent) 70%,#04151c),color-mix(in srgb,var(--accent2) 80%,#04151c));
   --acc-soft:color-mix(in srgb,var(--accent) 12%,transparent);--acc-line:color-mix(in srgb,var(--accent) 35%,var(--line));
   --bg:#0a0b10;--bg2:#0f1117;--panel:#14161f;--panel2:#1a1d28;--panel3:#20242f;--line:#232736;--line2:#2f3445;--text:#eceef5;--muted:#8b91a7;
   --shadow-sm:0 1px 2px #0005;--shadow:0 8px 24px -6px #0007,0 2px 6px #0004;--shadow-lg:0 24px 60px -12px #000a;
-  --ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--free:#22c55e;--prem:#e879f9;color-scheme:dark;
+  --ok:#22c55e;--warn:#f59e0b;--bad:#f05252;--ok-t:#15803d;--warn-t:#b45309;--bad-t:#dc2626;--free:#22c55e;--prem:#e879f9;color-scheme:dark;
 }
 :root[data-theme="light"]{color-scheme:light;--bg:#f3f4f8;--bg2:#eceef4;--panel:#ffffff;--panel2:#f5f6fa;--panel3:#eef0f6;--line:#e3e6ef;--line2:#d3d8e4;--text:#141623;--muted:#646b80;
-  --shadow-sm:0 1px 2px #1a1f3a10;--shadow:0 10px 30px -10px #1a1f3a24,0 2px 6px #1a1f3a0d;--shadow-lg:0 30px 70px -20px #1a1f3a40}
+  --shadow-sm:0 1px 2px #1a1f3a10;--shadow:0 10px 30px -10px #1a1f3a24,0 2px 6px #1a1f3a0d;--shadow-lg:0 30px 70px -20px #1a1f3a40;
+  --ok:#15803d;--warn:#b45309;--bad:#c81e1e;--free:#15803d;--prem:#a21caf;--link:color-mix(in srgb,var(--accent) 62%,#04151c)}
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]):not([data-theme="light"]){color-scheme:light;--bg:#f3f4f8;--bg2:#eceef4;--panel:#ffffff;--panel2:#f5f6fa;--panel3:#eef0f6;--line:#e3e6ef;--line2:#d3d8e4;--text:#141623;--muted:#646b80;
-  --shadow-sm:0 1px 2px #1a1f3a10;--shadow:0 10px 30px -10px #1a1f3a24,0 2px 6px #1a1f3a0d;--shadow-lg:0 30px 70px -20px #1a1f3a40}}
+  --shadow-sm:0 1px 2px #1a1f3a10;--shadow:0 10px 30px -10px #1a1f3a24,0 2px 6px #1a1f3a0d;--shadow-lg:0 30px 70px -20px #1a1f3a40;
+  --ok:#15803d;--warn:#b45309;--bad:#c81e1e;--free:#15803d;--prem:#a21caf;--link:color-mix(in srgb,var(--accent) 62%,#04151c)}}
+@supports (color:oklch(from red l c h)){
+  :root{--link:oklch(from var(--accent) max(l,.7) c h);--grad-t:linear-gradient(135deg,oklch(from var(--accent) min(l,.55) c h),oklch(from var(--accent2) min(l,.5) c h))}
+  :root[data-theme="light"]{--link:oklch(from var(--accent) min(l,.5) c h)}
+  @media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="light"]){--link:oklch(from var(--accent) min(l,.5) c h)}}
+}
 html,body{font-size:var(--fs);background:var(--bg)}
 body{background:radial-gradient(1200px 600px at 85% -10%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 60%),radial-gradient(900px 500px at -10% 110%,color-mix(in srgb,var(--accent2) 7%,transparent),transparent 60%),var(--bg);background-attachment:fixed}
 .ic{width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
@@ -309,10 +320,9 @@ nav{background:color-mix(in srgb,var(--panel) 70%,transparent);border-right:1px 
 .brand{padding:2px 6px 14px;gap:12px;font-size:17px}
 .brand .logo{width:36px;height:36px;border-radius:calc(var(--r)*.62);font-size:0;box-shadow:0 6px 18px -4px color-mix(in srgb,var(--accent) 60%,transparent)}
 .brand .logo svg{width:20px;height:20px;stroke:#fff;stroke-width:2.6}
-.brand .sub2{display:block;font-size:11px;font-weight:500;color:var(--muted);letter-spacing:0}
 .brand .collapse{margin-left:auto;all:unset;cursor:pointer;color:var(--muted);padding:6px;border-radius:var(--r-sm)}
 .brand .collapse:hover{background:var(--panel2);color:var(--text)}
-.newbtn{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 2px 10px;padding:10px 12px;border-radius:var(--r-sm);border:0;background:var(--grad);color:#fff;font-weight:600;cursor:pointer;box-shadow:0 8px 20px -8px color-mix(in srgb,var(--accent) 70%,transparent);transition:.15s}
+.newbtn{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 2px 10px;padding:10px 12px;border-radius:var(--r-sm);border:0;background:var(--grad-t);color:#fff;font-weight:600;cursor:pointer;box-shadow:0 8px 20px -8px color-mix(in srgb,var(--accent) 70%,transparent);transition:.15s}
 .newbtn:hover{transform:translateY(-1px);filter:brightness(1.06)}
 .search-btn{margin:0 2px 8px;border-radius:var(--r-sm);padding:9px 12px;background:var(--panel2)}
 nav .grp{display:flex;align-items:center;gap:6px;padding:14px 10px 6px;font-size:10.5px;font-weight:700;letter-spacing:.09em;cursor:pointer;user-select:none}
@@ -326,7 +336,7 @@ nav button.nb .nic .ic{width:16px;height:16px}
 nav button.nb:hover{background:var(--panel2)}
 nav button.nb:hover .nic{color:var(--text)}
 nav button.nb.on{background:var(--acc-soft);color:var(--text);box-shadow:none;font-weight:650}
-nav button.nb.on .nic{background:var(--grad);color:#fff;box-shadow:0 4px 12px -4px color-mix(in srgb,var(--accent) 70%,transparent)}
+nav button.nb.on .nic{background:var(--grad-t);color:#fff;box-shadow:0 4px 12px -4px color-mix(in srgb,var(--accent) 70%,transparent)}
 nav button.nb .cnt{border-radius:var(--r-pill);padding:1px 7px}
 .app.compact nav .lbl,.app.compact nav .grp span,.app.compact nav .search-btn span,.app.compact nav .search-btn kbd,.app.compact .brand .bt,.app.compact nav .mini,.app.compact nav .newbtn span{display:none}
 .app.compact nav button.nb{justify-content:center;padding:6px}
@@ -362,17 +372,17 @@ table.t tr:hover td{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .btn{border-radius:var(--r-sm);padding:8px 14px;font-weight:550;display:inline-flex;align-items:center;gap:7px;justify-content:center;background:var(--panel2);box-shadow:var(--shadow-sm)}
 .btn:hover{border-color:var(--acc-line);background:var(--panel3)}
 .btn.pri{box-shadow:0 8px 18px -8px color-mix(in srgb,var(--accent) 80%,transparent)}
-.btn.pri:hover{transform:translateY(-1px);background:var(--grad);border-color:transparent;color:#fff;filter:brightness(1.07)}
-.btn.on:hover{background:var(--acc-soft);color:var(--accent)}
+.btn.pri:hover{transform:translateY(-1px);background:var(--grad-t);border-color:transparent;color:#fff;filter:brightness(1.07)}
+.btn.on:hover{background:var(--acc-soft);color:var(--link)}
 .btn:disabled{opacity:.55;filter:grayscale(.35)}
 .btn:disabled:hover{transform:none;filter:grayscale(.35)}
-.btn.busy,.btn.busy:disabled{opacity:1;filter:none;cursor:progress;background:var(--grad);color:#fff}
+.btn.busy,.btn.busy:disabled{opacity:1;filter:none;cursor:progress;background:var(--grad-t);color:#fff}
 .btn.busy .spin{border-color:#ffffff66;border-top-color:#fff}
 .btn.sm{padding:5px 10px;font-size:12.5px;border-radius:calc(var(--r-sm)*.85)}
 .btn.icon{width:38px;height:38px;padding:0;border-radius:var(--r-sm)}
 .btn.ghost{background:transparent;border-color:transparent;box-shadow:none}
 .btn.ghost:hover{background:var(--panel2)}
-.btn.on{background:var(--acc-soft);border-color:var(--acc-line);color:var(--accent)}
+.btn.on{background:var(--acc-soft);border-color:var(--acc-line);color:var(--link)}
 input:not([type]),input[type=text],input[type=password],input[type=number],input[type=time],input[type=search],select,textarea{border-radius:var(--r-sm);padding:9px 12px;background:var(--panel2)}
 input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .chip{border-radius:var(--r-pill)!important}
@@ -393,7 +403,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .lvlog div{padding:7px 11px;border-radius:12px;background:var(--panel2);max-width:92%;align-self:flex-start;overflow-wrap:anywhere}.lvlog .du{align-self:flex-end;background:color-mix(in srgb,var(--accent) 18%,var(--panel))}.lvlog .frage{border:1px solid var(--warn)}
 .lvspot{display:block;width:100%;aspect-ratio:1;max-width:340px;border-radius:12px;border:1px solid var(--line);margin:10px 0}.lvlog .lvuse{color:var(--muted);font-size:11.5px;padding:0 4px;align-self:flex-start;overflow-wrap:anywhere}.lvlog p{margin:auto;color:var(--muted);text-align:center}
 .lvask{background:var(--panel);border:1px solid var(--warn);border-radius:var(--r);padding:12px;font-size:13px;overflow-wrap:anywhere}.lvpend{border-color:var(--accent)}.lvcount{height:3px;margin-top:10px;border-radius:2px;background:var(--accent);animation:lvcount linear forwards}@keyframes lvcount{from{width:100%}to{width:0}}@media (prefers-reduced-motion:reduce){.lvcount{animation:none}}.lvask .row{margin-top:10px;gap:8px}
-.lvbar{display:flex;gap:8px;margin-top:14px;align-items:center}.lvbar input{flex:1;min-width:0;height:44px}.lvbar .btn{height:44px}.lvbar #lvMic.on{background:var(--bad);color:#fff;border-color:transparent}.lvbar #lvMic.hear{box-shadow:0 0 0 4px color-mix(in srgb,var(--bad) 30%,transparent)}
+.lvbar{display:flex;gap:8px;margin-top:14px;align-items:center}.lvbar input{flex:1;min-width:0;height:44px}.lvbar .btn{height:44px}.lvbar #lvMic.on{background:var(--bad-t);color:#fff;border-color:transparent}.lvbar #lvMic.hear{box-shadow:0 0 0 4px color-mix(in srgb,var(--bad) 30%,transparent)}
 @media(max-width:900px){.lvgrid{grid-template-columns:minmax(0,1fr)}.lvlog{flex:none;height:210px}}
 .seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-pill);padding:3px;gap:2px}
 .seg button{all:unset;cursor:pointer;padding:6px 13px;border-radius:var(--r-pill);font-size:12.5px;font-weight:600;color:var(--muted);display:flex;gap:6px;align-items:center;transition:.15s}
@@ -401,7 +411,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .seg button.on{background:var(--panel);color:var(--text);box-shadow:var(--shadow-sm)}
 .seg button.on .ic{color:var(--accent)}
 .pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:var(--panel2);border-radius:var(--r-pill);padding:6px 12px;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--text);position:relative}
-.pill.on{background:var(--acc-soft);border-color:var(--accent);color:var(--accent)}
+.pill.on{background:var(--acc-soft);border-color:var(--accent);color:var(--link)}
 .pill:hover{border-color:var(--acc-line)}
 .pill .ic{width:15px;height:15px;color:var(--accent)}
 .pop{position:absolute;bottom:calc(100% + 8px);left:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-lg);padding:6px;min-width:250px;z-index:30;display:none}
@@ -423,7 +433,6 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .kpi.good .kic{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
 .kpi.warn .kic{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .kpi.pink .kic{background:color-mix(in srgb,var(--accent2) 14%,transparent);color:var(--accent2)}
-.kpi .spark{position:absolute;right:12px;bottom:12px;opacity:.9}
 .meter{height:7px;border-radius:var(--r-pill);background:var(--panel3);overflow:hidden;margin-top:8px}
 .meter i{display:block;height:100%;border-radius:inherit;background:var(--grad)}
 
@@ -456,7 +465,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .chatbar{gap:8px!important;padding:10px 18px!important;border-bottom:1px solid var(--line)}
 .msg .av{border-radius:calc(var(--r-sm)*.9)!important;display:grid;place-items:center}
 .msg .av .ic{width:16px;height:16px}
-.msg.u .bubble{border-radius:var(--r) var(--r) 6px var(--r)!important;background:var(--grad)!important;color:#fff!important;border:0!important;box-shadow:0 8px 20px -10px color-mix(in srgb,var(--accent) 70%,transparent)}
+.msg.u .bubble{border-radius:var(--r) var(--r) 6px var(--r)!important;background:var(--grad-t)!important;color:#fff!important;border:0!important;box-shadow:0 8px 20px -10px color-mix(in srgb,var(--accent) 70%,transparent)}
 .msg.a .md{background:var(--panel);border:1px solid var(--line);border-radius:6px var(--r) var(--r) var(--r);padding:14px 16px;box-shadow:var(--shadow-sm)}
 .msg.a .md:empty{display:none}
 .composer .box{border-radius:var(--r-lg)!important;box-shadow:var(--shadow-lg)!important;padding:10px 10px 8px!important;background:var(--panel)!important}
@@ -464,7 +473,7 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 4px var(--acc-soft)}
 .composer .tools{gap:6px!important;align-items:center}
 .composer .tools .btn.icon{width:36px;height:36px;border-radius:var(--r-pill);background:transparent;box-shadow:none;border-color:transparent}
 .composer .tools .btn.icon:hover{background:var(--panel2)}
-.composer .send{width:40px;height:40px;border-radius:var(--r-pill);padding:0;border:0;background:var(--grad);color:#fff;cursor:pointer;display:grid;place-items:center;box-shadow:0 8px 18px -8px color-mix(in srgb,var(--accent) 80%,transparent);transition:.15s}
+.composer .send{width:40px;height:40px;border-radius:var(--r-pill);padding:0;border:0;background:var(--grad-t);color:#fff;cursor:pointer;display:grid;place-items:center;box-shadow:0 8px 18px -8px color-mix(in srgb,var(--accent) 80%,transparent);transition:.15s}
 .composer .send:hover{transform:scale(1.05)}
 .composer .send.stop{background:var(--text);color:var(--bg)}
 .composer .hint{font-size:11.5px;color:var(--muted);padding:6px 6px 0}
@@ -494,8 +503,8 @@ body:has(#micBar.on) .page.on:not(#p-chat){margin-top:48px}body:has(#micBar.on) 
 .checklist .it{display:flex;gap:10px;align-items:flex-start;padding:5px 2px;font-size:13.5px}
 .checklist .it .st{width:18px;height:18px;border-radius:50%;border:2px solid var(--line2);flex-shrink:0;margin-top:1px;display:grid;place-items:center}
 .checklist .it.run .st{border-color:var(--accent);border-top-color:transparent;animation:spin 0.8s linear infinite}
-.checklist .it.done .st{background:var(--ok);border-color:var(--ok);color:#fff}
-.checklist .it.fail .st{background:var(--warn);border-color:var(--warn);color:#fff}
+.checklist .it.done .st{background:var(--ok-t);border-color:var(--ok-t);color:#fff}
+.checklist .it.fail .st{background:var(--warn-t);border-color:var(--warn-t);color:#fff}
 .checklist .it .st .ic{width:11px;height:11px;stroke-width:3.5}
 .checklist .it.done .tx{color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 50%,transparent)}
 .checklist .it.run .tx{font-weight:650}
@@ -518,12 +527,14 @@ body:has(#micBar.on) .page.on:not(#p-chat){margin-top:48px}body:has(#micBar.on) 
 .cday{min-height:104px;border-radius:var(--r-sm);background:var(--panel2);border:1px solid transparent;padding:6px;cursor:pointer;transition:.12s;overflow:hidden}
 .cgrid.week .cday{min-height:380px}
 .cday:hover{border-color:var(--acc-line)}
-.cday.out{opacity:.45}
+.cday.out{background:transparent}.cday.out .dn{color:var(--muted);font-weight:500}.cday.out .cev{background:color-mix(in srgb,var(--c) 9%,transparent)}
 .cday.today{border-color:var(--accent);background:var(--acc-soft)}
 .cday .dn{font-size:12px;font-weight:700;margin-bottom:4px}
-.cday.today .dn{color:var(--accent)}
+.cday.today .dn{color:var(--link)}
 .cev{font-size:11.5px;padding:3px 7px;border-radius:7px;margin-bottom:3px;background:color-mix(in srgb,var(--c) 16%,var(--panel));border-left:3px solid var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;display:flex;gap:4px;align-items:center}
-.cev .t{font-weight:700;color:var(--c)}
+.cev .t{font-weight:700;color:color-mix(in srgb,var(--c) 45%,var(--text))}
+.cev .ct{overflow:hidden;text-overflow:ellipsis;min-width:0}.cday .cev{padding:3px 5px}.cpunkte{display:none}
+.cmehr{all:unset;box-sizing:border-box;display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;font-size:11.5px;color:var(--muted);padding:2px 5px;border-radius:7px}.cmehr:hover{color:var(--text);background:var(--panel)}
 .clday{padding:10px 4px;border-bottom:1px solid var(--line)}.clday b{display:block;margin-bottom:6px}
 .clday .cev{font-size:13px;padding:7px 10px;white-space:normal}
 .calside{position:sticky;top:10px}
@@ -584,7 +595,8 @@ body.tgapp nav,body.tgapp .sessions{display:none!important}body.tgapp #callBox{b
 .pcard .row{gap:8px;flex-wrap:wrap}.pcard input{flex:1;min-width:200px}.pcard .res{font-size:12.5px;margin-top:6px}
 .caprow{display:grid;grid-template-columns:26px 1fr;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line)}.caprow:last-child{border:0}
 .caprow .st{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;color:#fff}
-.st.ok{background:var(--ok)}.st.teilweise{background:var(--warn)}.st.fehlt{background:var(--bad)}.st.optional{background:var(--line2);color:var(--muted)}
+.st.ok{background:var(--ok-t)}.st.teilweise{background:var(--warn-t)}.st.fehlt{background:var(--bad-t)}.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.st.optional{background:var(--line2);color:var(--text)}
 .helpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:12px}
 .helpitem{all:unset;box-sizing:border-box;display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);cursor:pointer;transition:.12s}
 .helpitem:hover,.helpitem.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--acc-soft)}.helpitem b{display:block;font-size:14px}.helpitem small{color:var(--muted);font-size:12.5px}
@@ -637,12 +649,12 @@ nav .setbtn.on{border-color:var(--acc-line)}
 .hubcard:hover{border-color:var(--acc-line);transform:translateY(-1px);box-shadow:var(--shadow)}
 .hubcard .hc{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--acc-soft);color:var(--accent);flex-shrink:0}
 .hubcard b{display:block;font-size:14px}.hubcard small{color:var(--muted);font-size:12px;line-height:1.35;display:block;margin-top:2px}
-.hubcard .cnt{margin-left:auto;background:var(--bad);color:#fff;border-radius:99px;font-size:10px;padding:1px 7px;font-weight:700;align-self:center}
+.hubcard .cnt{margin-left:auto;background:var(--bad-t);color:#fff;border-radius:99px;font-size:10px;padding:1px 7px;font-weight:700;align-self:center}
 .advbtn{display:flex;align-items:center;gap:10px;width:100%;margin:22px 0 12px;padding:14px 16px;border-radius:var(--r);border:1px dashed var(--line2);background:transparent;color:var(--text);font:inherit;font-weight:650;cursor:pointer}
 .advbtn:hover{border-color:var(--acc-line);background:var(--acc-soft)}
 .advbtn .ic.chev{margin-left:auto;transition:transform .2s}.advbtn.open .ic.chev{transform:rotate(180deg)}
-.crumb{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;margin-bottom:6px}
-.crumb:hover{color:var(--accent)}
+.crumb{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;margin:-6px 0 0 -4px;padding:6px 8px 6px 4px;border-radius:var(--r-sm)}
+.crumb:hover{color:var(--link)}
 .hres{margin-bottom:18px}
 .hres .where{font-size:11.5px;color:var(--muted);font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:12px 0 6px;display:flex;align-items:center;gap:8px}
 
@@ -663,10 +675,9 @@ body.simple section:not(.showadv) .adv{display:none!important}
 .hubhead:first-child{margin-top:4px}
 .excard{cursor:default;align-items:center}.excard:hover{transform:none}
 .excard>div{flex:1;min-width:0}.excard.off .hc{background:var(--line);color:var(--muted)}
-.excard .open{display:inline-block;margin-top:6px;font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;background:none;border:0;padding:0;font-family:inherit}
+.excard .open{display:inline-block;margin-top:0;font-size:12px;font-weight:600;color:var(--link);cursor:pointer;background:none;border:0;padding:6px 10px 6px 0;margin-bottom:-6px;font-family:inherit}
 .excard .open:hover{text-decoration:underline}
 .excard.want{border-color:var(--accent);box-shadow:0 0 0 3px var(--acc-soft)}
-.excard input:focus-visible+i{outline:2px solid var(--accent);outline-offset:2px}
 body.simple .composer .hint{display:none}
 body.simple #chatModel{display:none}
 
@@ -794,13 +805,13 @@ body.simple #chatModel{display:none}
   .chatbar #chatAgent{max-width:40vw}
   .msg{gap:8px}.msg .av{width:30px;height:30px}
   .hero{padding:20px!important}
-  .grid,.grid3,.grid4,.grid2,.levels,.kanban{grid-template-columns:1fr!important}
+  .grid,.grid4,.grid2,.levels,.kanban{grid-template-columns:1fr!important}
   .callcard{padding:28px 20px 20px}
 }
 @media (max-width:600px){
   #mtabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:70;height:62px;padding:4px 6px calc(4px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -6px 18px -10px #0003}
   #mtabs button{all:unset;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;color:var(--muted);border-radius:12px;cursor:pointer}
-  #mtabs button.on{color:var(--accent)}#mtabs button .ic{width:22px;height:22px}
+  #mtabs button.on{color:var(--link)}#mtabs button .ic{width:22px;height:22px}
   .page{padding-bottom:96px!important}
   .tgapp #mtabs,.tgapp #mbar{display:none}
 }
@@ -823,7 +834,7 @@ select.fx-hidden,input.fx-hidden{display:none!important}
 @keyframes fxin{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .fxopt{padding:8px 12px 8px 30px;border-radius:9px;cursor:pointer;white-space:nowrap;position:relative;font-size:14px}
 .fxopt:hover,.fxopt.hl{background:var(--acc-soft,rgba(79,110,247,.12))}
-.fxopt.sel{color:var(--accent);font-weight:600}
+.fxopt.sel{color:var(--link);font-weight:600}
 .fxopt.sel::before{content:"✓";position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:12px}
 .fxopt.dis{opacity:.45;cursor:not-allowed}
 .fxopt.dis:hover{background:none}
@@ -836,8 +847,6 @@ select.fx-hidden,input.fx-hidden{display:none!important}
 .fxdlg-x{line-height:1.5;white-space:normal;word-break:break-word}
 .fxdlg-in{margin-top:12px}
 .fxdlg-b{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
-.btn:focus-visible{outline:none;box-shadow:0 0 0 4px var(--acc-soft,rgba(79,110,247,.2))}
-.btn.danger:focus-visible{box-shadow:0 0 0 4px rgba(239,68,68,.25)}
 .btn.danger{background:linear-gradient(135deg,#ef4444,#dc2626)!important;color:#fff!important;border-color:transparent!important}
 .chatbar .fxsel[data-for=chatAgent]{max-width:40vw}
 
@@ -859,7 +868,7 @@ select.fx-hidden,input.fx-hidden{display:none!important}
 .fxday:hover,.fxday.hl{background:var(--acc-soft,rgba(79,110,247,.12))}
 .fxday.out{color:var(--muted);opacity:.55}
 .fxday.today{border-color:var(--accent);font-weight:700}
-.fxday.sel{background:var(--grad,var(--accent));color:#fff;font-weight:700;border-color:transparent}
+.fxday.sel{background:var(--grad-t);color:#fff;font-weight:700;border-color:transparent}
 .fxday:disabled{opacity:.25;cursor:not-allowed;background:none}
 .fxcal-t{display:flex;flex-direction:column;min-width:118px}
 .fxcal-th{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:8px 2px 6px}
@@ -868,7 +877,7 @@ select.fx-hidden,input.fx-hidden{display:none!important}
 .fxcal-time .fxtcol{max-height:220px}
 .fxtime{width:52px;flex:none;height:32px;border-radius:9px;border:1px solid transparent;background:none;color:var(--text);font:inherit;font-size:13.5px;cursor:pointer;font-variant-numeric:tabular-nums}
 .fxtime:hover{background:var(--acc-soft,rgba(79,110,247,.12))}
-.fxtime.sel{background:var(--grad,var(--accent));color:#fff;font-weight:700}
+.fxtime.sel{background:var(--grad-t);color:#fff;font-weight:700}
 .fxcal-f{display:flex;gap:6px;justify-content:flex-end;border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 .fxcal-f .btn.pri{margin-left:auto}
 /* ---------- Persönlicher Assistent */
@@ -923,6 +932,10 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   html,body{overflow-x:hidden}
   /* Auswahl-Schalter: ordentliches Raster aus gleich großen Feldern statt überquellender „Pille“ */
   .seg{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:3px!important;width:100%;max-width:100%;border-radius:14px!important;box-sizing:border-box}
+  #calView{grid-template-columns:repeat(3,1fr)}
+  .cgrid.month{gap:3px}.cgrid.month .cday{min-height:52px;padding:4px 2px;text-align:center}.cgrid.month .cday .dn{margin:0 auto 4px}.cgrid .wd{padding:4px 0;text-align:center;letter-spacing:0}
+  .cgrid.month .ceintr{display:none}.cgrid.month .cpunkte{display:flex;gap:3px;justify-content:center;flex-wrap:wrap}.cpunkte i{width:7px;height:7px;border-radius:50%}
+  .cgrid.week{grid-template-columns:1fr}.cgrid.week .wd{display:none}.cgrid.week .cday{min-height:0}
   .seg button{min-width:0;white-space:normal;text-align:center;justify-content:center;line-height:1.25;border-radius:10px!important;padding:8px 8px!important}
   /* Chat-Eingabe: eine Reihe – die Schalter werden runde Symbole, Senden sitzt rechts */
   .composer .tools{flex-wrap:nowrap!important;gap:4px!important}
@@ -947,6 +960,12 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 .zeile{padding:9px 6px;border-bottom:1px solid var(--line);gap:10px}.zeile:last-child{border-bottom:0}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .quickask input:focus,.quickask input:focus-visible{box-shadow:none!important;outline:none!important}
+/* ---------- Bedienen ohne Maus: überall derselbe, gut sichtbare Rahmen; auf Touch-Geräten sind Knöpfe zu sehen, die sonst erst beim Darüberfahren kommen */
+:is(a,button,summary,video,audio,[role],[tabindex]):focus-visible{outline:2px solid var(--link)!important;outline-offset:2px}
+input:is([type=checkbox],[type=radio],[type=color]):focus-visible,.switch input:focus-visible+i{outline:2px solid var(--link);outline-offset:2px}
+main:focus-visible,.fxdlg:focus-visible,.bwscreen:focus-visible{outline-offset:-2px}
+.sessions .s:focus-within .x,.proj:focus-within .x,.msg:focus-within .acts,.tnode:focus-within .tadd{opacity:1}
+@media (hover:none){.sessions .s .x,.proj .x,.msg .acts,.tnode .tadd{opacity:1}}
 .handydev{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 </style>
 </head>
@@ -1017,7 +1036,8 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-history"/></svg></span>Letzte Gespräche</b><button class="btn sm ghost" onclick="show('chat')">Chat</button></div><div id="homeRecent"></div></div>
   </div>
   <div id="homeCaps"></div>
-  <div class="hide" id="homeHidden">
+  <button class="morebtn" onclick="toggleMore(this);homeZahlen()" data-l="Zahlen und Zustand anzeigen"><svg class="ic"><use href="#i-chevron-down"/></svg><span>Zahlen und Zustand anzeigen</span></button>
+  <div class="adv" id="homeMehr">
   <div class="kpis" id="homeStats"></div>
   <div class="grid2">
     <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-chart-column"/></svg></span>Nutzung · 7 Tage</b><button class="btn sm" onclick="show('stats')">Details</button></div><div id="homeUsage"></div></div>
@@ -1045,11 +1065,11 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="chat" id="chatPane">
     <div class="drop" id="drop"><svg class="ic lg"><use href="#i-paperclip"/></svg> Dateien hier ablegen</div>
     <div class="chatbar">
-      <button class="btn icon ghost menu-btn" onclick="toggleNav()"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <button class="btn icon ghost menu-btn" title="Menü" onclick="toggleNav()"><svg class="ic"><use href="#i-menu"/></svg></button>
       <button class="btn icon ghost" id="sessBtn" title="Verlauf ein-/ausblenden" onclick="toggleSessions()"><svg class="ic"><use href="#i-panel-left-close"/></svg></button>
       <b id="chatTitle" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%">Neues Gespräch</b>
       <span style="flex:1"></span>
-      <select id="chatAgent" style="width:auto;border-radius:999px;padding:6px 12px;font-size:12.5px"><option value="">Allgemeiner Agent</option></select>
+      <select id="chatAgent" aria-label="Agent" style="width:auto;border-radius:999px;padding:6px 12px;font-size:12.5px"><option value="">Allgemeiner Agent</option></select>
       <button class="btn icon ghost" title="Mehr" onclick="chatMenu(event)"><svg class="ic"><use href="#i-ellipsis-vertical"/></svg></button>
       <span class="hide"><button class="btn sm ghost" id="incogBtn" onclick="toggleIncog()" title="Inkognito: nichts wird gespeichert oder gelernt"><svg class="ic sm"><use href="#i-glasses"/></svg> Inkognito</button>
       <button class="btn sm ghost" id="speakBtn" onclick="toggleSpeak()" title="Antworten automatisch vorlesen"><svg class="ic sm"><use href="#i-volume-2"/></svg> Vorlesen</button>
@@ -1057,6 +1077,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     </div>
     <div class="incog" id="incogBar">Inkognito – dieses Gespräch wird nicht gespeichert und Flexano lernt nichts daraus.</div>
     <div class="msgs" id="msgs"></div>
+    <button class="btn icon hide" id="downBtn" title="Nach unten" onclick="scroll()"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
     <div class="composer"><div class="queued" id="queued"></div><div class="box">
       <div class="attach" id="attach"></div>
       <div class="modechip hide" id="modeChip"></div>
@@ -1204,11 +1225,11 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <button class="btn pri" onclick="teamNew('')">＋ Agent</button>
     <button class="btn" onclick="toggleBox('archBox')">🤖 KI-Team-Architekt</button>
     <button class="btn" onclick="autoModels()">🎯 Modelle automatisch verteilen</button>
-    <select id="tplTeam" style="width:auto" onchange="if(this.value){teamTemplate(this.value);this.value=''}"><option value="">📦 Team-Vorlage …</option></select>
+    <select id="tplTeam" aria-label="Team-Vorlage" style="width:auto" onchange="if(this.value){teamTemplate(this.value);this.value=''}"><option value="">📦 Team-Vorlage …</option></select>
     <a class="btn" href="/api/team/export" style="text-decoration:none;color:inherit">⬇ Export</a>
     <input type="file" id="teamImp" accept=".json" class="hide" onchange="teamImport(this.files[0]);this.value=''"><button class="btn" onclick="$('teamImp').click()">⬆ Import</button>
     <span style="flex:1"></span>
-    <button class="btn sm" onclick="teamZoom(-0.1)">−</button><span class="small muted" id="zoomTxt">100 %</span><button class="btn sm" onclick="teamZoom(0.1)">＋</button><button class="btn sm" title="Ganzen Stammbaum einpassen" onclick="teamFit()">⤢</button>
+    <button class="btn sm" title="Kleiner" onclick="teamZoom(-0.1)">−</button><span class="small muted" id="zoomTxt">100 %</span><button class="btn sm" title="Größer" onclick="teamZoom(0.1)">＋</button><button class="btn sm" title="Ganzen Stammbaum einpassen" onclick="teamFit()">⤢</button>
   </div>
   <div class="card hl hide" id="archBox"><b>🤖 KI-Team-Architekt</b> <span class="small muted">– beschreib dein Ziel, die KI plant Rollen, Aufbau, Werkzeuge und Modelle</span>
     <div class="row" style="margin-top:8px;align-items:flex-start"><textarea id="archGoal" rows="2" style="flex:1;min-height:52px;font-family:var(--font);font-size:14px" placeholder="z. B. „Ich will Handy-Apps entwickeln und veröffentlichen“ – oder leer lassen: dann verbessert die KI dein bestehendes Team"></textarea>
@@ -1237,7 +1258,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <input type="text" id="importPath" placeholder="Ordner zum Importieren" style="max-width:380px">
     <button class="btn" onclick="importSkills()">Importieren</button>
   </div>
-  <div class="card hide" id="gallery"><div class="row between"><b>🖼 Skill-Galerie</b><button class="btn sm" onclick="$('gallery').classList.add('hide')">✕</button></div>
+  <div class="card hide" id="gallery"><div class="row between"><b>🖼 Skill-Galerie</b><button class="btn sm" title="Schließen" onclick="$('gallery').classList.add('hide')">✕</button></div>
     <p class="small muted">Wähle einzelne Skills aus Hermes, OpenClaw oder einem anderen Ordner. Ausgewählte werden sofort eingeschaltet.</p>
     <div class="row"><input id="galSrc" list="galSrcList" style="width:340px" placeholder="Ordner mit Skills, z. B. ~/.hermes/skills" onchange="loadGallery()"><datalist id="galSrcList"><option value="~/.hermes/skills">Hermes</option><option value="~/.openclaw/skills">OpenClaw</option><option value="~/.openclaw/workspace/skills">OpenClaw-Arbeitsbereich</option></datalist>
       <input type="text" id="galFilter" placeholder="filtern …" style="max-width:240px" oninput="drawGallery()"><button class="btn pri" onclick="importGallery()">Ausgewählte übernehmen</button><span class="muted small" id="galZahl"></span></div>
@@ -1256,7 +1277,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="card hl">
     <b>🤖 KI-Baukasten</b> <span class="muted small">– beschreib einfach, was du willst</span>
     <div class="row" style="margin-top:10px;align-items:flex-start">
-      <select id="genKind" style="width:auto"><option value="tool">🔧 Werkzeug</option><option value="extension">🧩 Erweiterung</option><option value="skill">📚 Skill</option></select>
+      <select id="genKind" aria-label="Was soll entstehen?" style="width:auto"><option value="tool">🔧 Werkzeug</option><option value="extension">🧩 Erweiterung</option><option value="skill">📚 Skill</option></select>
       <textarea id="genDesc" rows="3" style="flex:1;min-height:70px;font-family:var(--font);font-size:14px" placeholder="z. B. „Eine Erweiterung mit eigener Seite, die meine Pflanzen-Gießzeiten verwaltet und mich erinnert“"></textarea>
       <button class="btn pri" id="genBtn" onclick="generate()">🤖 Bauen</button>
     </div>
@@ -1264,9 +1285,9 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   </div>
 
   <div class="card hide" id="editor">
-    <div class="row between"><b id="edTitle">Editor</b><span class="row"><span class="muted small" id="edHint"></span><button class="btn sm" onclick="closeEditor()">✕</button></span></div>
+    <div class="row between"><b id="edTitle">Editor</b><span class="row"><span class="muted small" id="edHint"></span><button class="btn sm" title="Schließen" onclick="closeEditor()">✕</button></span></div>
     <div class="row" id="edTabs" style="margin:10px 0"></div>
-    <textarea id="edCode" spellcheck="false" rows="22" style="font-size:12.5px;tab-size:4;white-space:pre"></textarea>
+    <textarea id="edCode" aria-label="Quelltext" spellcheck="false" rows="22" style="font-size:12.5px;tab-size:4;white-space:pre"></textarea>
     <div class="row" style="margin-top:8px" id="edTestRow"><input type="text" id="edArgs" placeholder='Test-Argumente als JSON, z. B. {"stadt": "Berlin"}' style="flex:1"></div>
     <pre class="mono hide" id="edOut" style="white-space:pre-wrap;background:var(--bg2);padding:10px;border-radius:9px;max-height:300px;overflow:auto"></pre>
     <div class="row" style="margin-top:8px">
@@ -1281,7 +1302,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 
   <h2>🧩 Erweiterungen</h2>
   <div class="row" style="margin-bottom:12px">
-    <select id="tplSel" style="width:auto"><option value="leer">Vorlage: leer</option><option value="werkzeug">Vorlage: Werkzeug</option><option value="hook">Vorlage: Hook (Antworten verändern)</option><option value="seite">Vorlage: Dashboard-Seite</option><option value="kanal">Vorlage: eigener Chat-Kanal</option></select>
+    <select id="tplSel" aria-label="Vorlage" style="width:auto"><option value="leer">Vorlage: leer</option><option value="werkzeug">Vorlage: Werkzeug</option><option value="hook">Vorlage: Hook (Antworten verändern)</option><option value="seite">Vorlage: Dashboard-Seite</option><option value="kanal">Vorlage: eigener Chat-Kanal</option></select>
     <input type="text" id="tplName" placeholder="name-der-erweiterung" style="max-width:220px"><button class="btn" onclick="newExt()">＋ Neu</button>
     <input type="file" id="zipIn" accept=".zip" class="hide" onchange="importZip(this.files[0]);this.value=''"><button class="btn" onclick="$('zipIn').click()">📦 ZIP importieren</button>
     <button class="btn" onclick="devOpen('extensions')">📂 Im Editor öffnen</button>
@@ -1296,11 +1317,11 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <p class="sub">Du bist nicht auf den Baukasten oben angewiesen: Jede Erweiterung ist ein normaler Ordner mit Python-Dateien. Entwickle mit dem Editor, der Plattform oder dem KI-Coding-Tool deiner Wahl – Flexano lädt bei jedem Speichern automatisch neu.</p>
   <div class="grid">
     <div class="card"><b>📝 Dein Editor</b><p class="small muted">Wird bei „📂 Öffnen“ benutzt. Gefunden auf diesem PC:</p>
-      <select id="devEditor" onchange="$('devCmdRow').classList.toggle('hide',this.value!=='custom')"></select>
+      <select id="devEditor" aria-label="Editor" onchange="$('devCmdRow').classList.toggle('hide',this.value!=='custom')"></select>
       <div id="devCmdRow" class="hide" style="margin-top:8px"><input type="text" id="devCmd" placeholder="z. B.  flatpak run com.jetbrains.PyCharm-Community {pfad}"><small class="muted">{pfad} wird durch den Ordner ersetzt</small></div>
       <div class="row" style="margin-top:8px"><button class="btn sm pri" onclick="saveEditor()">Speichern</button><button class="btn sm" onclick="devOpen('extensions')">📂 Alle Erweiterungen öffnen</button></div></div>
     <div class="card"><b>📁 Eigenen Projektordner einbinden</b><p class="small muted">Erweiterung liegt, wo du willst (z. B. als Git-Projekt in <code>~/Projekte</code>). Flexano verknüpft nur – dein Ordner bleibt, wo er ist. Leerer Ordner? Dann kommt eine Vorlage hinein.</p>
-      <input type="text" id="linkPath" placeholder="~/Projekte/meine-erweiterung"><div class="row" style="margin-top:8px"><select id="linkTpl" style="width:auto"><option value="leer">Vorlage: leer</option><option value="werkzeug">Werkzeug</option><option value="hook">Hook</option><option value="seite">Dashboard-Seite</option><option value="kanal">Chat-Kanal</option></select><button class="btn sm pri" onclick="linkFolder()">Einbinden</button></div></div>
+      <input type="text" id="linkPath" placeholder="~/Projekte/meine-erweiterung"><div class="row" style="margin-top:8px"><select id="linkTpl" aria-label="Vorlage" style="width:auto"><option value="leer">Vorlage: leer</option><option value="werkzeug">Werkzeug</option><option value="hook">Hook</option><option value="seite">Dashboard-Seite</option><option value="kanal">Chat-Kanal</option></select><button class="btn sm pri" onclick="linkFolder()">Einbinden</button></div></div>
     <div class="card"><b>🔑 Entwickler-Schlüssel</b><p class="small muted">Für das Kommandozeilen-Werkzeug, andere Rechner, Online-IDEs und KI-Coding-Tools. Auf diesem PC geht es ohne Schlüssel, solange kein Dashboard-Passwort gesetzt ist.</p>
       <div id="tokState" class="small"></div><div class="row" style="margin-top:8px"><button class="btn sm pri" onclick="makeToken()">Neuen Schlüssel erzeugen</button><button class="btn sm bad" onclick="delToken()">Löschen</button></div></div>
   </div>
@@ -1313,7 +1334,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 
 <!-- ERWEITERUNGS-SEITE -->
 <section class="page" id="p-ext" style="max-width:none;padding:0;height:100vh">
-  <iframe id="extFrame" onload="window.themeExtFrame && themeExtFrame()" style="border:0;width:100%;height:100%;background:var(--bg)"></iframe>
+  <iframe id="extFrame" title="Seite der Erweiterung" onload="window.themeExtFrame && themeExtFrame()" style="border:0;width:100%;height:100%;background:var(--bg)"></iframe>
 </section>
 
 <!-- WERKZEUGE -->
@@ -1331,7 +1352,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <button class="btn pri" onclick="show('apps')">Zu den Apps</button>
     <details style="margin-top:10px"><summary class="small muted">Für Experten: MCP-Server als JSON bearbeiten</summary>
     <p class="muted small">JSON-Liste, z. B.<br><code>[{"name":"dateien","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/home/DEIN-NAME"],"enabled":true}]</code></p>
-    <textarea id="mcpJson" rows="6"></textarea>
+    <textarea id="mcpJson" rows="6" aria-label="MCP-Server als JSON"></textarea>
     <div class="row" style="margin-top:8px"><button class="btn" onclick="saveMcp()">Speichern & neu starten</button><span id="mcpStatus" class="muted small"></span></div>
     </details>
   </div>
@@ -1342,9 +1363,9 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <h1>Gedächtnis</h1>
   <p class="sub">Das weiß Flexano dauerhaft. Einträge sind mit § getrennt. Nachts räumt Flexano hier selbst auf (Doppeltes, Veraltetes).</p>
   <div class="card" id="memRegler"></div>
-  <div class="card"><h2 style="margin-top:0">👤 Über dich</h2><textarea id="memUser" rows="7"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('user')">Speichern</button></div></div>
-  <div class="card"><h2 style="margin-top:0">📝 Flexanos Notizen</h2><textarea id="memMemory" rows="7"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('memory')">Speichern</button></div></div>
-  <div class="card"><h2 style="margin-top:0">🎓 Lektionen aus Fehlern</h2><textarea id="memLessons" rows="7"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('lessons')">Speichern</button></div></div>
+  <div class="card"><h2 style="margin-top:0">👤 Über dich</h2><textarea id="memUser" rows="7" aria-label="Über dich"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('user')">Speichern</button></div></div>
+  <div class="card"><h2 style="margin-top:0">📝 Flexanos Notizen</h2><textarea id="memMemory" rows="7" aria-label="Flexanos Notizen"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('memory')">Speichern</button></div></div>
+  <div class="card"><h2 style="margin-top:0">🎓 Lektionen aus Fehlern</h2><textarea id="memLessons" rows="7" aria-label="Lektionen aus Fehlern"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveMem('lessons')">Speichern</button></div></div>
 </section>
 
 <!-- WISSENSBASIS -->
@@ -1352,7 +1373,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <h1>Wissensbasis</h1>
   <p class="sub">Lade Dokumente hoch (PDF, Word, Text, Markdown, HTML, CSV …). Flexano durchsucht sie bei Fragen automatisch – z. B. Anleitungen, Verträge, Notizen, Schulunterlagen.</p>
   <div class="card hl" id="kDrop" style="text-align:center;padding:28px;border-style:dashed;cursor:pointer" onclick="$('kFile').click()">
-    📂 Dateien hierher ziehen oder klicken<input type="file" id="kFile" multiple class="hide" onchange="kUpload(this.files);this.value=''"></div>
+    <button type="button" class="kern">📂 Dateien hierher ziehen oder klicken</button><input type="file" id="kFile" multiple class="hide" onchange="kUpload(this.files);this.value=''"></div>
   <div class="row" style="margin-bottom:12px"><input type="text" id="kQuery" placeholder="Probe-Suche in der Wissensbasis…" style="max-width:420px" onkeydown="if(event.key==='Enter')kSearch()"><button class="btn" onclick="kSearch()">Suchen</button></div>
   <div id="kResults"></div>
   <div class="card" style="padding:4px 8px"><table class="t" id="kTable"></table></div>
@@ -1452,13 +1473,13 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <div id="tvState" class="small" style="margin-top:6px"></div></div>
   <div class="grid2" style="margin-top:14px">
     <div class="card" style="text-align:center"><h2 style="margin-top:0">Fernbedienung</h2>
-      <div class="tvpad"><span></span><button class="btn" onclick="tvKey('up')">▲</button><span></span>
-        <button class="btn" onclick="tvKey('left')">◀</button><button class="btn pri" onclick="tvKey('ok')">OK</button><button class="btn" onclick="tvKey('right')">▶</button>
-        <span></span><button class="btn" onclick="tvKey('down')">▼</button><span></span></div>
+      <div class="tvpad"><span></span><button class="btn" title="Hoch" onclick="tvKey('up')">▲</button><span></span>
+        <button class="btn" title="Links" onclick="tvKey('left')">◀</button><button class="btn pri" onclick="tvKey('ok')">OK</button><button class="btn" title="Rechts" onclick="tvKey('right')">▶</button>
+        <span></span><button class="btn" title="Runter" onclick="tvKey('down')">▼</button><span></span></div>
       <div class="row" style="justify-content:center;flex-wrap:wrap;gap:6px;margin-top:10px">
         <button class="btn sm" onclick="tvKey('back')">↩ Zurück</button><button class="btn sm" onclick="tvKey('home')">⌂ Start</button><button class="btn sm" onclick="tvKey('menu')">☰ Menü</button>
-        <button class="btn sm" onclick="tvKey('play')">⏯</button><button class="btn sm" onclick="tvKey('leiser')">🔉</button><button class="btn sm" onclick="tvKey('lauter')">🔊</button>
-        <button class="btn sm" onclick="tvKey('stumm')">🔇</button><button class="btn sm" onclick="tvKey('an')">⏻ An</button><button class="btn sm" onclick="tvKey('aus')">⏼ Aus</button></div>
+        <button class="btn sm" title="Abspielen / Pause" onclick="tvKey('play')">⏯</button><button class="btn sm" title="Leiser" onclick="tvKey('leiser')">🔉</button><button class="btn sm" title="Lauter" onclick="tvKey('lauter')">🔊</button>
+        <button class="btn sm" title="Ton aus" onclick="tvKey('stumm')">🔇</button><button class="btn sm" onclick="tvKey('an')">⏻ An</button><button class="btn sm" onclick="tvKey('aus')">⏼ Aus</button></div>
       <div class="row" style="margin-top:10px"><input id="tvText" placeholder="Text eintippen (z. B. Suche)" style="flex:1"><button class="btn sm" onclick="tvType()">Tippen</button></div></div>
     <div class="card"><h2 style="margin-top:0">Apps</h2><div id="tvApps" class="row" style="flex-wrap:wrap;gap:6px"></div></div>
   </div>
@@ -1494,7 +1515,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <p class="sub">Sag Flexano, <b>wie</b> es arbeiten soll und <b>was</b> es tun soll. Die Regeln gelten immer – in jedem Chat und bei jeder Automatik. Den Plan arbeitet Flexano selbstständig ab und meldet sich nur so oft, wie du willst.</p>
   <h2>📜 Meine Regeln</h2>
   <div class="card"><p class="small muted" style="margin-top:0">Wie Flexano antworten soll, wann es dir schreiben darf, was es nie tun soll. Einfach drüberschreiben.</p>
-    <textarea id="ruleText" rows="10" style="width:100%"></textarea>
+    <textarea id="ruleText" rows="10" aria-label="Deine Regeln" style="width:100%"></textarea>
     <div class="row" style="margin-top:8px"><button class="btn pri" onclick="savePlan()">Regeln speichern</button></div></div>
   <h2>🪄 Auftrag aufbereiten & planen</h2>
   <div class="card"><p class="small muted" style="margin-top:0">Schreib einfach auf, was Flexano tun soll – so wie es dir einfällt. Flexano fasst zusammen, wie es dich verstanden hat, fragt bei Unklarem nach und plant es zur gewünschten Zeit.</p>
@@ -1533,10 +1554,10 @@ input,textarea{min-width:0;text-overflow:ellipsis}
       <label class="f"><span>Wann soll Flexano dir schreiben?</span><select id="planNotify">
         <option value="kritisch">Nur wenn es kritisch ist</option><option value="wichtig">Bei Wichtigem</option>
         <option value="alles">Bei allem (kurzer Bericht)</option><option value="nie">Nie – nur hier im Protokoll</option></select></label>
-      <label class="f"><span>Ruhezeit (keine Läufe)</span><span class="row"><input type="number" id="planQuietFrom" min="0" max="23" style="width:70px"> bis <input type="number" id="planQuietTo" min="0" max="23" style="width:70px"> Uhr</span></label>
+      <label class="f"><span>Ruhezeit (keine Läufe)</span><span class="row"><input type="number" id="planQuietFrom" aria-label="Ruhezeit von (Uhr)" min="0" max="23" style="width:70px"> bis <input type="number" id="planQuietTo" aria-label="Ruhezeit bis (Uhr)" min="0" max="23" style="width:70px"> Uhr</span></label>
     </div>
     <label class="row small" style="gap:6px;margin:4px 0 10px"><input type="checkbox" id="planCheckOff"> Erledigtes in der App abhaken (z. B. in Notion)</label>
-    <div id="planTextBox"><textarea id="planText" rows="12" style="width:100%" placeholder="Heute:
+    <div id="planTextBox"><textarea id="planText" rows="12" aria-label="Dein Plan" style="width:100%" placeholder="Heute:
 - 9:00 Wetter und Termine zusammenfassen
 - Bis 12 Uhr: E-Mails nach Rechnungen durchsuchen und in Ordner „Rechnungen“ speichern
 - Nachmittags: Spritpreise prüfen – melden, wenn Diesel unter 1,60 €
@@ -1634,7 +1655,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 <section class="page" id="p-todos">
   <h1>Aufgabenliste</h1>
   <p class="sub">Deine Aufgaben – Flexano kann sie lesen, abhaken und neue eintragen („Setz Steuererklärung auf meine Liste“).</p>
-  <div class="row" style="margin-bottom:14px"><input type="text" id="todoText" placeholder="Neue Aufgabe…" style="max-width:420px" onkeydown="if(event.key==='Enter')addTodo()"><input type="text" id="todoDue" placeholder="fällig (optional)" style="max-width:160px"><button class="btn pri" onclick="addTodo()">＋</button></div>
+  <div class="row" style="margin-bottom:14px"><input type="text" id="todoText" placeholder="Neue Aufgabe…" style="max-width:420px" onkeydown="if(event.key==='Enter')addTodo()"><input type="text" id="todoDue" placeholder="fällig (optional)" style="max-width:160px"><button class="btn pri" title="Aufgabe hinzufügen" onclick="addTodo()">＋</button></div>
   <div class="kanban" id="kanban"></div>
 </section>
 
@@ -1682,7 +1703,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
     <div id="siListe" style="margin-top:8px"></div>
   </div>
   <h2>🗑 Papierkorb</h2>
-  <p class="small muted">Gelöschte Erweiterungen, Skills, Werkzeuge, Agenten und Dateien aus der Galerie bleiben hier noch 30 Tage.</p>
+  <p class="small muted">Gelöschte Gespräche, Projekte, 3D-Modelle, Erweiterungen, Skills, Werkzeuge, Agenten und Dateien aus der Galerie bleiben hier noch 30 Tage.</p>
   <div class="card" style="padding:4px 12px" id="pkListe"></div>
   <h2>↩ Frühere Stände von Dateien</h2>
   <p class="small muted">Bevor Flexano eine Datei ändert, sichert es sie automatisch.</p>
@@ -1723,7 +1744,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
       <label class="f"><span>Hell oder dunkel</span><div class="seg" id="lkTheme" style="flex-wrap:wrap"><button data-v="light"><svg class="ic sm"><use href="#i-sun"/></svg> Hell</button><button data-v="dark"><svg class="ic sm"><use href="#i-moon"/></svg> Dunkel</button><button data-v="auto"><svg class="ic sm"><use href="#i-monitor"/></svg> Wie der PC</button><button data-v="zeit"><svg class="ic sm"><use href="#i-clock"/></svg> Nach Uhrzeit</button><button data-v="sonne"><svg class="ic sm"><use href="#i-sun-moon"/></svg> Nach Sonne</button></div></label>
       <div id="lkThemeOpts" style="margin:-4px 0 12px"></div>
       <label class="f"><span>Farbe</span><div class="swatches" id="lkSw"></div>
-        <div class="row" style="margin-top:8px"><span class="small muted">eigene Farben:</span><input type="color" id="lkA1" style="width:44px;height:32px;padding:2px;border-radius:10px"><input type="color" id="lkA2" style="width:44px;height:32px;padding:2px;border-radius:10px"></div></label>
+        <div class="row" style="margin-top:8px"><span class="small muted">eigene Farben:</span><input type="color" id="lkA1" aria-label="Hauptfarbe" style="width:44px;height:32px;padding:2px;border-radius:10px"><input type="color" id="lkA2" aria-label="Zweite Farbe" style="width:44px;height:32px;padding:2px;border-radius:10px"></div></label>
       <label class="f"><span>Runde Ecken: <b id="lkRv"></b></span><input type="range" id="lkR" min="0" max="32" step="1" style="width:100%"></label>
       <label class="f"><span>Abstände</span><div class="seg" id="lkDen"><button data-v="kompakt">Kompakt</button><button data-v="normal">Normal</button><button data-v="luftig">Luftig</button></div></label>
       <label class="f"><span>Schriftgröße: <b id="lkFv"></b></span><input type="range" id="lkF" min="12" max="18" step="0.5" style="width:100%"></label>
@@ -1749,7 +1770,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <h1>Kalender</h1>
   <p class="sub">Deine Termine und alles, was Flexano automatisch macht – an einem Ort. Flexano kennt diesen Kalender, erinnert dich rechtzeitig und hält sich daran („Bin Dienstag im Urlaub“ → keine Aufgaben an dem Tag).</p>
   <div class="row between" style="margin-bottom:12px">
-    <div class="row"><button class="btn icon" onclick="calMove(-1)"><svg class="ic"><use href="#i-chevron-left"/></svg></button><b id="calTitle" style="font-size:17px;min-width:190px;text-align:center"></b><button class="btn icon" onclick="calMove(1)"><svg class="ic"><use href="#i-chevron-right"/></svg></button><button class="btn sm" onclick="calToday()">Heute</button></div>
+    <div class="row"><button class="btn icon" title="Zurück" onclick="calMove(-1)"><svg class="ic"><use href="#i-chevron-left"/></svg></button><b id="calTitle" style="font-size:17px;min-width:190px;text-align:center"></b><button class="btn icon" title="Weiter" onclick="calMove(1)"><svg class="ic"><use href="#i-chevron-right"/></svg></button><button class="btn sm" onclick="calToday()">Heute</button></div>
     <div class="row"><div class="seg" id="calView"><button data-v="month" class="on">Monat</button><button data-v="week">Woche</button><button data-v="list">Liste</button></div>
       <button class="btn pri" onclick="calEdit()"><svg class="ic sm"><use href="#i-plus"/></svg> Eintrag</button></div></div>
   <div class="calwrap"><div class="card" id="calGrid" style="padding:10px"></div><div class="card calside" id="calSide"></div></div>
@@ -1850,8 +1871,8 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <p class="sub">Bilder, Musik und Videos erstellen – und alles, was Flexano erstellt hat, an einem Ort. Im Chat geht es genauso: „Mal mir …“, „Mach mir ein Lied über …“, „Erstelle ein Video von …“.</p>
   <div class="card"><div class="panelhead"><b><span class="hic"><svg class="ic"><use href="#i-sparkles"/></svg></span>Neu erstellen</b></div>
     <div class="row" style="margin-bottom:10px"><div class="seg" id="mkKind"><button data-v="image" class="on"><svg class="ic sm"><use href="#i-image"/></svg> Bild</button><button data-v="music"><svg class="ic sm"><use href="#i-music"/></svg> Musik</button><button data-v="video"><svg class="ic sm"><use href="#i-film"/></svg> Video</button></div>
-      <select id="mkProv" style="width:auto"></select><span id="mkFormW"><select id="mkForm" style="width:auto"><option value="quadrat">Quadrat</option><option value="quer">Querformat</option><option value="hoch">Hochformat</option></select></span>
-      <span id="mkSecW" class="row small"><input type="number" id="mkSec" value="30" min="3" style="width:80px"> Sekunden</span></div>
+      <select id="mkProv" aria-label="Womit?" style="width:auto"></select><span id="mkFormW"><select id="mkForm" aria-label="Format" style="width:auto"><option value="quadrat">Quadrat</option><option value="quer">Querformat</option><option value="hoch">Hochformat</option></select></span>
+      <span id="mkSecW" class="row small"><input type="number" id="mkSec" aria-label="Länge in Sekunden" value="30" min="3" style="width:80px"> Sekunden</span></div>
     <div class="row" style="flex-wrap:nowrap"><input type="text" id="mkPrompt" placeholder="Beschreibung, z. B. „Ein Fuchs im Weltall, digitale Kunst“" style="flex:1" onkeydown="if(event.key==='Enter')mediaCreate()">
       <button class="btn pri" id="mkBtn" onclick="mediaCreate()"><svg class="ic sm"><use href="#i-wand-sparkles"/></svg> Erstellen</button></div>
     <div id="mkStatus" class="small hide" style="margin-top:8px" role="status"></div>
@@ -1946,7 +1967,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="lvtop"><div class="seg" id="lvMode"><button data-v="machen" onclick="lvMode('machen')"><svg class="ic sm"><use href="#i-zap"/></svg> Mach es für mich</button><button data-v="zeigen" onclick="lvMode('zeigen')"><svg class="ic sm"><use href="#i-eye"/></svg> Zeig es mir</button></div>
     <label class="lvspk" title="Flexano liest vor, was es tut"><span class="switch"><input type="checkbox" id="lvSpeak" onchange="lvSpeakSet(this.checked)"><i></i></span><span>Vorlesen</span></label>
     <span class="grow"></span>
-    <button class="btn hide" id="lvPause" onclick="lvPause()"></button>
+    <button class="btn hide" id="lvPause" title="Pause / weiter" onclick="lvPause()"></button>
     <button class="btn bad hide" id="lvStop" onclick="lvStop()"><svg class="ic sm"><use href="#i-square"/></svg> Stopp</button></div>
   <div class="lvgrid">
     <div class="lvscreen" id="lvScreen"><img id="lvImg" alt="" class="hide"><div class="lvempty" id="lvEmpty"></div><span class="lvstate" id="lvState"></span><span class="lvstage s0" id="lvStage" role="status"></span></div>
@@ -1980,7 +2001,7 @@ input,textarea{min-width:0;text-overflow:ellipsis}
   <div class="setsearch"><svg class="ic"><use href="#i-search"/></svg><input type="search" id="setSearch" placeholder="Einstellung suchen … z. B. Stimme, Prüfer, Telegram, Budget" oninput="filterSettings(this.value)"></div>
   <div class="card" id="allForm"></div>
   <h2>Experten: komplette Einstellungen (JSON)</h2>
-  <div class="card"><textarea id="rawJson" rows="22"></textarea>
+  <div class="card"><textarea id="rawJson" rows="22" aria-label="Alle Einstellungen als JSON"></textarea>
   <div class="row" style="margin-top:8px"><button class="btn pri" onclick="saveRaw()">Speichern</button><button class="btn" onclick="show('undo')">💾 Sicherung</button><button class="btn" onclick="toggleTheme()">🌓 Hell/Dunkel</button></div>
   <p class="muted small" id="pathsInfo"></p></div>
 </section>
@@ -1988,10 +2009,10 @@ input,textarea{min-width:0;text-overflow:ellipsis}
 </main>
 <div id="mtabs"><button data-t="home" onclick="show('home')"><svg class="ic"><use href="#i-layout-dashboard"/></svg>Übersicht</button><button data-t="chat" onclick="show('chat')"><svg class="ic"><use href="#i-message-square"/></svg>Chat</button><button data-t="voice" onclick="show('voice')"><svg class="ic"><use href="#i-audio-lines"/></svg>Sprechen</button><button data-t="hilfe" onclick="show('hilfe')"><svg class="ic"><use href="#i-circle-help"/></svg>Hilfe</button><button data-t="mehr" onclick="toggleNav(true)"><svg class="ic"><use href="#i-menu"/></svg>Mehr</button></div>
 </div>
-<div class="palette" id="palette" onclick="if(event.target===this)closePalette()"><div class="box"><input type="text" id="palIn" placeholder="Seite oder Befehl suchen …" oninput="renderPalette()" onkeydown="palKey(event)"><div class="items" id="palItems"></div></div></div>
+<div class="palette" id="palette" onclick="if(event.target===this)closePalette()"><div class="box"><input type="text" id="palIn" placeholder="Seite oder Befehl suchen …" oninput="renderPalette()" onkeydown="palKey(event)"><div class="items" id="palItems" data-keintab></div></div></div>
 <div id="qDock"></div>
 <div id="micBar" role="status"><span class="dotr"></span><b>Mikrofon ist an</b><span id="micBarT"></span><button onclick="micAllOff()">Ausschalten</button></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="/web/app.js"></script>
 </body>
 </html>

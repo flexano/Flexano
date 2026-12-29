@@ -724,7 +724,7 @@ class Settings:
             names[f"{cp}_api_key"] = f"{cp} API-Key"
         for k, label in names.items():
             v = self.secret(k)
-            out[k] = {"label": label, "set": bool(v), "preview": (v[:4] + "…" + v[-4:]) if len(v) > 10 else ("•••" if v else "")}
+            out[k] = {"label": _i18n.t(label), "set": bool(v), "preview": (v[:4] + "…" + v[-4:]) if len(v) > 10 else ("•••" if v else "")}
         return out
 
     # ---- Anbieter ------------------------------------------------------

@@ -7,14 +7,20 @@
 // eckig/anders aus. Jedes <select> wird automatisch durch ein Flexano-Dropdown ersetzt (Wert & Ereignisse bleiben gleich).
 const FX_CHEV = `<svg class="fxchev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
 let FX_OPEN = null;
-function fxClose() { if (FX_OPEN) { FX_OPEN.pop.remove(); FX_OPEN.btn.classList.remove("open"); FX_OPEN.btn.setAttribute("aria-expanded", "false"); FX_OPEN = null; } }
+function fxClose() { if (FX_OPEN) { FX_OPEN.pop.remove(); FX_OPEN.btn.classList.remove("open"); FX_OPEN.btn.setAttribute("aria-expanded", "false"); FX_OPEN.btn.removeAttribute("aria-activedescendant"); FX_OPEN.btn.removeAttribute("aria-controls"); FX_OPEN = null; } }
 function fxSync(sel) {
   const b = sel._fxBtn; if (!b) return;
-  const o = sel.options[sel.selectedIndex];
+  const o = sel.options[sel.selectedIndex], name = fxName(sel);
+  if (name) b.setAttribute("aria-label", name + ": " + (o ? o.text : ""));
   b.innerHTML = `<span class="fxlbl">${esc(o ? o.text : "")}</span>${FX_CHEV}`;
   b.disabled = sel.disabled;
   b.classList.toggle("hide", sel.classList.contains("hide"));
   b.title = sel.title || (o ? o.text : "");
+}
+/** Wie heißt das Feld? Das echte <select>/<input> ist versteckt, darum bekommt der Knopf den Namen aus der Beschriftung. */
+function fxName(el) {
+  const l = el.labels?.[0], s = l && (l.querySelector(":scope > span") || l.firstChild);
+  return (el.getAttribute("aria-label") || s?.textContent || el.title || "").replace(/\s+/g, " ").trim().replace(/:$/, "");
 }
 function fxEnhance(sel) {
   if (sel._fxBtn || sel.multiple || sel.size > 1 || sel.closest(".fx-native")) return;
@@ -25,13 +31,14 @@ function fxEnhance(sel) {
   sel._fxBtn = b; sel.classList.add("fx-hidden"); sel.after(b); fxSync(sel);
   b.addEventListener("click", (e) => { e.stopPropagation(); if (FX_OPEN && FX_OPEN.sel === sel) fxClose(); else fxOpen(sel); });
   b.addEventListener("keydown", (e) => { if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); if (!FX_OPEN) fxOpen(sel); } });
+  sel.addEventListener("click", (e) => { e.stopPropagation(); b.focus(); });  // Klick auf die Beschriftung
   sel.addEventListener("change", () => fxSync(sel));
-  new MutationObserver(() => fxSync(sel)).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["disabled", "class", "title"] });
+  new MutationObserver(() => fxSync(sel)).observe(sel, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["disabled", "class", "title", "aria-label"] });
 }
 function fxOpen(sel) {
   fxClose(); closePops?.();
   const b = sel._fxBtn, r = b.getBoundingClientRect();
-  const pop = document.createElement("div"); pop.className = "fxpop"; pop.setAttribute("role", "listbox");
+  const pop = document.createElement("div"); pop.className = "fxpop"; pop.id = "fxpop"; pop.setAttribute("role", "listbox"); pop.setAttribute("aria-label", fxName(sel) || t("Auswahl"));
   let html = "", i = 0;
   for (const el of sel.children) {
     if (el.tagName === "OPTGROUP") { html += `<div class="fxgrp">${esc(el.label)}</div>`; for (const o of el.children) html += fxOpt(o, i++, sel); }
@@ -44,15 +51,15 @@ function fxOpen(sel) {
   const below = innerHeight - r.bottom - 12, above = r.top - 12, h = Math.min(pop.scrollHeight, 340);
   const up = below < h && above > below;
   pop.style.maxHeight = Math.max(120, Math.min(340, up ? above : below)) + "px";
-  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + "px";  // die Liste kann breiter sein als das Feld
   pop.style.top = up ? "" : (r.bottom + 6) + "px"; pop.style.bottom = up ? (innerHeight - r.top + 6) + "px" : "";
-  b.classList.add("open"); b.setAttribute("aria-expanded", "true");
-  FX_OPEN = { sel, btn: b, pop, idx: sel.selectedIndex };
+  b.classList.add("open"); b.setAttribute("aria-expanded", "true"); b.setAttribute("aria-controls", "fxpop");
+  FX_OPEN = { sel, btn: b, pop, idx: sel.selectedIndex, such: "", zeit: 0 };
   pop.addEventListener("click", (e) => { const it = e.target.closest(".fxopt"); if (it && !it.classList.contains("dis")) fxPick(sel, +it.dataset.i); e.stopPropagation(); });
   const cur = pop.querySelector(".fxopt.sel"); if (cur) cur.scrollIntoView({ block: "nearest" });
 }
 function fxOpt(o, i, sel) {
-  return `<div class="fxopt${i === sel.selectedIndex ? " sel" : ""}${o.disabled ? " dis" : ""}" role="option" data-i="${i}">${esc(o.text)}</div>`;
+  return `<div class="fxopt${i === sel.selectedIndex ? " sel" : ""}${o.disabled ? " dis" : ""}" role="option" id="fxopt-${i}" aria-selected="${i === sel.selectedIndex}"${o.disabled ? ' aria-disabled="true"' : ""} data-i="${i}">${esc(o.text)}</div>`;
 }
 function fxPick(sel, i) {
   fxClose();
@@ -67,10 +74,18 @@ document.addEventListener("keydown", (e) => {
   const { sel, pop } = FX_OPEN, opts = [...pop.querySelectorAll(".fxopt:not(.dis)")];
   let k = opts.findIndex((o) => o.classList.contains("hl")); if (k < 0) k = opts.findIndex((o) => o.classList.contains("sel"));
   if (e.key === "Escape") { e.preventDefault(); fxClose(); sel._fxBtn.focus(); return; }
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault(); k = Math.max(0, Math.min(opts.length - 1, k + (e.key === "ArrowDown" ? 1 : -1)));
-    opts.forEach((o) => o.classList.remove("hl")); if (opts[k]) { opts[k].classList.add("hl"); opts[k].scrollIntoView({ block: "nearest" }); } return;
+  const hin = (n) => {
+    opts.forEach((o) => o.classList.remove("hl")); if (!opts[n]) return;
+    opts[n].classList.add("hl"); opts[n].scrollIntoView({ block: "nearest" }); FX_OPEN.btn.setAttribute("aria-activedescendant", opts[n].id);
+  };
+  const weit = { ArrowDown: k + 1, ArrowUp: k - 1, PageDown: k + 8, PageUp: k - 8, Home: 0, End: opts.length - 1 }[e.key];
+  if (weit !== undefined) { e.preventDefault(); return hin(Math.max(0, Math.min(opts.length - 1, weit))); }
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key !== " " || (FX_OPEN.such && Date.now() - FX_OPEN.zeit < 900))) {  // lostippen: springt zum passenden Eintrag
+    e.preventDefault(); FX_OPEN.such = (Date.now() - FX_OPEN.zeit < 900 ? FX_OPEN.such : "") + e.key.toLowerCase(); FX_OPEN.zeit = Date.now();
+    const w = opts.map((o) => o.textContent.toLowerCase().replace(/^[^\p{L}\p{N}]+/u, "")), q = FX_OPEN.such;
+    const n = w.findIndex((x) => x.startsWith(q)); return hin(n >= 0 ? n : w.findIndex((x) => x.includes(q)));
   }
+  if (e.key === " ") { e.preventDefault(); if (opts[k]) fxPick(sel, +opts[k].dataset.i); return; }
   if (e.key === "Enter" || e.key === "Tab") { if (opts[k]) { e.preventDefault(); fxPick(sel, +opts[k].dataset.i); } else fxClose(); }
 }, true);
 document.addEventListener("click", (e) => { if (FX_OPEN && !e.target.closest(".fxpop")) fxClose(); });
@@ -108,6 +123,7 @@ function fxDateSync(inp) {
   const b = inp._fxBtn; if (!b) return;
   const lbl = fxDateLabel(inp);
   const ph = inp.getAttribute("placeholder") || (inp._fxKind === "time" ? t("Uhrzeit wählen") : t("Datum wählen"));
+  const name = fxName(inp); if (name) b.setAttribute("aria-label", name + ": " + (lbl || ph));
   b.innerHTML = `${ic(inp._fxKind === "time" ? "clock" : "calendar", "ic sm fxdic")}<span class="fxlbl${lbl ? "" : " fxph"}">${esc(lbl || ph)}</span>${FX_CHEV}`;
   b.disabled = inp.disabled || inp.readOnly;
   b.classList.toggle("hide", inp.classList.contains("hide"));
@@ -123,6 +139,7 @@ function fxDateEnhance(inp) {
   inp._fxBtn = b; inp.classList.add("fx-hidden"); inp.after(b); fxDateSync(inp);
   b.addEventListener("click", (e) => { e.stopPropagation(); if (FX_OPEN && FX_OPEN.sel === inp) fxClose(); else fxDateOpen(inp); });
   b.addEventListener("keydown", (e) => { if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); if (!FX_OPEN) fxDateOpen(inp); } });
+  inp.addEventListener("click", (e) => { e.stopPropagation(); b.focus(); });
   inp.addEventListener("change", () => fxDateSync(inp));
   new MutationObserver(() => fxDateSync(inp)).observe(inp, { attributes: true, attributeFilter: ["disabled", "readonly", "class", "title", "value", "min", "max", "placeholder"] });
 }
@@ -181,7 +198,7 @@ function fxDateRender() {
 function fxDateOpen(inp) {
   fxClose(); closePops?.();
   const b = inp._fxBtn, { d } = fxParse(inp), base = d || new Date();
-  const pop = document.createElement("div"); pop.className = "fxpop fxcal fxcal-" + inp._fxKind; pop.setAttribute("role", "dialog");
+  const pop = document.createElement("div"); pop.className = "fxpop fxcal fxcal-" + inp._fxKind; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", fxName(inp) || t("Datum wählen"));
   document.body.appendChild(pop);
   FX_OPEN = { sel: inp, btn: b, pop, cal: true, view: new Date(base.getFullYear(), base.getMonth(), 1), hl: new Date(base), key: fxDateKey };
   fxDateRender();
@@ -236,40 +253,75 @@ function fxDateKey(e) {
   Object.defineProperty(HTMLInputElement.prototype, "value", { configurable: true, enumerable: d.enumerable, get() { return d.get.call(this); },
     set(v) { d.set.call(this, v); if (this._fxKind && this._fxBtn) fxDateSync(this); } });
 }
+// ---------------- Bedienen ohne Maus: Vieles Anklickbare ist ein <div>, <span> oder Bild. Hier bekommt es einen Platz in der
+// Tab-Reihenfolge und die Rolle „Knopf“; Enter und Leertaste klicken. Mit data-keintab bleibt etwas außen vor. Zeilen, in denen noch andere
+// Knöpfe stecken, haben innen einen echten Knopf mit der Klasse „kern“ (sein Klick geht an die Zeile weiter).
+// Knöpfe, auf denen nur ein Zeichen steht (✕, ▶, ein Bildchen), heißen für Vorlese-Programme sonst „Multiplikationszeichen“. Ihr title wird zum Namen.
+function fxSymbolName(el) {
+  if (el.hasAttribute("aria-label") && !el._fxName) return;
+  if (!el.title || /[\p{L}\p{N}]/u.test(el.textContent)) return;
+  el._fxName = true; el.setAttribute("aria-label", el.title);
+}
+const FX_ECHT = "a[href],button,input,select,textarea,summary,label,option,video,audio,iframe";
+function fxErreichbar(el) {
+  const auf = el.getAttribute("onclick") || "";
+  if (el.hasAttribute("tabindex") || el.matches(FX_ECHT) || el.querySelector(".kern") || el.closest("[data-keintab]") || /event\.target\s*===?\s*this/.test(auf) || /^\s*event\.stopPropagation\(\);?\s*$/.test(auf)) return;
+  el.tabIndex = 0;
+  if (!el.hasAttribute("role") && !el.querySelector(FX_ECHT + ",[onclick]")) el.setAttribute("role", "button");
+}
+document.addEventListener("keydown", (e) => {
+  const el = e.target;
+  if ((e.key !== "Enter" && e.key !== " ") || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !el.matches?.("[onclick][tabindex]") || el.matches(FX_ECHT)) return;
+  e.preventDefault(); el.click();
+});
 function fxScan(root) {
   if (root.tagName === "SELECT") return fxEnhance(root);
   if (root.tagName === "INPUT") return fxDateEnhance(root);
   if (!root.querySelectorAll) return;
+  if (root.hasAttribute?.("onclick")) fxErreichbar(root);
+  root.querySelectorAll("[onclick]").forEach(fxErreichbar);
+  root.querySelectorAll("button[title],a[title],[role=button][title]").forEach(fxSymbolName);
   root.querySelectorAll("select").forEach(fxEnhance);
   root.querySelectorAll('input[type="date"],input[type="time"],input[type="datetime-local"]').forEach(fxDateEnhance);
 }
-new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) fxScan(n); }).observe(document.documentElement, { childList: true, subtree: true });
+new MutationObserver((ms) => { for (const m of ms) { if (m.type === "attributes") { if (m.target.matches("button,a")) fxSymbolName(m.target); continue; } for (const n of m.addedNodes) if (n.nodeType === 1) fxScan(n); } })
+  .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });
 document.addEventListener("DOMContentLoaded", () => fxScan(document.body));
 if (document.body) fxScan(document.body);
 
 // ---------------- Dialoge (statt confirm / prompt)
-function fxDialog({ text = "", title = "", input = null, ok = t("OK"), cancel = t("Abbrechen"), danger = false, choices = null }) {
+// mehr: true = großes Textfeld (Enter macht eine neue Zeile, Strg+Enter bestätigt)
+function fxDialog({ text = "", title = "", input = null, ok = t("OK"), cancel = t("Abbrechen"), danger = false, choices = null, mehr = false }) {
   return new Promise((resolve) => {
     fxClose();
+    const vorher = document.activeElement, nein = choices || input !== null ? null : false;
     const wrap = document.createElement("div"); wrap.className = "fxdlg-back";
-    const btns = choices ? choices.map((c, i) => `<button class="btn ${i === 0 ? "pri" : ""}" data-v="${i}">${esc(c)}</button>`).join("")
-      : `${cancel === null ? "" : `<button class="btn" data-v="no">${esc(cancel)}</button>`}<button class="btn pri ${danger ? "danger" : ""}" data-v="ok">${esc(ok)}</button>`;
-    wrap.innerHTML = `<div class="fxdlg" role="dialog" aria-modal="true">${title ? `<b class="fxdlg-t">${esc(title)}</b>` : ""}
-      <div class="fxdlg-x">${esc(text).replace(/\n/g, "<br>")}</div>${input !== null ? `<input type="text" class="fxdlg-in" value="${esc(input)}">` : ""}
+    const btns = choices ? choices.map((c, i) => `<button type="button" class="btn ${i === 0 ? "pri" : ""}" data-v="${i}">${esc(c)}</button>`).join("")
+      : `${cancel === null ? "" : `<button type="button" class="btn" data-v="no">${esc(cancel)}</button>`}<button type="button" class="btn pri ${danger ? "danger" : ""}" data-v="ok">${esc(ok)}</button>`;
+    wrap.innerHTML = `<div class="fxdlg" role="${danger ? "alertdialog" : "dialog"}" aria-modal="true" aria-labelledby="${title ? "fxdlgT" : "fxdlgX"}"${title ? ' aria-describedby="fxdlgX"' : ""}>${title ? `<b class="fxdlg-t" id="fxdlgT">${esc(title)}</b>` : ""}
+      <div class="fxdlg-x" id="fxdlgX">${esc(text).replace(/\n/g, "<br>")}</div>${input === null ? "" : mehr ? `<textarea class="fxdlg-in" rows="6" aria-labelledby="fxdlgX">${esc(input)}</textarea>` : `<input type="text" class="fxdlg-in" aria-labelledby="fxdlgX" value="${esc(input)}">`}
       <div class="fxdlg-b">${btns}</div></div>`;
     document.body.appendChild(wrap);
     const inp = wrap.querySelector(".fxdlg-in");
-    const done = (v) => { wrap.remove(); document.removeEventListener("keydown", key, true); resolve(v); };
+    const done = (v) => {
+      wrap.remove(); document.removeEventListener("keydown", key, true);
+      if (vorher?.isConnected && vorher !== document.body) vorher.focus({ preventScroll: true });
+      resolve(v);
+    };
     const key = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(choices ? null : input !== null ? null : false); }
-      else if (e.key === "Enter" && !choices) { e.preventDefault(); e.stopPropagation(); done(input !== null ? inp.value : true); }
+      if (wrap !== [...document.querySelectorAll(".fxdlg-back")].at(-1)) return;  // nur der oberste Dialog hört zu
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(nein); }
+      else if (e.key === "Tab") {  // der Fokus bleibt im Dialog
+        const f = [...wrap.querySelectorAll("input,textarea,button")], i = f.indexOf(document.activeElement);
+        e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+      } else if (e.key === "Enter" && e.target === inp && (!mehr || e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); done(inp.value); }
+      else if (e.key === "Enter" && !choices && !wrap.contains(e.target)) { e.preventDefault(); e.stopPropagation(); done(inp ? inp.value : true); }
     };
     document.addEventListener("keydown", key, true);
     wrap.addEventListener("click", (e) => {
-      if (e.target === wrap) return done(choices ? null : input !== null ? null : false);
+      if (e.target === wrap) return done(nein);
       const b = e.target.closest("button[data-v]"); if (!b) return;
-      const v = b.dataset.v;
-      done(choices ? +v : v === "ok" ? (input !== null ? inp.value : true) : (input !== null ? null : false));
+      done(choices ? +b.dataset.v : b.dataset.v === "ok" ? (inp ? inp.value : true) : nein);
     });
     setTimeout(() => (inp || wrap.querySelector(".btn.pri")).focus(), 30);
     if (inp) inp.select();

@@ -42,6 +42,7 @@ from .werkzeugwahl import umfang
 APPROVALS: dict[str, dict] = {}     # offene Erlaubnis-Anfragen
 QUESTIONS: dict[str, dict] = {}     # offene Rückfragen an den Nutzer (ask_user)
 ACTIVE_RUNS: dict[str, dict] = {}
+INKOGNITO: dict[str, dict] = {}   # Gespräch → {"zeit", "verlauf"}: steht nur hier im Arbeitsspeicher
 ABGEBROCHEN = "⏹ Abgebrochen."
 
 REGLER_TEXT = {0: "Standard", 1: "Standard + Notfall-Premium", 2: "Premium plant, Standard arbeitet", 3: "Nur Premium"}
@@ -141,6 +142,7 @@ class Agent:
         self.abbruch_text = ABGEBROCHEN  # was nach einem Abbruch stehen bleibt
         self._imgs: list | None = None
         self._bau: dict = {}
+        self._beilagen: dict = {}     # was an der Nachricht hing, zum Anzeigen im Gespräch
         self._frage_da = False        # steht die Nachricht des Nutzers schon im Gespräch?
 
     # ---------------- Melden, fragen, um Erlaubnis bitten
@@ -196,12 +198,12 @@ class Agent:
         fut = asyncio.get_running_loop().create_future()
         opts = [str(o)[:80] for o in (options or [])][:8]
         QUESTIONS[qid] = {"id": qid, "question": question, "options": opts, "multi": multi, "future": fut,
-                          "source": self.source, "ts": time.time(), "secret": secret, "run": self.run_id}
+                          "source": self.source, "ts": time.time(), "secret": secret, "run": self.run_id, "gespraech": self.session_id}
         from . import channels, telegram
         start, antwort = time.time(), None
         try:
-            await self.emit({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "secret": secret})
-            await _rundruf({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "source": self.source, "secret": secret})
+            await self.emit({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "secret": secret, "gespraech": self.session_id})
+            await _rundruf({"type": "question", "id": qid, "question": question, "options": opts, "multi": multi, "source": self.source, "secret": secret, "gespraech": self.session_id})
             if self.source != "terminal" and (self.source == "telegram" or settings.get("telegram.enabled")):  # die Knöpfe dort gehen an das laufende Flexano
                 nebenbei(telegram.ask_question(qid, question + ("\n\n🔐 Schick mir den Wert als Antwort – ich lege ihn sofort in den Tresor und lösche deine Nachricht." if secret else ""),
                                                opts, multi, self.source))
@@ -212,6 +214,7 @@ class Agent:
         finally:
             QUESTIONS.pop(qid, None)
             self._gewartet(time.time() - start)
+            nebenbei(self.emit({"type": "question_done", "id": qid}))
             nebenbei(_rundruf({"type": "question_done", "id": qid}))
             nebenbei(channels.erledigt(qid, antwort))
 
@@ -220,10 +223,11 @@ class Agent:
         prof = store.agent_get(agent_name) if agent_name else None
         sub = Agent(self.emit_cb, source="subagent", profile=prof, depth=self.depth + 1, incognito=self.incognito, strength=self.strength, eltern=self,
                     regler=(prof or {}).get("regler") if (prof or {}).get("regler") is not None else self.regler)
-        sid = store.new_session(title=f"Sub-Agent: {task[:50]}", source="subagent", agent=agent_name)
+        sid = inkognito_gespraech() if self.incognito else store.new_session(title=f"Sub-Agent: {task[:50]}", source="subagent", agent=agent_name)
         try:
             return await sub.run(task, sid)
         finally:
+            INKOGNITO.pop(sid, None)
             if sub.ctx and self.ctx and sub.ctx.stats.get("veraendert"):
                 self.ctx.stats["veraendert"] = True
 
@@ -244,7 +248,7 @@ class Agent:
             R = roles(level, self.profile)
         except ProviderError as e:  # noch kein Modell eingerichtet: Frage und Grund bleiben im Gespräch stehen
             self.fehler = e
-            self._frage_merken(session_id, user_text, not store.get_messages(session_id))
+            self._frage_merken(session_id, user_text, not self._nachrichten(session_id))
             await self.emit({"type": "error", "text": str(e)})
             return await self._fertig(f"⚠️ {e}", session_id, {"level": level, "tools": [], "steps": [], "model": "", "helpers": []})
         if R["note"]:
@@ -282,6 +286,9 @@ class Agent:
             hinfo = {"source": self.source, "session": session_id, "depth": self.depth}
             verlauf, earlier, benutzt = self._verlauf(session_id)
             roh = user_text
+            if self.depth == 0 and (images or files):  # im Gespräch stehen später deine Worte und die Anhänge – nicht der ganze Text daraus
+                from .features import vorschaubilder
+                self._beilagen = {"bilder": await asyncio.to_thread(vorschaubilder, images), "dateien": [{"name": str(f.get("name") or f["path"]), "kind": str(f.get("kind") or "file")} for f in files or []]}
             user_text, anhang = await self._anhaenge(user_text, images, files, R)
             if self.depth == 0:
                 user_text = await extensions.hook_message(user_text, hinfo)
@@ -300,7 +307,7 @@ class Agent:
                 self.fehler = e
                 store.log(f"Agent-Fehler: {e!r}", "error")
                 swallowed()
-                answer = f"⚠️ Interner Fehler: {e}"
+                answer = "⚠️ " + _t("Interner Fehler: {fehler}", fehler=e)
                 await self.emit({"type": "error", "text": str(e)})
             if ctx.stats.get("cancel"):  # über Telegram & Co. gestoppt (im Dashboard bricht gleich die ganze Aufgabe ab)
                 return self._abbruch(session_id, user_text)
@@ -325,13 +332,13 @@ class Agent:
         return answer
 
     async def _fertig(self, answer: str, session_id: str, meta: dict) -> str:
-        store.add_message(session_id, {"role": "assistant", "content": answer, "meta": meta})
+        self._schreiben(session_id, {"role": "assistant", "content": answer, "meta": meta})
         leftover = list(self.ctx.inbox) if self.ctx else []
         if self.ctx:
             self.ctx.stats["fertig"] = True  # ab hier liest niemand mehr mit, siehe nachreichen()
             self.ctx.inbox.clear()
         await self.emit({"type": "final", "text": answer, "session": session_id, "pending": leftover, "model": meta["model"], "helpers": meta["helpers"]})
-        if self.incognito:
+        if self.incognito:  # wer das Gespräch vorher in der Datenbank angelegt hat, soll auch dort nichts zurücklassen
             store.delete_session(session_id)
         return answer
 
@@ -339,21 +346,33 @@ class Agent:
         """Gestoppt: Was schon zu lesen war, bleibt stehen."""
         text = self.ctx.stats["anzeige"].text.strip() if self.ctx.stats.get("anzeige") else ""
         self.abbruch_text = (text + "\n\n" if len(text) >= 40 else "") + ABGEBROCHEN
+        self._frage_merken(session_id, frage, False)
+        self._schreiben(session_id, {"role": "assistant", "content": self.abbruch_text, "meta": {"cancelled": True}})
         if self.incognito:
             store.delete_session(session_id)
-        else:
-            self._frage_merken(session_id, frage, False)
-            store.add_message(session_id, {"role": "assistant", "content": self.abbruch_text, "meta": {"cancelled": True}})
         nebenbei(self.emit({"type": "final", "text": self.abbruch_text, "session": session_id, "cancelled": True}))
         return self.abbruch_text
+
+    def _nachrichten(self, session_id: str) -> list[dict]:
+        return INKOGNITO.get(session_id, {}).get("verlauf", []) if self.incognito else store.get_messages(session_id)
+
+    def _schreiben(self, session_id: str, nachricht: dict) -> None:
+        """Ins Gespräch schreiben. Inkognito kommt nichts davon in die Datenbank, auch nicht kurz."""
+        if self.incognito:
+            INKOGNITO.setdefault(session_id, {"zeit": time.time(), "verlauf": []})["verlauf"].append(nachricht)
+        else:
+            store.add_message(session_id, nachricht)
 
     def _frage_merken(self, session_id: str, text: str, neu: bool, titel: str = "") -> None:
         """Die Nachricht des Nutzers ins Gespräch schreiben (genau einmal). Ein neues Gespräch bekommt seinen Namen daraus."""
         if self._frage_da:
             return
         self._frage_da = True
-        store.add_message(session_id, {"role": "user", "content": text})
-        if neu:
+        nachricht: dict = {"role": "user", "content": text}
+        if self._beilagen or (titel and titel != text):
+            nachricht["meta"] = {"text": titel or text, **self._beilagen}
+        self._schreiben(session_id, nachricht)
+        if neu and not self.incognito:
             store.rename_session(session_id, ((titel or text).strip() or text.strip()).split("\n")[0][:60] or "Gespräch")
 
     # ---------------- Vorbereiten
@@ -374,10 +393,10 @@ class Agent:
         can_see = bool(R["worker"]) and (R["worker"][0] in _usable(settings.get("models.vision") or []) or R["level"] == 3)
         if vm == "direkt" or (vm == "automatisch" and can_see):
             self._imgs = images
-            await self.emit({"type": "status", "text": f"Gebe {len(images)} Bild(er) direkt an {R['worker'][0]}"})
+            await self.emit({"type": "status", "text": _t("Gebe {n} Bild(er) direkt an {modell}", n=len(images), modell=R["worker"][0])})
             return user_text, True
         from .features import describe_images
-        await self.emit({"type": "status", "text": f"Schaue mir {len(images)} Bild(er) an …"})
+        await self.emit({"type": "status", "text": _t("Schaue mir {n} Bild(er) an …", n=len(images))})
         desc = await describe_images(images, user_text)
         await self.emit({"type": "text", "text": "👁 " + desc[:1500]})
         return user_text + f"\n\n[Angehängte Bilder – Beschreibung durch das Bild-Modell]\n{desc}", True
@@ -386,7 +405,7 @@ class Agent:
         """→ (die letzten Nachrichten, alle davor, zuletzt benutzte Werkzeuge)"""
         out: list[dict] = []
         benutzt: list[list] = []
-        for m in store.get_messages(session_id):
+        for m in self._nachrichten(session_id):
             text, meta = str(m.get("content") or ""), m.get("meta") or {}
             if m["role"] not in ("user", "assistant"):
                 continue
@@ -596,7 +615,7 @@ class Agent:
         route = routes.get(cat)
         if not route:
             return R
-        await self.emit({"type": "status", "text": f"Aufgabe der Art „{cat}“ – nehme dafür {route[0]}"})
+        await self.emit({"type": "status", "text": _t("Aufgabe der Art „{art}“ – nehme dafür {modell}", art=cat, modell=route[0])})
         return {**R, "worker": route + [m for m in R["worker"] if m not in route]}
 
     async def _planen(self, R, user_text, verlauf, tools, b) -> list[dict]:
@@ -728,7 +747,7 @@ class Agent:
                 if not R["escalate"] or s.models is R["escalate"]:
                     break
                 s.models = R["escalate"]
-                await self.emit({"type": "status", "text": f"Schritt {i + 1} klappt mit dem Standard-Modell nicht – Premium-Modell hilft"})
+                await self.emit({"type": "status", "text": _t("Schritt {n} klappt mit dem Standard-Modell nicht – Premium-Modell hilft", n=i + 1)})
             s.msgs.append({"role": "user", "content": f"Prüfer: Noch nicht erledigt. Problem: {problem}\nTipp: {j.get('hint', '')}\nKorrigiere das jetzt mit den Werkzeugen."})
         await self.emit({"type": "step", "index": i, "goal": step["goal"], "state": "done", "ok": ok, "result": result[:600]})
         mode = settings.get("chat.progress", "normal")
@@ -746,7 +765,7 @@ class Agent:
                 if ref.split(":", 1)[1].split(":")[0] not in [p.split(":", 1)[1].split(":")[0] for p in pool] and not providers.pause(ref):
                     pool.append(ref)
         pool = pool[:n] or R["worker"][:1]
-        await self.emit({"type": "status", "text": f"Rat der Modelle: {len(pool)} Modelle antworten gleichzeitig"})
+        await self.emit({"type": "status", "text": _t("Rat der Modelle: {n} Modelle antworten gleichzeitig", n=len(pool))})
 
         async def ask(ref: str) -> str:
             try:
@@ -827,10 +846,10 @@ async def erlaubnis(tool: str, reason: str, args: dict, emit, source: str, sessi
     aid = uuid.uuid4().hex[:8]
     fut = asyncio.get_running_loop().create_future()
     APPROVALS[aid] = {"id": aid, "tool": tool, "reason": reason, "args": args, "future": fut, "source": source, "ts": time.time(),
-                      "session": session, "run": run, "always": immer}
+                      "session": session, "gespraech": session, "run": run, "always": immer}
     ok = None
     try:
-        await emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer})
+        await emit({"type": "approval", "id": aid, "tool": tool, "reason": reason, "always": immer, "gespraech": session})
         if source != "terminal" and (source == "telegram" or settings.get("telegram.enabled")):
             nebenbei(telegram.ask_approval(aid, tool, reason, immer, source))
         ok = await asyncio.wait_for(fut, settings.get("tools.approval_timeout", 300))
@@ -839,6 +858,7 @@ async def erlaubnis(tool: str, reason: str, args: dict, emit, source: str, sessi
         return None
     finally:
         APPROVALS.pop(aid, None)
+        nebenbei(emit({"type": "approval_done", "id": aid}))
         nebenbei(_rundruf({"type": "approval_done", "id": aid}))  # auch auf den anderen Geräten verschwinden lassen
         nebenbei(channels.erledigt(aid, ok))
 
@@ -877,6 +897,18 @@ def remember_allowed(tool: str, args: dict, session: str = ""):
         if key not in al:
             settings.set("tools.always_tools", [*al, key])
     store.log(f"Immer erlaubt: {immer_schluessel(tool, args)} {str(args.get('command') or '')[:80]}")
+
+
+def inkognito_gespraech(sid: str | None = None) -> str:
+    """Ein Inkognito-Gespräch weiterführen oder ein neues beginnen. Nach zwei Stunden ohne Nachricht ist es weg."""
+    jetzt = time.time()
+    for k in [k for k, v in INKOGNITO.items() if jetzt - v["zeit"] > 7200]:
+        del INKOGNITO[k]
+    if not sid or sid not in INKOGNITO:
+        sid = "inkognito-" + uuid.uuid4().hex[:12]
+        INKOGNITO[sid] = {"zeit": jetzt, "verlauf": []}
+    INKOGNITO[sid]["zeit"] = jetzt
+    return sid
 
 
 def nachreichen(session_id: str, text: str) -> Ctx | None:

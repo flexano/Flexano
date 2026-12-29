@@ -391,6 +391,27 @@ async def plugin_run(name: str, args: dict) -> str:
 MAX_SIDE = 1600  # größer sehen Bild-Modelle nicht – mehr kostet nur Zeit und sprengt ihre Grenzen
 
 
+def vorschaubilder(images: list[dict] | None, kante: int = 320) -> list[str]:
+    """Kleine Vorschau der angehängten Bilder, damit sie im Gespräch auch später noch zu sehen sind."""
+    out = []
+    for im in (images or [])[:4]:
+        try:
+            import io
+            from PIL import Image, ImageOps
+            with Image.open(io.BytesIO(base64.b64decode(im["data"]))) as bild:
+                klein = ImageOps.exif_transpose(bild)
+                klein.thumbnail((kante, kante))
+                buf = io.BytesIO()
+                flach = Image.new("RGB", klein.size, "white")
+                klein = klein.convert("RGBA")
+                flach.paste(klein, mask=klein.getchannel("A"))
+                flach.save(buf, "JPEG", quality=74)
+            out.append("data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode())
+        except Exception:
+            swallowed()
+    return out
+
+
 def image_from_file(path: str) -> dict:
     """Bilddatei für ein Bild-Modell: richtig herum, höchstens 1600 Punkte breit, als PNG oder JPEG."""
     p = Path(path)
@@ -466,7 +487,7 @@ def usage_report(days: int = 30) -> dict:
     day_keys = [(today0 - _td(days=i)).strftime("%Y-%m-%d") for i in range(min(days, 60) - 1, -1, -1)]
     daily = {d: {"day": d, "calls": 0, "tokens": 0, "cost": 0.0, "errors": 0, "by": {}} for d in day_keys}
     models, keys = {}, {}
-    tot = {"calls": 0, "errors": 0, "limits": 0, "tin": 0, "tout": 0, "cost": 0.0, "saved": 0.0, "today_calls": 0, "today_cost": 0.0, "today_tokens": 0}
+    tot = {"calls": 0, "errors": 0, "limits": 0, "tin": 0, "tout": 0, "cost": 0.0, "saved": 0.0, "today_calls": 0, "today_cost": 0.0, "today_tokens": 0, "today_limits": 0}
     t0 = today0.timestamp()
     for r in rows:
         ref = r["model"] or "?"
@@ -497,6 +518,7 @@ def usage_report(days: int = 30) -> dict:
             m["errors"] += 1; k["errors"] += 1; tot["errors"] += 1
             if lim:
                 m["limits"] += 1; k["limits"] += 1; tot["limits"] += 1
+                tot["today_limits"] += r["ts"] >= t0
             if d:
                 d["errors"] += 1
         m["last"] = max(m["last"], r["ts"]); k["last"] = max(k["last"], r["ts"])
@@ -606,7 +628,7 @@ async def _attachment(p: Path, name: str, kind: str, say, limit: int) -> tuple[l
         return [f"[Archiv angehängt: {name} – liegt unter {p}, {len(names)} Dateien:]\n" + "\n".join(f"- {n}" for n in names[:60]) + ("\n…" if len(names) > 60 else "")], []
     # Dokumente (PDF, Word, Excel …) und alles, was Text ist
     if dokumente.kann(p):
-        await say(f"Lese „{name}“ …")
+        await say(_t("Lese „{name}“ …", name=name))
     elif b"\0" in await asyncio.to_thread(lambda: p.open("rb").read(8192)):
         return [f"[Datei angehängt: {name} – liegt unter {p}. Kein Text ({ext or 'ohne Endung'}, {p.stat().st_size} Bytes)]"], []
     try:
@@ -624,7 +646,7 @@ async def _attachment(p: Path, name: str, kind: str, say, limit: int) -> tuple[l
 
 async def _audio(p: Path, name: str, say) -> list[str]:
     from . import providers
-    await say(f"Höre mir „{name}“ an …")
+    await say(_t("Höre mir „{name}“ an …", name=name))
     try:
         text = await providers.transcribe(await asyncio.to_thread(p.read_bytes), p.name)
     except Exception as e:
@@ -641,7 +663,7 @@ async def _audio(p: Path, name: str, say) -> list[str]:
 
 
 async def _model(p: Path, name: str, say) -> tuple[list[str], list[dict]]:
-    await say(f"Schaue mir das 3D-Modell „{name}“ von allen Seiten an …")
+    await say(_t("Schaue mir das 3D-Modell „{name}“ von allen Seiten an …", name=name))
     from . import modell3d
     res = await modell3d.inspect(p)
     if not res.get("ok"):
@@ -663,7 +685,7 @@ async def _video(p: Path, name: str, say) -> tuple[list[str], list[dict]]:
     images: list[dict] = []
     if not exe:
         return notes, images
-    await say(f"Schaue mir das Video „{name}“ an …")
+    await say(_t("Schaue mir das Video „{name}“ an …", name=name))
     with tempfile.TemporaryDirectory(prefix="flexano-video-") as d:
         n = 4 if dur > 8 else 2
         for i in range(n):

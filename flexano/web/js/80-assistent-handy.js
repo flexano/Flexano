@@ -241,7 +241,7 @@ async function widgetRemove(key) {
 }
 function widgetBuild() {
   const w = $("widgetWish").value.trim(); if (!w) return $("widgetWish").focus();
-  show("chat"); $("input").value = t("Bau mir ein Widget für den Handy-Startbildschirm: {w}", { w }); $("widgetWish").value = ""; send();
+  $("widgetWish").value = ""; chatAuftrag(t("Bau mir ein Widget für den Handy-Startbildschirm: {w}", { w }));
 }
 // Aus dem Widget „Sprechen“: gleich zuhören
 if (new URLSearchParams(location.search).get("sprechen") === "1") setTimeout(() => { show("voice"); setTimeout(() => voiceTap(), 600); }, 1200);

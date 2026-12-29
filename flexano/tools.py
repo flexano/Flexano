@@ -378,7 +378,8 @@ async def t_memory(a, ctx):
     if tgt == "rules":
         from . import plan
         if ctx.stats.get("tainted") and act != "remove" and not (ctx.approve and await ctx.approve(  # Regeln gehen allem vor – eine Webseite darf keine unterschieben
-                "memory", f"Als dauerhafte Regel speichern: „{content[:600]}“\nVorher wurden fremde Inhalte gelesen ({ctx.stats['tainted']}).", a)):
+                "memory", _t("Als dauerhafte Regel speichern: „{regel}“", regel=schutz.sichtbar(content, 2000)) + "\n"
+                + _t("Vorher wurden fremde Inhalte gelesen ({quelle}). Die könnten versteckte Anweisungen enthalten – bitte prüfen.", quelle=_fremd(ctx.stats["tainted"])), a)):
             return "Der Nutzer hat diese Regel NICHT erlaubt."
         return plan.regel(act, content, old)
     if tgt not in ("memory", "user"):
@@ -858,8 +859,8 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
         taint = any(not s.startswith(own) for s in ctx.stats.get("taint_sources") or ([ctx.stats["tainted"]] if ctx.stats.get("tainted") else []))
     taint = taint and settings.get("security.taint_guard", True)
     if taint:
-        reason = (reason + "\n" if reason else "") + (f"Vorher wurden fremde Inhalte gelesen ({ctx.stats['tainted']}). "
-                                                       "Die könnten versteckte Anweisungen enthalten – bitte prüfen.")
+        reason = (reason + "\n" if reason else "") + _t("Vorher wurden fremde Inhalte gelesen ({quelle}). Die könnten versteckte Anweisungen enthalten – bitte prüfen.",
+                                                         quelle=_fremd(ctx.stats["tainted"]))
     if reason:
         lvl = settings.get("access.level") or "nachfragen"
         mode = {"voll": "auto", "klug": "smart", "nachfragen": "ask", "ohne_loeschen": "ask"}.get(lvl, settings.get("tools.approval", "ask"))
@@ -871,7 +872,7 @@ async def run_tool(name: str, args: dict, ctx: Ctx) -> tuple[str, bool]:
             return "Abgelehnt: gefährliche Aktionen sind in den Einstellungen verboten.", True
         if mode == "smart":
             verdict = await smart_check(name, reason, args)
-            await ctx.emit({"type": "status", "text": f"Kluge Prüfung: {'harmlos – mache ich' if verdict == 'APPROVE' else 'riskant – abgelehnt' if verdict == 'DENY' else 'unklar – ich frage dich'}"})
+            await ctx.emit({"type": "status", "text": _t("Kluge Prüfung: harmlos – mache ich") if verdict == "APPROVE" else _t("Kluge Prüfung: riskant – abgelehnt") if verdict == "DENY" else _t("Kluge Prüfung: unklar – ich frage dich")})
             if verdict == "DENY":
                 return "Die Sicherheitsprüfung hat das als gefährlich eingestuft und abgelehnt. Mach es anders oder frag den Nutzer.", True
             mode = "auto" if verdict == "APPROVE" else "ask"
@@ -964,6 +965,12 @@ GITHUB_WRITE = {"issue_create", "comment", "close", "reopen", "label", "review",
 TAINT_SENSITIVE = {"shell", "python", "tool_create", "extension_create", "ssh"}
 # Aktionen, die nur lesen/anschauen (auch nach fremden Inhalten unbedenklich)
 ADB_READ = {"devices", "info", "apps", "screenshot", "connect", "disconnect"}
+
+
+def _fremd(name: str) -> str:
+    """Woher die fremden Inhalte kamen, in Worten statt als Werkzeugname."""
+    return {"web_fetch": _t("Webseite"), "web_search": _t("Internetsuche"), "browser": _t("Browser"), "wikipedia": "Wikipedia", "deep_research": _t("Recherche"),
+            "http_request": _t("Internet-Anfrage"), "github": "GitHub", "assistant": _t("Persönlicher Assistent")}.get(name, name)
 
 
 def taint_sensitive(name: str, args: dict) -> bool:

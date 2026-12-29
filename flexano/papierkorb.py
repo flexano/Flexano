@@ -17,7 +17,7 @@ ORT = DATA / "papierkorb"
 INDEX = ORT / "index.json"
 TAGE = 30
 ARTEN = {"erweiterung": "Erweiterung", "skill": "Skill", "projekt": "Projekt", "modell3d": "3D-Modell", "werkzeug": "Werkzeug", "agent": "Agent",
-         "datei": "Datei", "ordner": "Ordner"}
+         "datei": "Datei", "ordner": "Ordner", "gespraech": "Gespräch"}
 
 
 def _da(p: Path) -> bool:
@@ -66,6 +66,12 @@ def zurueck(kid: str) -> Path:
     quelle = ORT / kid / Path(e["pfad"]).name if e else None
     if not quelle or not _da(quelle):
         raise Eingabefehler(_t("Das liegt nicht mehr im Papierkorb."))
+    if e["art"] == "gespraech":  # hat keinen Platz auf der Platte, sondern kommt wieder in die Datenbank
+        from . import store
+        store.gespraech_zurueck(ablage.read_json(quelle, {}))
+        _vergessen(kid)
+        shutil.rmtree(ORT / kid, ignore_errors=True)
+        return Path((e["titel"] or _t("Gespräch")).replace("/", "∕"))
     ziel, n = Path(e["pfad"]), 2
     while _da(ziel):
         ziel = Path(e["pfad"]).with_name(f"{Path(e['pfad']).stem}-{n}{Path(e['pfad']).suffix}")

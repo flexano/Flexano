@@ -1,5 +1,5 @@
 // Flexano Dashboard – Grundlagen (Sprache, Navigation, Design, Start, Übersicht). Weitere Teile: js/*.js
-let S = null, SID = null, SESSIONS = [], RUNNING = false, INCOG = false, SPEAK = false;
+let S = null, SID = null, SESSIONS = [], INCOG = false, SPEAK = false;
 let ATTACH = [];      // angehängte Bilder/Dateien im Chat
 let CHATLOG = [];     // für Export
 const $ = (id) => document.getElementById(id);
@@ -20,7 +20,7 @@ function translateStatic(root = document.body) {
     if (k && I18N[k]) n.nodeValue = raw.replace(k, I18N[k]);
   }
   root.querySelectorAll("[title],[placeholder],[aria-label],[data-tip],[data-l]").forEach((el) => {
-    if (el.closest(I18N_SKIP)) return;
+    if ((el.tagName === "TEXTAREA" ? el.parentElement : el).closest(I18N_SKIP)) return;  // beim Textfeld nur den Inhalt in Ruhe lassen
     for (const a of ["title", "placeholder", "aria-label", "data-tip", "data-l"]) { const v = el.getAttribute(a); if (v && I18N[v.trim()]) el.setAttribute(a, I18N[v.trim()]); }
   });
 }
@@ -34,12 +34,15 @@ async function api(method, path, body, raw = false) {
   const opt = { method, headers: { "X-Flexano-Lang": LANG } };
   if (body instanceof FormData) opt.body = body;
   else if (body) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
-  const r = await fetch(path, opt);
+  let r; try { r = await fetch(path, opt); }
+  catch (e) { if (method !== "GET" && path !== "/api/presence") keineVerbindung(); throw new Error(t("Flexano ist gerade nicht erreichbar.")); }
   if (r.status === 401) { $("login").style.display = "grid"; throw new Error("login"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { toast("⚠️ " + (data.detail || data.error || r.status)); throw new Error(data.detail || r.status); }
   return data;
 }
+let WEG_SEIT = 0;  // ein Klick ohne Verbindung soll nicht einfach nichts tun – aber auch nicht zehnmal dasselbe melden
+function keineVerbindung() { if (Date.now() - WEG_SEIT > 6000) { WEG_SEIT = Date.now(); toast("⚠️ " + t("Flexano ist gerade nicht erreichbar. Läuft es noch, und bist du im richtigen Netz?"), 7000); } }
 async function doLogin() { try { await api("POST", "/api/login", { password: $("pw").value }); $("login").style.display = "none"; boot(); } catch (e) {} }
 function toast(text, ms = 4500, tap = null, knopf = "") {
   const box = $("toast"), d = document.createElement("div");
@@ -75,31 +78,7 @@ async function setSetting(path, value) {
 }
 async function setSecret(name, value) { await api("POST", "/api/secret", { name, value }); toast(value ? t("Gespeichert") : t("Gelöscht")); }
 
-// ---------------------------------------------------------------- Markdown
-function md(src) {
-  const blocks = [];
-  let s = String(src || "").replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => { blocks.push(`<pre><code>${esc(c)}</code></pre>`); return `\u0000${blocks.length - 1}\u0000`; });
-  s = esc(s);
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, a, u) => `<img src="${u.startsWith("/") && !u.startsWith("/api/") ? "/api/file?path=" + encodeURIComponent(u) : u}" alt="${a}">`)
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
-    .replace(/(^|\W)\*([^*\n]+)\*(?=\W|$)/g, "$1<i>$2</i>")
-    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
-  const lines = s.split("\n"); let out = ""; let list = null;
-  const close = () => { if (list) { out += `</${list}>`; list = null; } };
-  for (const ln of lines) {
-    let m;
-    if ((m = ln.match(/^(#{1,4})\s+(.*)/))) { close(); out += `<h3>${m[2]}</h3>`; }
-    else if ((m = ln.match(/^\s*[-*•]\s+(.*)/))) { if (list !== "ul") { close(); out += "<ul>"; list = "ul"; } out += `<li>${m[1]}</li>`; }
-    else if ((m = ln.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== "ol") { close(); out += "<ol>"; list = "ol"; } out += `<li>${m[1]}</li>`; }
-    else if (/^\|.*\|$/.test(ln.trim())) { close(); if (/^\|[\s:|-]+\|$/.test(ln.trim())) continue; out += "<table><tr>" + ln.trim().slice(1, -1).split("|").map((c) => `<td>${c.trim()}</td>`).join("") + "</tr></table>"; }
-    else if (!ln.trim()) close();
-    else { close(); out += `<p>${ln}</p>`; }
-  }
-  close();
-  return out.replace(/<\/table><table>/g, "").replace(/\u0000(\d+)\u0000/g, (_, i) => blocks[+i]);
-}
+// ---------------------------------------------------------------- Text zum Vorlesen und für Vorschauen (mit Formatierung: js/05-text.js)
 const plain = (t) => String(t || "").replace(/```[\s\S]*?```/g, " Code. ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "Link")
   .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{FE0F}\u{200D}]/gu, "").replace(/[*#`>|_\[\]()]/g, " ").replace(/\s+/g, " ").trim();
 
@@ -216,7 +195,7 @@ function applyLook(l) {
 }
 applyLook();
 function toggleGrp(el) {
-  el.classList.toggle("closed");
+  el.classList.toggle("closed"); el.setAttribute("aria-expanded", String(!el.classList.contains("closed")));
   try { const c = JSON.parse(localStorage.getItem("flexano-grp") || "{}"); c[el.dataset.g] = el.classList.contains("closed"); localStorage.setItem("flexano-grp", JSON.stringify(c)); } catch (e) {}
 }
 function setCompact(on) {
@@ -253,7 +232,7 @@ function toggleSessions(force) {
 }
 try { if (localStorage.getItem("flexano-nosess") === "1") toggleSessions(true); } catch (e) {}
 (function initNav() {
-  try { const c = JSON.parse(localStorage.getItem("flexano-grp") || "{}"); document.querySelectorAll("nav .grp").forEach((g) => g.classList.toggle("closed", !!c[g.dataset.g])); } catch (e) {}
+  try { const c = JSON.parse(localStorage.getItem("flexano-grp") || "{}"); document.querySelectorAll("nav .grp").forEach((g) => { g.classList.toggle("closed", !!c[g.dataset.g]); g.setAttribute("aria-expanded", String(!c[g.dataset.g])); }); } catch (e) {}
   autoSidebar((location.hash || "#home").slice(1));
 })();
 function decorateHeaders() {
@@ -281,15 +260,15 @@ function show(p) {
   if (p !== "chat") chatMicOff(true);  // woanders sieht man nicht, dass das Chat-Mikrofon zuhört
   if (extraLocked(p)) { EXWANT = p; if ($("exSearch")) $("exSearch").value = ""; p = "extras"; }  // ausgeschaltet → dort hin, wo man es einschaltet
   if (HUB_PAGES.has(p)) { try { const c = JSON.parse(localStorage.getItem("flexano-use") || "{}"); c[p] = (c[p] || 0) + 1; localStorage.setItem("flexano-use", JSON.stringify(c)); } catch (e) {} }
-  document.querySelectorAll("nav button[data-p]").forEach((b) => b.classList.toggle("on", b.dataset.p === p || (b.dataset.p === "hub" && HUB_PAGES.has(p))));
+  document.querySelectorAll("nav button[data-p]").forEach((b) => { const an = b.dataset.p === p || (b.dataset.p === "hub" && HUB_PAGES.has(p)); b.classList.toggle("on", an); b.toggleAttribute("aria-current", an); });
   document.querySelectorAll(".page").forEach((x) => x.classList.toggle("on", x.id === "p-" + p));
   history.replaceState(null, "", "#" + p);
   autoSidebar(p);
   toggleNav(false); $("p-chat")?.classList.remove("showsess");
   if ($("mbarTitle")) $("mbarTitle").textContent = p === "home" ? (get("general.name") || "Flexano") : PAGES[p][1];
-  document.querySelectorAll("#mtabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === p));
+  document.querySelectorAll("#mtabs button").forEach((b) => { b.classList.toggle("on", b.dataset.t === p); b.toggleAttribute("aria-current", b.dataset.t === p); });
   document.body.className = document.body.className.replace(/\bpg-\S+/g, "").trim() + " pg-" + p;
-  document.querySelector("main").scrollTop = 0;
+  document.querySelector("main").scrollTop = 0; fragenZeigen();
   Promise.resolve(PAGES[p][2]()).catch((e) => console.error(e));
 }
 window.addEventListener("hashchange", () => { const p = currentPage(); if (!$("p-" + p)?.classList.contains("on")) show(p); });
@@ -334,7 +313,7 @@ async function boot() {
   document.querySelectorAll(".deliverSel").forEach((s) => (s.innerHTML = DELIVER.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")));
   try { SPEAK = localStorage.getItem("flexano-speak") === "1"; } catch (e) {}
   $("speakBtn").classList.toggle("on", SPEAK);
-  await loadProjects(); await loadSessions(); renderEmpty(); updateNav(); listenEvents(); buildExtNav(); nachholen();
+  await loadProjects(); await loadSessions(); renderEmpty(); updateNav(); listenEvents(); buildExtNav(); nachholen().then(chatWieder);
   try { if (localStorage.getItem("flexano-wake") === "1") { $("wakeOn").checked = true; wakeToggle(true); } } catch (e) {}
   show(location.hash.slice(1) || "home");
   setInterval(updateNav, 30000);
@@ -421,10 +400,9 @@ function listenEvents() {
     if (ev.type === "update") toast("⬆️ " + t("Flexano {neu} ist da (du hast {alt}) – Einstellungen → Updates", { neu: ev.latest, alt: ev.current }), 12000);
     if (ev.type === "capabilities") { if (ev.fixed?.length) toast("✅ " + t("Selbst eingerichtet:") + " " + ev.fixed.join(" · "), 9000); if (ev.new?.length) toast("ℹ️ " + t("Fähigkeiten-Check: {liste} – ansehen unter Einstellungen → Fähigkeiten-Check", { liste: ev.new.join(", ") }), 9000); loadCapsHome(); }
     if (ev.type === "learned") toast("🧠 " + t("Gelernt ({was}): {text}", { was: { skill: t("Skill"), user: t("über dich"), memory: t("Notiz"), lesson: t("Lektion"), agent: t("Agent"), werkzeug: t("Werkzeug") }[ev.what] || ev.what, text: ev.text }), 7000);
-    if (ev.type === "approval") setTimeout(() => {
-      if (!DONE_AP.has(ev.id) && !document.getElementById("ap-" + ev.id) && !document.getElementById("vap-" + ev.id)) $("qDock").insertAdjacentHTML("beforeend", approvalHtml(ev));
-    }, 500);
-    if (ev.type === "approval_done") { DONE_AP.add(ev.id); approvalDone(ev.id); }
+    if (ev.type === "approval") frageOffen("ap-" + ev.id, ev);
+    if (ev.type === "approval_done") approvalDone(ev.id);
+    if (ev.type === "arbeitet") arbeitetEv(ev);
     if (ev.type === "final" && ev.source && ev.source !== "dashboard") loadSessions();
     if (ev.type === "team_live") teamLive(ev);
     if (ev.type === "browser_frame") {
@@ -432,7 +410,7 @@ function listenEvents() {
       if ($("p-browser").classList.contains("on")) { bwState({ running: !!ev.img, tabs: ev.tabs }); if (ev.img) { $("bwImg").src = "data:image/jpeg;base64," + ev.img; $("bwImg").style.display = ""; $("bwEmpty").style.display = "none"; } }
       $("cntBrowser").classList.toggle("hide", !ev.img);
     }
-    if (ev.type === "question") setTimeout(() => { if (!document.getElementById("q-" + ev.id)) { $("qDock").insertAdjacentHTML("beforeend", questionDock(ev)); toast("❓ " + t("Flexano hat eine Frage an dich")); } }, 400);
+    if (ev.type === "question") frageOffen("q-" + ev.id, ev, "❓ " + t("Flexano hat eine Frage an dich"));
     if (ev.type === "calendar_changed" && $("p-calendar").classList.contains("on")) loadCalendar();
     if (ev.type === "assistent_changed" && $("p-assistent").classList.contains("on")) loadAssistent();
     if (ev.type === "widgets_changed" && $("p-handy").classList.contains("on")) handyWidgets();
@@ -440,10 +418,10 @@ function listenEvents() {
     if (ev.type === "media_done" && $("p-gallery").classList.contains("on")) loadMediaGallery();
     if (ev.type === "media_status" && $("mkBtn").disabled) mediaStatus(ev.text);
     if (ev.type === "local_pull" && $("p-local").classList.contains("on")) { clearTimeout(window.__lp); window.__lp = setTimeout(loadLocal, 700); }
-    if (ev.type === "question_done") document.querySelectorAll("#q-" + ev.id).forEach((e) => e.remove());
+    if (ev.type === "question_done") frageWeg("q-" + ev.id);
     if (ev.type === "show") {
       if ($("p-show").classList.contains("on")) { if (!ev.quiet) SHSEL = ev.item.id; loadShow(); }
-      else if (!ev.quiet) { $("cntShow").textContent = t("neu"); $("cntShow").classList.remove("hide"); if (!RUNNING) toast("🖼️ " + t("Flexano zeigt dir: {titel} – siehe „Anzeige“", { titel: ev.item.title }), 8000); }
+      else if (!ev.quiet) { $("cntShow").textContent = t("neu"); $("cntShow").classList.remove("hide"); if (!LAUF) toast("🖼️ " + t("Flexano zeigt dir: {titel} – siehe „Anzeige“", { titel: ev.item.title }), 8000); }
     }
     if (ev.type === "ext_reloaded") { toast(ev.error ? "🧩 " + t("{name}: Fehler – {fehler}", { name: ev.name, fehler: ev.error }) : "🧩 " + t("{name} neu geladen", { name: ev.name }), ev.error ? 9000 : 3000); if ($("p-plugins").classList.contains("on")) loadExtList(); buildExtNav(); }
     if (ev.type === "job_done") jobDone(ev);
@@ -454,10 +432,10 @@ function listenEvents() {
 async function nachholen() {
   try {
     const [ap, qu] = await Promise.all([api("GET", "/api/approvals"), api("GET", "/api/questions")]), da = new Set([...ap.map((x) => "ap-" + x.id), ...qu.map((x) => "q-" + x.id)]);
-    document.querySelectorAll(".question[id]").forEach((e) => { if (!da.has(e.id)) e.remove(); });
-    ap.forEach((x) => { if (!DONE_AP.has(x.id) && !document.getElementById("ap-" + x.id)) $("qDock").insertAdjacentHTML("beforeend", approvalHtml(x)); });
-    qu.forEach((x) => { if (!document.getElementById("q-" + x.id)) $("qDock").insertAdjacentHTML("beforeend", questionDock(x)); });
-    loadSessions();
+    for (const e of document.querySelectorAll('.question[id^="ap-"], .question[id^="q-"]')) if (!da.has(e.id)) frageWeg(e.id);
+    ap.forEach((x) => frageOffen("ap-" + x.id, x)); qu.forEach((x) => frageOffen("q-" + x.id, x));
+    await laufendeHolen(); await loadSessions();
+    if (SID && !LAUF && ARBEITET.has(SID)) openSession(SID, true);  // währenddessen ging es hier weiter
   } catch (e) {}
 }
 
@@ -475,7 +453,7 @@ async function runHealth(btn) {
   toast(bad ? "⚠️ " + t("{n} Modell(e) gestört", { n: bad }) : "✓ " + t("Alle Modelle antworten"));
   if ($("p-home").classList.contains("on")) loadHome(); if ($("p-scout").classList.contains("on")) loadScout();
 }
-function homeAsk() { const t = $("homeAsk").value.trim(); if (!t) return; $("homeAsk").value = ""; show("chat"); newChat(); $("input").value = t; send(); }
+function homeAsk() { const t = $("homeAsk").value.trim(); if (!t) return; $("homeAsk").value = ""; show("chat"); newChat(); send(t); }
 async function runNight() {
   try { await api("POST", "/api/nightshift"); toast("🌙 " + t("Flexano schläft jetzt – Bericht kommt gleich")); }
   catch (e) { toast("🌙 " + t("Flexano schläft gerade schon.")); }
@@ -539,18 +517,11 @@ async function loadHome() {
     (o.runs.length ? `<br><b>${t("Arbeitet gerade:")}</b> ${esc(o.runs[0].task.slice(0, 70))} – <span class="muted">${esc(o.runs[0].activity || "")}</span>` : "");
   $("heroChips").innerHTML = [t("Was steht heute an?"), t("Fass meine offenen Aufgaben zusammen"), t("Wie wird das Wetter morgen?"), t("Trag mir einen Termin ein …")]
     .map((c) => `<span class="chip" onclick="$('homeAsk').value=this.textContent;homeAsk()">${esc(c)}</span>`).join("");
-  let u = null;
-  const b = o.budget, tt = u?.totals || {};
-  $("homeStats").innerHTML = kpi("activity", t("KI-Aufrufe heute"), num(o.calls_today), tt.limits ? t("{n}× Limit · Ersatz sprang ein", { n: tt.limits }) : t("alles flüssig"))
-    + kpi("wallet", t("Kosten heute"), b.today > 0 ? money(b.today) : "0 €", b.daily_limit ? t("Limit {n} $", { n: b.daily_limit }) : t("heute"), b.over ? "warn" : "", b.daily_limit ? (b.today / b.daily_limit) * 100 : undefined)
-    + kpi("book-open", t("Skills · Werkzeuge"), `${o.counts.skills} · ${o.counts.plugins}`, t("{n} Dinge gemerkt", { n: o.counts.memory }), "pink");
-  $("homeUsage").innerHTML = u ? barChart(u.daily.slice(-7), 120, true) : `<p class="muted small">${t("Noch keine Daten.")}</p>`;
   const pend = [];
   o.pending_plugins.forEach((p) => pend.push(`🧩 ${t("Neues Werkzeug „{name}“ wartet auf Freigabe", { name: esc(p) })} <button class="btn sm" onclick="show('plugins')">${t("Ansehen")}</button>`));
   o.pending_users.forEach((p) => pend.push(`📡 ${t("{name} möchte über {kanal} schreiben", { name: esc(p.name || p.id), kanal: esc(p.channel) })} <button class="btn sm" onclick="show('channels')">${t("Freigeben")}</button>`));
   $("homePending").innerHTML = `<div class="panelhead"><b><span class="hic">${ic("bell")}</span>${t("Wartet auf dich")}</b></div>` + pend.map((x) => `<div class="row" style="margin-top:8px">${x}</div>`).join("");
   $("homePending").classList.toggle("hide", !pend.length);
-  $("homeChannels").innerHTML = Object.entries(o.channels).map(([k, c]) => `<span class="badge ${c.running ? "ok" : ""}"><span class="dot ${c.running ? "ok" : c.error ? "bad" : ""}"></span> ${CH_DEF[k]?.label || k}</span>`).join(" ");
   try {
     const d = await api("GET", "/api/doctor"); const f = d.findings || [];
     const bad = f.filter((x) => x.status === "fail"), warn = f.filter((x) => x.status === "warn" && !x.fixed);
@@ -562,11 +533,25 @@ async function loadHome() {
       [...bad, ...warn].slice(0, 4).map((x) => `<div class="small" style="color:${x.status === "fail" ? "var(--bad)" : "var(--warn)"}">• ${esc(x.name)}: ${esc(x.detail.slice(0, 90))}</div>`).join("") +
       (keys.length ? `<div class="small muted" style="margin-top:4px">${t("{ok}/{alle} Anbieter erreichbar", { ok: keys.filter((k) => k.status === "ok").length, alle: keys.length })}</div>` : "");
   } catch (e) { renderHealth(o.health, $("homeHealth"), true); }
+  homeZahlen(o);
   let cal = null; try { const n = Date.now() / 1000; cal = await api("GET", `/api/calendar?start=${n - 3600}&end=${n + 7 * 86400}`); } catch (e) {}
   const nexts = [...(cal?.events || []).map((e) => ({ ...e, ev: true })), ...o.jobs.map((j) => ({ title: j.name, start: j.next_run, kind: "automatik" }))].filter((x) => x.start).sort((a, b) => a.start - b.start).slice(0, 6);
   $("homeJobs").innerHTML = nexts.map((x) => `<div class="row between small" style="padding:5px 0;border-bottom:1px solid var(--line)"><span class="row" style="gap:8px"><span class="dot" style="background:${CAL_COL[x.kind] || "var(--accent)"}"></span>${esc(x.title)}</span><span class="muted">${fmtTime(x.start)}</span></div>`).join("") || `<p class="muted small">${t("Nichts geplant.")}</p>`;
   $("homeTodos").innerHTML = o.todos.map((td) => `<div class="row small" style="padding:4px 0"><input type="checkbox" onchange="todoStatus(${td.id},'erledigt').then(loadHome)"> ${esc(td.text)} ${td.due ? `<span class="muted">· ${esc(td.due)}</span>` : ""}</div>`).join("") || `<p class="muted small">${t("Alles erledigt")} 🎉</p>`;
   $("homeRecent").innerHTML = o.recent.map((s) => `<div class="row between small" style="padding:5px 0;cursor:pointer;border-bottom:1px solid var(--line)" onclick="show('chat');openSession('${s.id}')"><span>${esc(s.title)}</span><span class="muted">${ago(s.updated)}</span></div>`).join("") || `<p class="muted small">${t("Noch keine.")}</p>`;
+}
+
+/** Zahlen, Zustand und Kanäle: nur, wenn sie auch zu sehen sind („Alles anzeigen“ oder „Mehr anzeigen“). */
+async function homeZahlen(o) {
+  if (!$("homeMehr").offsetParent) return;
+  o = o || await updateNav(); if (!o) return;
+  $("homeChannels").innerHTML = Object.entries(o.channels).map(([k, c]) => `<span class="badge ${c.running ? "ok" : ""}"><span class="dot ${c.running ? "ok" : c.error ? "bad" : ""}"></span> ${CH_DEF[k]?.label || k}</span>`).join(" ");
+  const u = await api("GET", "/api/usage?days=7").catch(() => null);
+  const b = o.budget, limits = u?.totals.today_limits || 0;
+  $("homeStats").innerHTML = kpi("activity", t("KI-Aufrufe heute"), num(o.calls_today), limits ? t("{n}× Limit · Ersatz sprang ein", { n: limits }) : t("alles flüssig"))
+    + kpi("wallet", t("Kosten heute"), b.today > 0 ? money(b.today) : "0 $", b.daily_limit ? t("Limit {n} $", { n: b.daily_limit }) : t("heute"), b.over ? "warn" : "", b.daily_limit ? (b.today / b.daily_limit) * 100 : undefined)
+    + kpi("book-open", t("Skills · Werkzeuge"), `${o.counts.skills} · ${o.counts.plugins}`, t("{n} Dinge gemerkt", { n: o.counts.memory }), "pink");
+  $("homeUsage").innerHTML = u && (u.totals.calls || u.totals.errors) ? barChart(u.daily.slice(-7), 120, true) : `<p class="muted small">${t("Noch keine Daten.")}</p>`;
 }
 
 // ================================================================ NUTZUNG & KOSTEN
@@ -628,8 +613,13 @@ function drawStrength() {
     `<div class="opt ${+n === +get("regler.level") ? "on" : ""}" onclick="setLevel(${n});closePops()">${ic(["leaf", "shield-check", "crown", "gem"][n])}<div><b>${n} · ${lt}</b><small>${d}</small></div></div>`).join("");
   if ($("reglerPill")) { const n = +get("regler.level"); $("reglerPill").innerHTML = `${ic(["leaf", "shield-check", "crown", "gem"][n])} ${LEVEL_INFO[n][1]}`; }
 }
-function togglePop(id, ev) { ev?.stopPropagation(); const p = $(id), open = !p.classList.contains("open"); closePops(); if (open) { drawStrength(); p.classList.add("open"); } }
-function closePops() { document.querySelectorAll(".pop.open").forEach((p) => p.classList.remove("open")); }
+function togglePop(id, ev) { ev?.stopPropagation(); const p = $(id), open = !p.classList.contains("open"); closePops(); if (open) { drawStrength(); p.classList.add("open"); (p.querySelector(".opt.on") || p.querySelector(".opt"))?.focus({ preventScroll: true }); } }
+function closePops() { document.querySelectorAll(".pop.open").forEach((p) => { const drin = p.contains(document.activeElement); p.classList.remove("open"); if (drin) p.parentElement.querySelector("button")?.focus({ preventScroll: true }); }); }
+document.addEventListener("keydown", (e) => {  // Auswahl-Fenster ohne Maus: Pfeile wandern, Esc schließt
+  const p = document.querySelector(".pop.open"), n = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!p || (e.key !== "Escape" && !n)) return;
+  e.preventDefault(); if (!n) return closePops();
+  const k = [...p.querySelectorAll(".opt")].filter((x) => x.offsetParent); k[(k.indexOf(document.activeElement) + n + k.length) % k.length]?.focus();
+});
 document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) closePops(); });
 
 // ================================================================ AUSSEHEN
@@ -676,7 +666,7 @@ async function loadVault() {
     <span class="row" style="gap:10px;flex-wrap:nowrap;min-width:0"><span class="kic" style="width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--acc-soft);color:var(--accent);flex-shrink:0">${ic((VKIND[x.kind] || VKIND.sonstiges)[1])}</span>
       <span style="min-width:0"><b>${esc(x.name)}</b><div class="small muted">${esc((VKIND[x.kind] || [x.kind])[0])} · ${x.used ? t("{n}× benutzt, zuletzt {wann}", { n: x.used, wann: ago(x.last_used) }) : t("noch nie benutzt")}${x.note ? " · " + esc(x.note) : ""} · ${(x.domains || []).length ? "🔒 " + t("nur für {d}", { d: esc(x.domains.join(", ")) }) : t("überall (mit Nachfrage)")}</div>
       <code class="small" style="cursor:pointer" title="${t("Kopieren")}" onclick="copyText(this.textContent,${js(t("Platzhalter kopiert"))})">{{tresor:${esc(x.name)}}}</code></span></span>
-    <span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="vaultReplace(${js(x.name)},'${x.kind}')">${t("Ersetzen")}</button><button class="btn sm bad" onclick="vaultDel('${x.id}',${js(x.name)})">${ic("trash-2", "ic sm")}</button></span></div>`).join("")
+    <span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="vaultReplace(${js(x.name)},'${x.kind}')">${t("Ersetzen")}</button><button class="btn sm bad" title="${t("Löschen")}" onclick="vaultDel('${x.id}',${js(x.name)})">${ic("trash-2", "ic sm")}</button></span></div>`).join("")
     || `<p class="muted small">${t("Noch leer. Leg links etwas ab – oder Flexano fragt dich im Chat danach, wenn es etwas braucht.")}</p>`;
 }
 async function vaultSave() {
@@ -706,22 +696,45 @@ async function loadCalendar() {
   $("calTitle").textContent = CAL_V === "list" ? t("Die nächsten 60 Tage") : CAL_V === "week" ? t("Woche ab {datum}", { datum: s.toLocaleDateString(LOC, { day: "numeric", month: "long" }) }) : CAL_D.toLocaleDateString(LOC, { month: "long", year: "numeric" });
   const all = [...CAL_DATA.events, ...CAL_DATA.jobs].sort((a, b) => a.start - b.start);
   const dayKey = (t) => new Date(t * 1000).toDateString();
-  const evHtml = (x, short) => `<div class="cev" style="--c:${CAL_COL[x.kind] || "var(--accent)"}" onclick="event.stopPropagation();${x.job ? "show('auto')" : `calEdit('${x.id}')`}" title="${esc(x.title)}">${x.all_day ? "" : `<span class="t">${new Date(x.start * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })}</span>`}${x.kind === "automatik" ? ic("zap", "ic sm") : ""}${esc(x.title)}${short ? "" : x.pause_auto ? " · " + t("Automatik pausiert") : ""}</div>`;
+  const evHtml = CAL_EV = (x, short) => `<div class="cev" style="--c:${CAL_COL[x.kind] || "var(--accent)"}" onclick="event.stopPropagation();${x.job ? "show('auto')" : `calEdit('${x.id}')`}" title="${esc((x.all_day ? "" : calZeit(x) + " · ") + x.title)}">${x.all_day ? "" : `<span class="t">${calZeit(x)}</span>`}${x.kind === "automatik" && !short ? ic("zap", "ic sm") : ""}<span class="ct">${esc(x.title)}</span>${short ? "" : x.pause_auto ? " · " + t("Automatik pausiert") : ""}</div>`;
   if (CAL_V === "list") {
     const days = {}; all.forEach((x) => (days[dayKey(x.start)] = days[dayKey(x.start)] || []).push(x));
     $("calGrid").innerHTML = Object.entries(days).map(([d, xs]) => `<div class="clday"><b>${new Date(d).toLocaleDateString(LOC, { weekday: "long", day: "numeric", month: "long" })}</b>${xs.map((x) => evHtml(x)).join("")}</div>`).join("") || `<p class="muted">${t("Nichts geplant.")}</p>`;
   } else {
+    CAL_TAGE = {};
     const cells = [], n = CAL_V === "week" ? 7 : 42, today = new Date().toDateString();
     for (let i = 0; i < n; i++) {
       const d = new Date(s); d.setDate(s.getDate() + i);
-      const xs = all.filter((x) => x.start * 1000 < d.getTime() + 864e5 && (x.end || x.start) * 1000 >= d.getTime() && (x.all_day || dayKey(x.start) === d.toDateString()));
-      const out = CAL_V === "month" && d.getMonth() !== CAL_D.getMonth();
-      cells.push(`<div class="cday ${out ? "out" : ""} ${d.toDateString() === today ? "today" : ""}" onclick="calEdit(null,'${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}')">
-        <div class="dn">${d.getDate()}${CAL_V === "week" ? " · " + d.toLocaleDateString(LOC, { weekday: "short" }) : ""}</div>${xs.slice(0, CAL_V === "week" ? 12 : 4).map((x) => evHtml(x, true)).join("")}${xs.length > 4 && CAL_V === "month" ? `<div class="small muted">${t("+{n} mehr", { n: xs.length - 4 })}</div>` : ""}</div>`);
+      const morgen = new Date(d); morgen.setDate(d.getDate() + 1);  // nicht +24 Stunden: Tage mit Zeitumstellung sind kürzer oder länger
+      const xs = all.filter((x) => x.start * 1000 < morgen.getTime() && (x.end || x.start) * 1000 >= d.getTime() && (x.all_day || dayKey(x.start) === d.toDateString()));
+      const out = CAL_V === "month" && d.getMonth() !== CAL_D.getMonth(), tag = fxIso(d), monat = CAL_V === "month";
+      CAL_TAGE[tag] = xs;
+      // Im Monat zählen zuerst die eigenen Termine; was Flexano automatisch macht, steht bei Platzmangel in einer Zeile
+      const eigene = xs.filter((x) => !x.job), jobs = xs.filter((x) => x.job), eng = monat && xs.length > 4;
+      const zeigen = !monat ? xs.slice(0, 12) : eng ? eigene.slice(0, jobs.length ? 3 : 4) : [...eigene, ...jobs];
+      const rest = eigene.length - zeigen.length;
+      cells.push(`<div class="cday ${out ? "out" : ""} ${d.toDateString() === today ? "today" : ""}" onclick="calKlick('${tag}')">
+        <button type="button" class="dn kern" aria-label="${esc(calKlein() && monat ? t("{tag}: {n} Einträge", { tag: calTagName(d), n: xs.length }) : t("Neuer Eintrag am {tag}", { tag: calTagName(d) }))}">${d.getDate()}${CAL_V === "week" ? " · " + d.toLocaleDateString(LOC, { weekday: "short" }) : ""}</button>
+        <div class="cpunkte" aria-hidden="true">${[...new Set(xs.map((x) => CAL_COL[x.kind] || "var(--accent)"))].slice(0, 5).map((c) => `<i style="background:${c}"></i>`).join("")}</div>
+        <div class="ceintr">${zeigen.map((x) => evHtml(x, true)).join("")}${eng && rest > 0 ? calMehr(tag, t("+{n} mehr", { n: rest })) : ""}${eng && jobs.length ? calMehr(tag, `⚡ ${jobs.length}×`, t("{n}× Automatik", { n: jobs.length })) : ""}${!monat && xs.length > 12 ? calMehr(tag, t("+{n} mehr", { n: xs.length - 12 })) : ""}</div></div>`);
     }
     $("calGrid").innerHTML = `<div class="cgrid ${CAL_V}">${[1, 2, 3, 4, 5, 6, 7].map((d) => new Date(2024, 0, d).toLocaleDateString(LOC, { weekday: "short" })).map((w) => `<div class="wd">${w}</div>`).join("")}${cells.join("")}</div>`;
   }
-  if (!CAL_SEL) calSide();
+  if (CAL_SEL?.tag && CAL_TAGE[CAL_SEL.tag]) calTag(CAL_SEL.tag); else if (!CAL_SEL || CAL_SEL.tag) { CAL_SEL = null; calSide(); }
+}
+let CAL_TAGE = {}, CAL_EV = null;
+const calZeit = (x) => new Date(x.start * 1000).toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" });
+const calTagName = (d) => d.toLocaleDateString(LOC, { weekday: "long", day: "numeric", month: "long" });
+const calKlein = () => innerWidth <= 700;
+const calMehr = (tag, text, tip = "") => `<button type="button" class="cmehr"${tip ? ` title="${esc(tip)}"` : ""} onclick="event.stopPropagation();calTag('${tag}')">${esc(text)}</button>`;
+/** Tag angetippt: Am Handy passt im Monat kein Text in die Felder – dort erst zeigen, was an dem Tag ist. */
+function calKlick(tag) { if (calKlein() && CAL_V === "month") { calTag(tag); $("calSide").scrollIntoView({ block: "nearest", behavior: "smooth" }); } else calEdit(null, tag); }
+/** Alles an einem Tag, neben (am Handy unter) dem Kalender. */
+function calTag(tag) {
+  CAL_SEL = { tag };
+  $("calSide").innerHTML = `<div class="panelhead"><b><span class="hic">${ic("calendar")}</span>${esc(calTagName(new Date(tag + "T12:00")))}</b><button class="btn sm ghost" title="${t("Schließen")}" onclick="CAL_SEL=null;calSide()">${ic("x", "ic sm")}</button></div>
+    <div class="clday" style="border:0;padding-top:0">${(CAL_TAGE[tag] || []).map((x) => CAL_EV(x)).join("") || `<p class="small muted">${t("Nichts geplant.")}</p>`}</div>
+    <button class="btn pri" onclick="calEdit(null,'${tag}')">${ic("plus", "ic sm")} ${t("Eintrag")}</button>`;
 }
 function calSide() {
   const now = Date.now() / 1000, up = [...CAL_DATA.events, ...CAL_DATA.jobs].filter((x) => x.end >= now).sort((a, b) => a.start - b.start).slice(0, 8);
@@ -735,7 +748,7 @@ function calEdit(id, day) {
   const dt = (t) => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
   const st = e ? dt(e.start) : `${day || fxIso(new Date())}T${String(Math.min(20, new Date().getHours() + 1)).padStart(2, "0")}:00`;
   const en = e ? dt(e.end) : st.slice(0, 11) + String(Math.min(23, +st.slice(11, 13) + 1)).padStart(2, "0") + ":00";
-  $("calSide").innerHTML = `<div class="panelhead"><b><span class="hic">${ic(e ? "pencil" : "plus")}</span>${e ? t("Eintrag bearbeiten") : t("Neuer Eintrag")}</b><button class="btn sm ghost" onclick="CAL_SEL=null;calSide()">${ic("x", "ic sm")}</button></div>
+  $("calSide").innerHTML = `<div class="panelhead"><b><span class="hic">${ic(e ? "pencil" : "plus")}</span>${e ? t("Eintrag bearbeiten") : t("Neuer Eintrag")}</b><button class="btn sm ghost" title="${t("Schließen")}" onclick="CAL_SEL=null;calSide()">${ic("x", "ic sm")}</button></div>
     <label class="f"><span>${t("Titel")}</span><input type="text" id="ceT" value="${esc(e?.title || "")}" placeholder="${t("z. B. Zahnarzt")}"></label>
     <label class="f"><span>${t("Art")}</span><select id="ceK">${Object.entries(CAL_DATA.kinds || {}).map(([k, l]) => `<option value="${k}" ${k === (e?.kind || "termin") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
     <label class="row small" style="margin:6px 0 10px"><span class="switch"><input type="checkbox" id="ceA" ${e?.all_day ? "checked" : ""}><i></i></span> ${t("ganztägig")}</label>

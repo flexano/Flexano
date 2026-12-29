@@ -94,7 +94,7 @@ function callBox(html) {
 async function ringCall(ev) {
   CALLID = ev.id;
   callBox(`<div class="callcard"><img src="/icon.svg" class="callav ring" alt=""><div class="small muted">${t("Eingehender Anruf")}</div><h2>${t("Flexano ruft an")}</h2>
-    <p class="callwhy">${esc(ev.reason || "")}</p><div class="callbtns"><button class="callbtn no" onclick="declineCall()">${ic("x")}</button><button class="callbtn yes" onclick="acceptCall()">${ic("audio-lines")}</button></div>
+    <p class="callwhy">${esc(ev.reason || "")}</p><div class="callbtns"><button class="callbtn no" title="${t("Ablehnen")}" onclick="declineCall()">${ic("x")}</button><button class="callbtn yes" title="${t("Annehmen")}" onclick="acceptCall()">${ic("audio-lines")}</button></div>
     <div class="small muted">${t("Ablehnen")} · ${t("Annehmen")}</div></div>`);
   ringTone(true);
   if (document.hidden && canNotify() && Notification.permission === "granted") { try { const n = new Notification("📞 " + t("Flexano ruft an"), { body: ev.reason || "", icon: "/web/brand/flexano-192.png", requireInteraction: true }); n.onclick = () => { window.focus(); n.close(); }; } catch (e) {} }
@@ -137,7 +137,7 @@ async function callNow() { CALLID = ""; await acceptCall(true); }
   history.replaceState(null, "", "/#voice");
   setTimeout(async () => { try { const i = await api("GET", "/api/call/" + cid); CALLID = cid;
     callBox(`<div class="callcard"><img src="/icon.svg" class="callav ring" alt=""><h2>${i.incoming ? t("Anruf mit Flexano") : t("Flexano ruft an")}</h2><p class="callwhy">${esc(i.incoming ? t("Tipp auf Annehmen und leg los.") : i.reason || "")}</p>
-      <div class="callbtns"><button class="callbtn no" onclick="declineCall()">${ic("x")}</button><button class="callbtn yes" onclick="acceptCall()">${ic("audio-lines")}</button></div><div class="small muted">${t("Ablehnen")} · ${t("Annehmen")}</div></div>`);
+      <div class="callbtns"><button class="callbtn no" title="${t("Ablehnen")}" onclick="declineCall()">${ic("x")}</button><button class="callbtn yes" title="${t("Annehmen")}" onclick="acceptCall()">${ic("audio-lines")}</button></div><div class="small muted">${t("Ablehnen")} · ${t("Annehmen")}</div></div>`);
   } catch (e) { toast(t("Dieser Anruf ist abgelaufen.")); } }, 800);
 })();
 
@@ -191,7 +191,7 @@ async function wizStep(n) {
       ${t("Key holen: Link öffnen → anmelden → „API Keys“ → neuen Key erstellen → hier einfügen. Ich teste ihn sofort mit einer echten Antwort.")}</p>
       ${st.providers.map(card).join("")}
       <details class="card"><summary><b>${t("Weitere Anbieter ({n})", { n: st.others.length })}</b> <span class="small muted">– ${t("auch eigene Server gehen unter Einstellungen → Modelle & Keys")}</span></summary>
-        <div class="row" style="margin-top:10px;gap:8px"><select id="wizOther">${st.others.map((p) => `<option value="${p.id}">${esc(p.label)}${p.set ? " ✔" : ""}</option>`).join("")}</select>
+        <div class="row" style="margin-top:10px;gap:8px"><select id="wizOther" aria-label="${t("Anbieter")}">${st.others.map((p) => `<option value="${p.id}">${esc(p.label)}${p.set ? " ✔" : ""}</option>`).join("")}</select>
         <button class="btn" onclick="wizOther()">${t("Hinzufügen")}</button></div><div id="wizOtherBox" style="margin-top:10px"></div></details>
       ${nav(0, "wizStep(2)", t("Weiter"), `<button class="btn ghost" onclick="wizStep(2)">${t("Später")}</button>`)}`;
   }
@@ -314,7 +314,7 @@ async function runDashCmd(name, arg) {
   switch (name) {
     case "anruf": callNow(); break;
     case "neu": newChat(); break;
-    case "stopp": if (RUNNING) stopRun(); else toast(t("Gerade läuft nichts.")); break;
+    case "stopp": if (LAUF) stopRun(); else toast(t("Gerade läuft nichts.")); break;
     case "regler": if (/^[0-3]$/.test(arg)) setLevel(+arg); else togglePop("reglerPop"); break;
     case "staerke": if (STR[arg]) setStrength(arg); else togglePop("strengthPop"); break;
     case "gedaechtnis": if (/^[0-4]$/.test(arg)) { await setSetting("memory.level", +arg); toast("🧠 " + t("Gedächtnis:") + " " + [t("nichts merken"), t("wenig"), t("normal"), t("viel"), t("alles")][+arg]); } else show("memory"); break;
@@ -458,8 +458,8 @@ function loadHelp() {
 }
 function helpCard(h) {
   const cmd = (arr, kind) => arr.map(([c, d]) => `<div class="helpcmd"><code>${esc(c)}</code><span class="small muted">${esc(d)}</span>
-    ${kind === "chat" ? `<button class="btn sm ghost" onclick="helpTry(${js(c.split(" ")[0])})">${t("Ausprobieren")}</button>` : `<button class="btn sm ghost" onclick="copyText(${js(c)},${js(t("Kopiert – im Terminal einfügen"))})">${ic("copy", "ic sm")}</button>`}</div>`).join("");
-  return `<div class="card helpdetail"><div class="row between" style="gap:10px"><h2 style="margin:0">${ic(h.ic)} ${esc(h.t)}</h2><button class="btn sm ghost" onclick="HELP_OPEN='';loadHelp()">${ic("x", "ic sm")}</button></div>
+    ${kind === "chat" ? `<button class="btn sm ghost" onclick="helpTry(${js(c.split(" ")[0])})">${t("Ausprobieren")}</button>` : `<button class="btn sm ghost" title="${t("Kopieren")}" onclick="copyText(${js(c)},${js(t("Kopiert – im Terminal einfügen"))})">${ic("copy", "ic sm")}</button>`}</div>`).join("");
+  return `<div class="card helpdetail"><div class="row between" style="gap:10px"><h2 style="margin:0">${ic(h.ic)} ${esc(h.t)}</h2><button class="btn sm ghost" title="${t("Schließen")}" onclick="HELP_OPEN='';loadHelp()">${ic("x", "ic sm")}</button></div>
     <div class="md" style="margin-top:10px">${md(h.x)}</div>
     ${h.chat.length ? `<h3 class="helph">${ic("message-square", "ic sm")} ${t("Im Chat (Dashboard, Telegram …)")}</h3>${cmd(h.chat, "chat")}` : ""}
     ${h.term.length ? `<h3 class="helph">${ic("command", "ic sm")} ${t("Im Terminal")}</h3>${cmd(h.term, "term")}` : ""}
@@ -503,9 +503,9 @@ function accLabel() {
   const L = (typeof LEVEL_ACC !== "undefined" && LEVEL_ACC[lv]) || [lv, "shield"];
   return `<span class="accb ${lv}" title="${t("Was Flexano darf – änderbar unter Zugriff & Rechte")}" onclick="event.stopPropagation();show('access')">${ic(L[1], "ic sm")} ${esc(L[0])}${sc === "ganzer_pc" ? " · " + t("ganzer PC") : ""}</span>`;
 }
-function workStart(el) {
+function workStart(el, start = 0) {
   const w = el.querySelector(".work"); if (!w) return;
-  w.classList.remove("hide"); el._t0 = Date.now(); w.querySelector(".wacc").innerHTML = accLabel();
+  w.classList.remove("hide"); el._t0 = start || Date.now(); w.querySelector(".wacc").innerHTML = accLabel();
   clearInterval(el._wt); el._wt = setInterval(() => { const t = w.querySelector(".wtime"); if (t) t.textContent = dur(Date.now() - el._t0); }, 1000);
   w.querySelector(".wtime").textContent = t("0 Sek.");
 }
@@ -538,7 +538,7 @@ function workEv(el, ev) {
   else if (ty === "subagent" && ev.state === "start") workSet(el, t("Spezialist {name} arbeitet: {task}", { name: ev.agent || "", task: ev.task || "" }));
   else if (ty === "approval" || ty === "question") workSet(el, t("Wartet auf dich …"));
   else if (ty === "tool_call") {
-    const f = TOOLTXT[ev.name]; workSet(el, (ev.depth ? t("Spezialist –") + " " : "") + (f ? f(a) : t("Benutzt Werkzeug:") + " " + ev.name));
+    const f = TOOLTXT[ev.name]; workSet(el, (ev.depth ? t("Spezialist –") + " " : "") + (f ? f(a) : t("Benutzt Werkzeug:") + " " + (WERKZEUG[ev.name] || ev.name)));
     if (LIVE_TOOLS.has(ev.name) && get("chat.live") !== false) consLine(el, ev, a);
   } else if (ty === "tool_result" && LIVE_TOOLS.has(ev.name) && get("chat.live") !== false) consOut(el, ev);
 }

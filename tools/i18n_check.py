@@ -51,6 +51,12 @@ def py_keys() -> set[str]:
             out.add(d)
             out.update(lbl for _v, lbl in (ch or []))
     out.update(getattr(befehle, "MEMORY_LEVELS", {}).values())
+    from flexano import appkatalog, live, notizen, tools
+    from flexano.config import SECRET_NAMES
+    for app in appkatalog.FEATURED:  # diese Texte werden erst beim Anzeigen übersetzt
+        out.update(x for x in (app.get("desc"), app.get("help"), *(f.get("label") for f in app.get("fields") or [])) if x)
+    for d in (SECRET_NAMES, live.STAGES, notizen.SICHT, tools._DESK_FRAGE):
+        out.update(v for v in d.values() if _wordy(v) and not v.endswith(" API-Key"))  # „Groq API-Key“ heißt überall so
     from flexano.agent import REGLER_TEXT, STRENGTH
     out.update(REGLER_TEXT.values())
     out.update(v["label"] for v in STRENGTH.values() if v.get("label"))
@@ -100,7 +106,7 @@ class _P(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         skip = tag in SKIP_TAGS or "data-no-i18n" in a or a.get("id") in SKIP_IDS or "contenteditable" in a
-        if not (self._skip() or skip):
+        if not self._skip() and (not skip or tag == "textarea" and "data-no-i18n" not in a):  # bei Textfeldern bleibt nur der Inhalt unübersetzt
             for k in ATTRS:
                 v = (a.get(k) or "").strip()
                 if v and _wordy(v):

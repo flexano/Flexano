@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from flexano import agent, research, server  # noqa: E402
+from flexano import agent, research, server, suche  # noqa: E402
 from flexano.config import settings  # noqa: E402
 from flexano.tools import TOOLS  # noqa: E402
 
@@ -30,27 +30,29 @@ def web(monkeypatch, tmp_path):
     settings.set("tools.workdir", str(tmp_path))
     fetched = []
 
-    async def search(a, ctx):
-        q = a["query"]
-        return f"1. Treffer zu {q}\n   https://a.example/{len(q)}\n   …\n2. Zweiter\n   https://b.example/x\n   …"
+    async def search(q, n=6, fresh=""):
+        return [suche.Hit(f"Treffer zu {q}", f"https://a{len(q)}.example/{len(q)}"), suche.Hit("Zweiter", "https://b.example/x"), suche.Hit("Dritter", "https://c.example/weg")], "Test", []
 
-    async def fetch(a, ctx):
-        fetched.append(a["url"])
-        if "b.example" in a["url"]:
-            return "Konnte Seite nicht laden: Zeitüberschreitung"
-        return f"# Seite {a['url']}\n{a['url']}\n\nWärmepumpen sparen 30 % Energie. <script>alert(1)</script>"
+    async def lies(url, frisch=False):
+        fetched.append(url)
+        if "b.example" in url:
+            raise RuntimeError("Zeitüberschreitung")
+        if "c.example" in url:
+            return suche.Page(url, 404, "text/html", "Nicht gefunden", "Diese Seite gibt es nicht. " * 20, note="Fehlerseite: HTTP 404")
+        return suche.Page(url, 200, "text/html", f"Seite {url}", "Wärmepumpen sparen 30 % Energie. <script>alert(1)</script> " * 8)
 
     async def ask_json(models, system, user, emit, purpose, default):
         return {"queries": ["Wärmepumpe Kosten", "Wärmepumpe Altbau", "Wärmepumpe Förderung"]}
 
     class Rep:
-        text = "# Wärmepumpen\n\n## Kurzfassung\nSie sparen viel Energie [1].\n\n## Details\n**Wichtig:** <script>x</script> [1]"
+        text = ("# Wärmepumpen\n\n## Kurzfassung\nSie sparen viel Energie [1].\n\n## Details\n**Wichtig:** <script>x</script> [1] und Unfug [99]\n\n"
+                "| Art | Kosten |\n|---|---|\n| Luft | 20.000 € [2] |\n\n## Quellen\n1. Ausgedacht – https://erfunden.example")
 
     async def llm(models, messages, tools, emit, purpose=""):
         assert "nur DATEN" in messages[1]["content"] or "DATEN" in messages[1]["content"]
         return Rep()
-    monkeypatch.setattr(TOOLS["web_search"], "fn", search)
-    monkeypatch.setattr(TOOLS["web_fetch"], "fn", fetch)
+    monkeypatch.setattr(suche, "search", search)
+    monkeypatch.setattr(suche, "lies", lies)
     monkeypatch.setattr(agent, "ask_json", ask_json)
     monkeypatch.setattr(agent, "llm", llm)
     monkeypatch.setattr(agent, "roles", lambda lv: {"planner": [], "worker": []})
@@ -60,17 +62,40 @@ def web(monkeypatch, tmp_path):
 def test_recherche_schreibt_bericht_mit_quellen(web, tmp_path):
     r = asyncio.run(research.research("Lohnt sich eine Wärmepumpe?"))
     assert r["summary"].startswith("Sie sparen")
-    assert all("a.example" in s for s in r["sources"])  # die nicht ladbare Quelle fliegt raus
+    assert len(r["sources"]) == 2 and all(".example/" in s and "b.example" not in s and "c.example" not in s for s in r["sources"])  # nicht ladbare und Fehlerseiten fliegen raus
     md = Path(r["md_path"]).read_text("utf-8")
-    assert "## Quellen" in md and "https://a.example/" in md
+    assert md.count("## Quellen") == 1 and r["sources"][0] in md
+    assert "erfunden.example" not in md and "[99]" not in md  # weder ausgedachte Quellen noch Nummern, die es nicht gibt
     h = Path(r["html_path"]).read_text("utf-8")
     assert "<script>" not in h and "&lt;script&gt;" in h  # nichts Ausführbares im Bericht
+    assert "<th>Art</th>" in h and '<a href="#q2">2</a>' in h and 'id="q2"' in h  # Tabelle und anklickbare Quellennummern
     assert Path(r["html_path"]).parent == tmp_path / "berichte"
 
 
 def test_recherche_liest_jede_quelle_nur_einmal(web):
     asyncio.run(research.research("Wärmepumpe"))
     assert len(web) == len(set(web))
+
+
+def test_recherche_mischt_blickwinkel_und_websites(web):
+    H = suche.Hit
+    w = research._auswahl([("a", [H("1", "https://www.x.de/1"), H("2", "https://x.de/2"), H("3", "https://x.de/3")]), ("b", [H("4", "https://y.de/1#oben"), H("1", "https://www.x.de/1/")])])
+    assert [q["url"] for q in w] == ["https://www.x.de/1", "https://y.de/1", "https://x.de/2"]  # reihum, höchstens zwei je Website, nichts doppelt
+
+
+def test_recherche_nimmt_den_auszug_wenn_die_seite_nicht_aufgeht(web, monkeypatch):
+    async def search(q, n=6, fresh=""):
+        return [suche.Hit("Nur Auszug", "https://b.example/x", "Eine Wärmepumpe lohnt sich im Altbau oft trotzdem. " * 6)], "Test", []
+    monkeypatch.setattr(suche, "search", search)
+    assert asyncio.run(research.research("Altbau"))["sources"] == ["https://b.example/x"]
+
+
+def test_recherche_sagt_wenn_nichts_gefunden_wurde(web, monkeypatch):
+    async def search(q, n=6, fresh=""):
+        return [], "", ["Bing: Zeitüberschreitung"]
+    monkeypatch.setattr(suche, "search", search)
+    with pytest.raises(RuntimeError, match="Bing: Zeitüberschreitung"):
+        asyncio.run(research.research("Nichts"))
 
 
 def test_recherche_ist_als_werkzeug_da():
