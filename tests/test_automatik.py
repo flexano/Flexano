@@ -445,7 +445,7 @@ def test_bedeutungslose_aenderung_bleibt_still(ki, web):
 
 # ================================================================== Auslöser: gemeinsam
 def test_was_waehrend_der_arbeit_kommt_wird_zusammen_erledigt(ki):
-    ki.dauer = 0.05
+    ki.dauer = 0.5  # lang genug, auch wenn Windows jede kurze Pause auf 16 ms streckt
     t = ausloeser.holen(ausloeser.speichern({"type": "webhook", "name": "Tür", "prompt": "Sag Bescheid."}))
 
     async def go():
