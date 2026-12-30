@@ -224,8 +224,8 @@ def test_zeigen_markiert_ohne_zu_klicken(lokal, monkeypatch):
 
 def test_feld_und_suche(lokal):
     desk = Fenster([el(1, "Name", "entry"), el(2, "Suchen", "entry"), el(3, "Name ändern")])
-    go(desk, "Schreib Fabian in das Feld Name")
-    assert desk.acts == [("click", "Name"), ("key", "ctrl+a"), ("type", "Fabian")]
+    go(desk, "Schreib Alex in das Feld Name")
+    assert desk.acts == [("click", "Name"), ("key", "ctrl+a"), ("type", "Alex")]
     desk.done.clear()
     go(desk, "Such nach Rezepten")
     assert desk.acts[-2:] == [("type", "Rezepten"), ("key", "enter")]

@@ -2,7 +2,7 @@
 <h1 align="center">Flexano</h1>
 <p align="center"><b>Dein persönlicher KI-Assistent für Windows, Mac und Linux</b> – als eigenes Programm, mit Sprache, Telegram, PC-Steuerung und Gedächtnis. Auf Deutsch und Englisch.<br>
 Arbeitet mit fast jedem KI-Anbieter, lernt dazu und richtet sich selbst ein.</p>
-<p align="center"><b>Version 2.0.0 · Beta</b> · Windows · Mac · Linux · <a href="docs/einrichten.md">Einrichten in 10 Minuten</a> · <a href="CHANGELOG.md">Was ist neu?</a> · <a href="LICENSE">MIT-Lizenz</a></p>
+<p align="center"><b>Version 2.1.0 · Beta</b> · Windows · Mac · Linux · <a href="docs/einrichten.md">Einrichten in 10 Minuten</a> · <a href="CHANGELOG.md">Was ist neu?</a> · <a href="LICENSE">MIT-Lizenz</a></p>
 
 > **Beta:** Flexano funktioniert und wird täglich benutzt, ist aber noch in Entwicklung. Neue Versionen kommen
 > regelmäßig – Flexano meldet sie selbst und aktualisiert sich mit einem Klick, deine Daten bleiben dabei erhalten.

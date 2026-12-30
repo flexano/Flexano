@@ -16,7 +16,8 @@
    python tools/release_signieren.py v1.0.1 <pfad/zu/update-signatur.pem>
    ```
    Der Schlüssel gehört nie ins Repository. Es entstehen zwei Dateien in `dist/`: `Flexano-1.0.1.manifest` und `Flexano-1.0.1.manifest.sig`.
-6. Auf GitHub: **Releases → Draft a new release** → Tag `v1.0.1` wählen → Text aus dem CHANGELOG einfügen → beide Dateien aus `dist/` anhängen → **Publish**.
+6. Windows-Setup bauen lassen: auf GitHub **Actions → Windows-Setup bauen → Run workflow**, Tag eintragen, danach die Datei beim Lauf herunterladen.
+7. Auf GitHub: **Releases → Draft a new release** → Tag `v1.0.1` wählen → Text aus dem CHANGELOG einfügen → beide Dateien aus `dist/` und das Setup anhängen → **Publish**.
 
 Ab dann sehen alle Nutzer (Kanal „stabil“) innerhalb eines Tages „Update verfügbar“ und können mit einem Klick
 oder `flexano update` aktualisieren – ihre Daten bleiben erhalten, vorher wird automatisch gesichert.

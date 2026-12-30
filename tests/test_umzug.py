@@ -52,7 +52,7 @@ def dort(base, tgt="memory"):
 
 
 @pytest.mark.parametrize("neu,alt,gleich", [
-    ("Fabian wohnt seit 2019 im dritten Stock in Hamburg", "Fabian wohnt seit 2019 im dritten Stock in Berlin", False),
+    ("Alex wohnt seit 2019 im dritten Stock in Hamburg", "Alex wohnt seit 2019 im dritten Stock in Berlin", False),
     ("Der Nutzer mag Pizza", "Der Nutzer mag Pizza sehr gern", True), ("Mag keine Pizza", "Mag Pizza", False),
     ("Hausnummer 14", "Hausnummer 12", False), ("Hat einen Hund und eine Katze", "Hat einen Hund", False),
     ("Hat einen Hund", "Hat einen Hund und eine Katze", True), ("Schwester heißt Maria", "Schwester heißt Marie", False),
@@ -63,8 +63,8 @@ def test_derselbe_merksatz(neu, alt, gleich):
 
 
 def test_neue_angabe_wird_gemerkt_und_die_alte_genannt(hermes):
-    assert store.mem_add("user", "Fabian wohnt seit 2019 im dritten Stock in Berlin").startswith("Gemerkt")
-    r = store.mem_add("user", "Fabian wohnt seit 2019 im dritten Stock in Hamburg")
+    assert store.mem_add("user", "Alex wohnt seit 2019 im dritten Stock in Berlin").startswith("Gemerkt")
+    r = store.mem_add("user", "Alex wohnt seit 2019 im dritten Stock in Hamburg")
     assert r.startswith("Gemerkt") and "Berlin" in r and "replace" in r
     assert store.mem_add("user", "Wohnt im dritten Stock in Hamburg") == "Steht schon drin."
 

@@ -42,12 +42,12 @@ def heft(kopf):
 @pytest.mark.parametrize("satz, soll", [
     ("Hallo Anna, Komma, neue Zeile, wie geht es dir, Fragezeichen.", ("text", "Hallo Anna,\nWie geht es dir?")), ("Punkt.", ("text", ".")), ("Der Punkt ist wichtig.", ("text", "Der Punkt ist wichtig.")),
     ("Neuer Absatz.", ("text", "\n\n")), ("Im nächsten Absatz steht mehr.", ("text", "Im nächsten Absatz steht mehr.")),
-    ("Viele Grüße, Fabian. Diktat Ende.", ("ende", "Viele Grüße, Fabian.")), ("Bis bald. Fertig mit dem Diktat.", ("ende", "Bis bald.")), ("Diktatende.", ("ende", "")), ("Hör auf mitzuschreiben", ("ende", "")),
+    ("Viele Grüße, Alex. Diktat Ende.", ("ende", "Viele Grüße, Alex.")), ("Bis bald. Fertig mit dem Diktat.", ("ende", "Bis bald.")), ("Diktatende.", ("ende", "")), ("Hör auf mitzuschreiben", ("ende", "")),
     ("Er hat das Diktat fertig.", ("text", "Er hat das Diktat fertig.")), ("Das Diktat ist aus dem Buch", ("text", "Das Diktat ist aus dem Buch")),
     ("Streich das.", ("weg", "")), ("Lösch das bitte wieder.", ("weg", "")), ("Streich das nächste Treffen aus dem Kalender", ("text", "Streich das nächste Treffen aus dem Kalender")),
     ("Pause", ("pause", "")), ("Weiter", ("weiter", "")),
     ("Dear Anna, comma, new line, how are you, question mark.", ("text", "Dear Anna,\nHow are you?")), ("Full stop.", ("text", ".")), ("It was a long period of time.", ("text", "It was a long period of time.")),
-    ("We have a new line of shoes.", ("text", "We have a new line of shoes.")), ("Best wishes, Fabian. End dictation.", ("ende", "Best wishes, Fabian.")), ("Stop dictation", ("ende", "")),
+    ("We have a new line of shoes.", ("text", "We have a new line of shoes.")), ("Best wishes, Alex. End dictation.", ("ende", "Best wishes, Alex.")), ("Stop dictation", ("ende", "")),
     ("The end of the dictation was hard.", ("text", "The end of the dictation was hard.")), ("Delete that.", ("weg", "")), ("Delete that file tomorrow", ("text", "Delete that file tomorrow"))])
 def test_was_beim_diktat_gemeint_ist(satz, soll):
     assert live_diktat.verstehen(satz) == soll

@@ -62,10 +62,10 @@ def test_auch_ohne_ki_wird_nochmal_gefragt(lokal):
 
 def test_mit_nummern_geht_mehr_als_klicken(lokal):
     desk = Fenster([el(1, "Name", "entry"), el(2, "Speichern")])
-    go(desk, "Zeig Nummern", ["Schreib Fabian in die 1"])
-    assert ("type", "Fabian") in desk.acts
+    go(desk, "Zeig Nummern", ["Schreib Alex in die 1"])
+    assert ("type", "Alex") in desk.acts
     desk = Fenster([el(1, "Name", "entry"), el(2, "Speichern")])
-    lv, _ = go(desk, "Zeig Nummern", ["Schreib Fabian in die 2"])
+    lv, _ = go(desk, "Zeig Nummern", ["Schreib Alex in die 2"])
     assert not desk.acts and "kein Eingabefeld" in lv.info
 
 

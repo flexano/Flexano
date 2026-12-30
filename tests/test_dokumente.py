@@ -54,8 +54,8 @@ def test_rtf_und_mail(tmp_path):
     r.write_bytes(rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}{\*\generator X;}Gr\'f6\'dfe \u8364?\par {\b fett} \{x\}\tab y}")
     assert D.text_aus(r) == "Größe €\nfett {x}\ty"
     m = tmp_path / "a.eml"
-    m.write_bytes("From: Eva <eva@x.de>\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\nContent-Type: text/html; charset=utf-8\n\n<p>Hallo <b>Fabian</b></p>".encode())
-    assert D.text_aus(m) == "Von: Eva <eva@x.de>\nBetreff: Grüße\n\nHallo Fabian"
+    m.write_bytes("From: Eva <eva@x.de>\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\nContent-Type: text/html; charset=utf-8\n\n<p>Hallo <b>Alex</b></p>".encode())
+    assert D.text_aus(m) == "Von: Eva <eva@x.de>\nBetreff: Grüße\n\nHallo Alex"
 
 
 def test_kaputt_und_gefaehrlich(tmp_path):

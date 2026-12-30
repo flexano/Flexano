@@ -1,0 +1,41 @@
+# Baut die Windows-Installationsdatei (Flexano-Setup-<Version>.exe) aus einer fertigen Version.
+# Von Hand starten: Actions → „Windows-Setup bauen“ → Tag eintragen. Die Datei liegt danach beim Lauf und wird ans Release gehängt.
+name: Windows-Setup bauen
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag der Version, z. B. v2.1.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Bauen
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "Kein gültiger Tag" }
+          $version = $env:TAG.Substring(1)
+          if (-not (Select-String -Path flexano\__init__.py -SimpleMatch "__version__ = `"$version`"" -Quiet)) { throw "Tag und Versionsnummer passen nicht zusammen" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          & $iscc "/DMyVersion=$version" installer\flexano.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup meldet Fehler $LASTEXITCODE" }
+          Get-FileHash "installer\Output\Flexano-Setup-$version.exe" -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: installer/Output/Flexano-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
