@@ -284,7 +284,14 @@ def einspielen(pfad, vorher_sichern: bool = True) -> dict:
                     raise ValueError
             except ValueError as e:
                 raise Eingabefehler(_t("Die Einstellungen in dieser Sicherung sind beschädigt.")) from e
-        vorher = erstellen(ORT / dateiname("vor-dem-Einspielen"))["pfad"] if vorher_sichern else ""
+        vorher = ""
+        if vorher_sichern:
+            platz = ablage.freier_platz(ORT, dateiname("vor-dem-Einspielen"))  # nie die Sicherung überschreiben, die gerade eingespielt wird
+            try:
+                vorher = erstellen(platz)["pfad"]
+            except BaseException:
+                platz.unlink(missing_ok=True)
+                raise
         werk, wartet, n = Path(settings.get("tools.workdir") or DATA / "workspace"), set(), 0
         for name in p.namen:
             teile = PurePosixPath(name).parts

@@ -45,7 +45,7 @@ def test_stopp_beendet_auch_was_sich_geloest_hat(tmp_path):
     f = tmp_path / "pid"
 
     async def go():
-        task = asyncio.create_task(sh(f"(trap '' TERM; setsid sleep 60 & echo $! > {f}; wait)", timeout=60))
+        task = asyncio.create_task(sh(f"(trap '' TERM; '{sys.executable}' -c 'import os, time; os.setsid(); time.sleep(60)' & echo $! > {f}; wait)", timeout=60))
         for _ in range(100):
             await asyncio.sleep(0.05)
             if f.exists() and f.read_text().strip():

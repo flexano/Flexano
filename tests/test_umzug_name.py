@@ -34,7 +34,7 @@ def test_alte_daten_werden_kopiert():
     new = home / ".flexano"
     s = json.loads((new / "settings.json").read_text(encoding="utf-8"))
     assert s["general"]["name"] == "Flexano"
-    assert s["x"]["pfad"] == str(new / "workspace")
+    assert Path(s["x"]["pfad"]).resolve() == (new / "workspace").resolve()  # Windows kürzt Ordnernamen manchmal ab
     assert (new / "memory" / "notiz.md").read_text(encoding="utf-8") == "hallo"
     assert (new / "flexano.db").read_bytes() == b"db"
     assert (old / "settings.json").exists() and (old / "flexplus.db").exists()  # Original bleibt

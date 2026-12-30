@@ -74,7 +74,7 @@ def test_kein_schluessel_in_der_sicherung(tmp_path):
     assert SECRETS_FILE.exists() and oct((tmp_path / "a.zip").stat().st_mode)[-3:] == "600" or sys.platform == "win32"
 
 
-def test_hin_und_zurueck(tmp_path):
+def test_hin_und_zurueck(tmp_path, monkeypatch):
     sid = store.new_session(source="dashboard")
     store.rename_session(sid, "Wichtiges Gespräch")
     settings.set("general.persona", "freundlich-alt")
@@ -98,7 +98,10 @@ def test_hin_und_zurueck(tmp_path):
     assert (DATA / "skills" / "sicher-probe" / "SKILL.md").read_text().endswith("alt") and (DATA / "memory" / "spaeter.md").exists()  # Neueres bleibt liegen
     assert settings.get("server.password") == "SehrGeheimesPasswort" and settings.get("server.port") == 9999 and settings.secret("groq_api_key") == KEY  # gehört zu diesem PC
     assert e["wartet"] == [] and Path(e["vorher"]).is_file()
-    sicherung.einspielen(e["vorher"])  # und wieder zurück auf den Stand davor
+    monkeypatch.setattr(sicherung, "dateiname", lambda vorne="": Path(e["vorher"]).name)  # in derselben Sekunde
+    inhalt = Path(e["vorher"]).read_bytes()
+    zwei = sicherung.einspielen(e["vorher"])  # und wieder zurück auf den Stand davor
+    assert zwei["vorher"] != e["vorher"] and Path(e["vorher"]).read_bytes() == inhalt
     assert settings.get("general.persona") == "neu" and not store.session_get(sid)
     (DATA / "memory" / "spaeter.md").unlink()
 
