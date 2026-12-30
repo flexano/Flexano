@@ -12,7 +12,7 @@ import time
 
 import httpx
 
-from . import hoeren, prozesse, providers, speech, store
+from . import ablage, hoeren, prozesse, providers, speech, store
 from .config import DATA, settings
 from .fehler import Eingabefehler, swallowed
 from .i18n import t as _t
@@ -265,7 +265,7 @@ async def laden(url: str, ziel) -> None:
                     await asyncio.to_thread(f.write, stueck)
         if soll and halb.stat().st_size != soll:
             raise RuntimeError(_t("Die Verbindung brach ab."))
-        os.replace(halb, ziel)
+        ablage._patiently(os.replace, halb, ziel)
     finally:
         halb.unlink(missing_ok=True)
 

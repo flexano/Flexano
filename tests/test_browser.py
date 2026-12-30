@@ -28,6 +28,15 @@ def test_eigenes_dashboard_und_geschuetzte_dateien_sind_tabu():
         assert not browser._gesperrt(url), url
 
 
+@pytest.mark.parametrize("url, ziel", [
+    ("file:///C:/Users/Max/a.txt", "C:/Users/Max/a.txt"), ("file://C:\\Users\\Max\\a.txt", "C:/Users/Max/a.txt"), ("file://localhost/C:/Users/Max%20M/a.txt", "C:/Users/Max M/a.txt"),
+    ("file:///c|/Users/a.txt", "c:/Users/a.txt"), ("file:////C:/Users/a.txt", "C:/Users/a.txt"), ("file://nas/ordner/a.txt", "//nas/ordner/a.txt")])
+def test_datei_adressen_unter_windows(monkeypatch, url, ziel):
+    from urllib.parse import urlsplit
+    monkeypatch.setattr(browser.sys, "platform", "win32")
+    assert browser._datei_aus(urlsplit(url)) == browser.Path(ziel).resolve()
+
+
 def test_ki_kann_sich_kein_geheimnis_erschleichen():
     schema = tools.TOOLS["browser"].parameters
     assert "_from_vault" not in tools.angaben({"action": "type", "text": "x", "_from_vault": True}, schema)

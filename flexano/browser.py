@@ -335,13 +335,26 @@ async def _dialog(p, d):
 
 
 # ------------------------------------------------------------------ Was ist erlaubt?
+def _datei_aus(teile) -> Path:
+    """Welche Datei meint eine file-Adresse? Unter Windows gehören Laufwerk und Rechnername dazu (file:///C:/…, file://C:\\…, file://rechner/ordner)."""
+    if sys.platform != "win32":
+        return Path(unquote(teile.path)).resolve()
+    ort, rest = unquote(teile.netloc), unquote(teile.path).replace("\\", "/")
+    if re.match(r"[A-Za-z][:|]", ort):
+        rest = ort.replace("\\", "/") + rest
+    elif ort and ort.lower() != "localhost":
+        rest = f"//{ort}{rest}"
+    rest = re.sub(r"^/*([A-Za-z])[:|]", r"\1:", rest)
+    return Path(rest).resolve()
+
+
 def _gesperrt(url: str) -> str:
     """Warum die KI diese Seite nicht benutzen darf ("" = sie darf)."""
     if url in ("", "about:blank", "about:srcdoc") or url.startswith("chrome-error:"):
         return ""
     teile = urlsplit(url)
     if teile.scheme == "file":
-        p = Path(unquote(teile.path)).resolve()
+        p = _datei_aus(teile)
         if p == DATA.resolve() or schutz.private_path(p):
             return "Diese Datei ist geschützt."
         from .tools import access_check

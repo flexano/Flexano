@@ -4,6 +4,7 @@ import difflib
 import base64
 import io
 import json
+import sys
 import time
 import wave
 
@@ -319,7 +320,7 @@ def test_nur_auf_meine_stimme(monkeypatch, tmp_path):
     with pytest.raises(Eingabefehler, match="Zu wenig"):
         asyncio.run(speaker.enroll([(b"ich", "a"), (b"kurz", "b")]))
     assert asyncio.run(speaker.enroll([(b"ich", "a"), (b"ich", "b")]))["quality"] == 1.0
-    assert (tmp_path / "profil.json").stat().st_mode & 0o077 == 0  # Stimmdaten gehen niemanden etwas an
+    assert sys.platform == "win32" or (tmp_path / "profil.json").stat().st_mode & 0o077 == 0  # Stimmdaten gehen niemanden etwas an
     assert pruef(b"ich")["ok"] and not pruef(b"du")["ok"] and pruef(b"kurz")["ok"]
     monkeypatch.setattr(hoeren.WER, "what", lambda: None)
     with pytest.raises(RuntimeError, match="Paket"):  # lässt sie sich nicht ausführen, wird nicht einfach jeder durchgelassen

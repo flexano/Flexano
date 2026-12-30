@@ -477,7 +477,7 @@ async def delete(name: str) -> str:
     titel = manifest(name).get("title") or name
     await set_enabled(name, False)
     p = EXT_DIR / name
-    if p.is_symlink() or (sys.platform == "win32" and p.exists() and Path(p).resolve() != p.absolute()):
+    if p.is_symlink() or (sys.platform == "win32" and p.exists() and p.resolve() != p.parent.resolve() / p.name):
         p.unlink() if p.is_symlink() else p.rmdir()  # verknüpfter Projektordner: nur die Verknüpfung lösen, dein Projekt bleibt
         return ""
     return papierkorb.weg(p, "erweiterung", titel)

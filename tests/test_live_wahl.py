@@ -166,6 +166,7 @@ def test_hilfsprozess_wird_spaeter_wieder_versucht(monkeypatch):
 
 
 def test_wer_steckt_hinter_dem_fenster():
+    pytest.importorskip("Xlib", reason="Fenster unter Linux")
     class D:
         def __init__(self, ids): self.ids = ids
         def res_query_client_ids(self, specs):

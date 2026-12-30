@@ -76,6 +76,15 @@ def test_normale_befehle_im_arbeitsordner_bleiben_frei(cmd):
     assert not schutz.touches_private(cmd, WORKSPACE)
 
 
+def test_schutz_gilt_auch_ueber_verknuepfungen(tmp_path):
+    try:
+        (tmp_path / "umweg").symlink_to(DATA, target_is_directory=True)
+    except OSError:
+        pytest.skip("Verknüpfungen sind hier nicht erlaubt")
+    assert schutz.private_path(tmp_path / "umweg" / "sicherungen" / "a.zip") and schutz.private_path(tmp_path / "umweg" / "settings.json")
+    assert not schutz.private_path(tmp_path / "umweg" / "workspace" / "a.txt")
+
+
 def test_schutz_gilt_auch_mit_eigenem_arbeitsordner(tmp_path):
     settings.set("tools.workdir", str(tmp_path))
     assert not schutz.touches_private("cat *.txt", tmp_path) and not schutz.touches_private("grep -r Wort .", WORKSPACE)

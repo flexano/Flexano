@@ -20,7 +20,21 @@ from . import ablage, i18n as _i18n
 
 ROOT = Path(__file__).resolve().parent.parent  # Programm-Ordner
 PKG = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("FLEXANO_HOME") or (Path.home() / ".flexano")).expanduser()
+
+
+def _langer_name(p: Path) -> Path:
+    """Windows kürzt Ordnernamen manchmal ab (C:\\Users\\MAXMUS~1). Nur mit dem vollen Namen passen später alle Vergleiche."""
+    if os.name != "nt" or "~" not in str(p):
+        return p
+    import ctypes
+    for da in (p, *p.parents):  # den Datenordner selbst gibt es beim ersten Start noch nicht
+        buf = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.kernel32.GetLongPathNameW(str(da), buf, len(buf)):
+            return Path(buf.value) / p.relative_to(da)
+    return p
+
+
+DATA = _langer_name(Path(os.environ.get("FLEXANO_HOME") or (Path.home() / ".flexano")).expanduser())
 SKILLS_DIR = Path(os.environ.get("FLEXANO_SKILLS") or (DATA / "skills")).expanduser()
 WORKSPACE = DATA / "workspace"
 SETTINGS_FILE = DATA / "settings.json"

@@ -210,7 +210,7 @@ def test_gleichnamige_projekte_verschiedener_leute(monkeypatch, tmp_path):
     settings.set("tools.workdir", str(tmp_path))
     try:
         a, b = run(gh.clone("anna", "app")), run(gh.clone("na", "app"))
-        assert a.endswith("GitHub/app") and b.endswith("GitHub/na-app") and "/na/app/" in (tmp_path / "GitHub" / "na-app" / "README.md").read_text("utf-8")
+        assert Path(a).parts[-2:] == ("GitHub", "app") and Path(b).parts[-2:] == ("GitHub", "na-app") and "/na/app/" in (tmp_path / "GitHub" / "na-app" / "README.md").read_text("utf-8")
         assert "war schon da" in run(gh.clone("anna", "app")) and not list((tmp_path / "GitHub").glob(".laden*"))
     finally:
         settings.set("tools.workdir", alt)

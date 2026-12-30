@@ -24,6 +24,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 from . import __version__, ablage, osapi, schutz, store
@@ -75,7 +76,7 @@ def inhalt(dateien: bool = True):
     if SKILLS_DIR.is_dir():
         yield from _dateien(SKILLS_DIR, "skills")
     werk = Path(settings.get("tools.workdir") or DATA / "workspace")
-    if dateien and werk.is_dir() and DATA in werk.resolve().parents:  # ein eigener Arbeitsordner irgendwo auf dem PC gehört nicht hinein
+    if dateien and werk.is_dir() and DATA.resolve() in werk.resolve().parents:  # ein eigener Arbeitsordner irgendwo auf dem PC gehört nicht hinein
         yield from _dateien(werk, "arbeitsordner", eigene=True)
 
 
@@ -164,7 +165,7 @@ def erstellen(ziel, dateien: bool = True) -> dict:
             info["unterschrift"] = _unterschrift(info)
             z.writestr(KENNUNG, json.dumps(info, ensure_ascii=False, indent=1))
         osapi.chmod_private(halb)
-        os.replace(halb, ziel)
+        ablage._patiently(os.replace, halb, ziel)  # unter Windows hält der Virenscanner neue Dateien kurz fest
     finally:
         halb.unlink(missing_ok=True)
     return {"pfad": str(ziel), "dateien": len(summen), "groesse": ziel.stat().st_size, "ausgelassen": ausgelassen, "zahlen": info["zahlen"], "ts": info["ts"]}
@@ -269,11 +270,10 @@ def einspielen(pfad, vorher_sichern: bool = True) -> dict:
             neue_db = Path(tmp) / "flexano.db"
             p.nach("data/flexano.db", neue_db)
             try:
-                with sqlite3.connect(neue_db) as c:
+                with closing(sqlite3.connect(neue_db)) as c:  # sonst bliebe die Datei offen, und Windows könnte sie nicht wegräumen
                     if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         raise sqlite3.DatabaseError("integrity")
                     c.execute("SELECT COUNT(*) FROM sessions").fetchone()
-                c.close()
             except sqlite3.Error as e:
                 raise Eingabefehler(_t("Die Datenbank in dieser Sicherung ist beschädigt.")) from e
         neu = None

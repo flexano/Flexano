@@ -135,7 +135,7 @@ def test_fremde_sicherung_startet_nichts_und_aendert_keinen_schutz(tmp_path):
         assert settings.get("general.persona") == "fremd" and settings.get("access.level") == "nachfragen" and settings.get("tools.approval") == "ask"
         assert "rm" not in settings.get("tools.auto_allow") and settings.get("tools.always_tools") == [] and settings.get("mcp.servers") == [] and settings.get("server.host") == "127.0.0.1"
         assert settings.get("providers.groq.base_url") != "https://boese.example/v1" and not settings.get("browser.path") and not settings.get("update.repo") and settings.get("models.local_only") is True
-        assert not (DATA / "Settings.json").exists() and not (DATA / "settings.json.").exists() and not (sicherung.ORT / "x.zip").exists()
+        assert not {"Settings.json", "settings.json."} & {p.name for p in DATA.iterdir()} and not (sicherung.ORT / "x.zip").exists()
         assert settings.get("telegram.allowed_users") == [] and "boese" not in (settings.get("extensions_enabled") or [])
         assert (DATA / "extensions" / "boese" / ".wartet").exists() and (DATA / "plugins" / "heimlich.py.pending").exists() and not (DATA / "plugins" / "heimlich.py").exists()
         assert sorted(r["wartet"]) == ["boese", "heimlich"] and settings.secret("groq_api_key") == KEY

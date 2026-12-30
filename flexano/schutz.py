@@ -96,6 +96,16 @@ def sichtbar(text, grenze: int = 3000) -> str:
 # ------------------------------------------------------------------ Private Dateien
 def private_path(p: Path) -> bool:
     """Schlüssel, Tresor, Anmeldungen, Browser-Cookies … – darf die KI nie lesen oder ändern."""
+    if _privat(p):
+        return True
+    try:
+        echt = p.resolve()  # Verknüpfungen, „..“ und abgekürzte Windows-Namen
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return echt != p and _privat(echt)
+
+
+def _privat(p: Path) -> bool:
     low = p.name.lower()
     if any(x in low for x in PROTECTED) or _FOREIGN.search(str(p)):
         return True
@@ -195,7 +205,10 @@ def own_address(url: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         try:  # auch Schreibweisen wie „127.1“ oder „2130706433“ und Namen, die auf diesen PC zeigen
-            ip = ipaddress.ip_address(socket.gethostbyname(host))
+            try:
+                ip = ipaddress.ip_address(socket.inet_aton(host))  # Windows löst solche Schreibweisen nicht als Namen auf, Browser aber schon
+            except OSError:
+                ip = ipaddress.ip_address(socket.gethostbyname(host))
         except (OSError, UnicodeError):
             return False
     ip = getattr(ip, "ipv4_mapped", None) or ip

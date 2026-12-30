@@ -336,7 +336,7 @@ async def t_python(a, ctx):
         f.write_text(code, "utf-8")
         r = await prozesse.run([sys.executable, "-I", "-X", "utf8", "-c", _RUNNER, str(f), str(_path("."))], cwd=_path("."), timeout=timeout,
                                env={**os.environ, **_QUIET, "MPLBACKEND": "Agg"})
-    r.data = re.sub(rb'  File "<string>", line \d+, in (?:<module>|_start)\n(?:    .*\n)*', b"", r.data)  # der Starter gehört nicht in die Fehlermeldung
+    r.data = re.sub(rb'  File "<string>", line \d+, in (?:<module>|_start)\r?\n(?:    .*\n)*', b"", r.data)  # der Starter gehört nicht in die Fehlermeldung
     return _report(r, timeout)
 
 

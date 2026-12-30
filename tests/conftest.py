@@ -22,6 +22,16 @@ def keine_echten_meldungen():
 
 
 @pytest.fixture(autouse=True)
+def arbeitsordner_wie_vorher():
+    """Ein Test, der den Arbeitsordner umstellt, darf die nächsten nicht beeinflussen."""
+    from flexano.config import settings
+    vorher = settings.get("tools.workdir")
+    yield
+    if settings.get("tools.workdir") != vorher:
+        settings.set("tools.workdir", vorher)
+
+
+@pytest.fixture(autouse=True)
 def extras_an():
     """Die Tests prüfen auch 3D-Werkstatt, GitHub & Co. – die sind bei neuen Installationen sonst ausgeschaltet."""
     from flexano import extras
